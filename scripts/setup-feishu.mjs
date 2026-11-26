@@ -1,34 +1,53 @@
 #!/usr/bin/env node
 /**
- * 飞书 Base 自动建表脚本
+ * MediaOps 飞书数据中心一键搭建
  *
- * 你在网页上只需要做 4 件事（建 Base、建应用、开权限、加协作者），
- * 剩下的 10 张表 + 160 个字段由本脚本自动创建，并把 table_id 自动回填到 config.json。
+ * 基于 lark-cli（飞书官方连接器，已授权用户身份）直接操作多维表格。
+ * 不需要创建飞书自建应用、不需要配权限、不需要加协作者。
+ *
+ * 一次性完成：
+ *   1. 创建 Base（或在已有 Base 上补齐）
+ *   2. 创建 10 张业务表 + 全部字段（含单选/多选选项）
+ *   3. 创建视图（日历视图、看板视图）
+ *   4. 创建四屏仪表盘 + 图表卡片
+ *   5. 回填 base_token / table_id 到 config.json
  *
  * 用法：
- *   node scripts/setup-feishu.mjs              # 自动建表并回填配置
- *   node scripts/setup-feishu.mjs --dry-run    # 只看会建什么，不实际动手
- *   node scripts/setup-feishu.mjs --force      # 已存在的表跳过（默认），--force 强制补齐字段
+ *   node scripts/setup-feishu.mjs                     # 全新搭建（自动建 Base）
+ *   node scripts/setup-feishu.mjs --base <base_token> # 在已有 Base 上补齐
+ *   node scripts/setup-feishu.mjs --dry-run           # 预览，不实际写入
+ *   node scripts/setup-feishu.mjs --skip-dashboard    # 只建表，不建仪表盘
+ *   node scripts/setup-feishu.mjs --schema            # 打印表结构清单
+ *
+ * 幂等：重复执行会跳过已存在的表/字段/视图/仪表盘，只补缺失项。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   TABLES,
   TABLE_KEYS,
-  FIELD_TYPE_CN,
+  VIEWS,
+  DASHBOARDS,
   countFields,
+  typeLabel,
+  toLarkField,
 } from '../adapters/feishu/schema.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_PATH = path.join(ROOT, 'config', 'config.json');
-const EXAMPLE_PATH = path.join(ROOT, 'config', 'config.example.json');
-// 默认飞书开放平台地址；可用 MEDIAOPS_FEISHU_API 覆盖（自建网关 / 代理 / 本地测试）
-const API = (process.env.MEDIAOPS_FEISHU_API || 'https://open.feishu.cn/open-apis').replace(/\/$/, '');
+const TMP_DIR = path.join(ROOT, '.tmp');
 
 const ARGV = process.argv.slice(2);
 const DRY_RUN = ARGV.includes('--dry-run');
+const SKIP_DASHBOARD = ARGV.includes('--skip-dashboard');
+const SCHEMA_ONLY = ARGV.includes('--schema');
+const BASE_ARG = ARGV.includes('--base') ? ARGV[ARGV.indexOf('--base') + 1] : null;
 
 // ---------- 输出 ----------
 const C = {
@@ -44,387 +63,446 @@ const warn = (m) => console.log(`${C.yellow('!')} ${m}`);
 const info = (m) => console.log(`  ${m}`);
 const step = (m) => console.log(`\n${C.bold(m)}`);
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// ---------- lark-cli 封装 ----------
+class LarkError extends Error {
+  constructor(message, code, raw) {
+    super(message);
+    this.code = code;
+    this.raw = raw;
+  }
+}
+
+/**
+ * 调用 lark-cli，返回 data 部分。
+ * 成功判定：ok === true（lark-cli 契约，不是 code === 0）
+ *
+ * 注意：auth 类命令不支持 --as / --format，需 globalFlags:false
+ */
+async function lark(args, { allowFail = false, globalFlags = true } = {}) {
+  const full = globalFlags ? [...args, '--as', 'user', '--format', 'json'] : [...args];
+  let stdout = '';
+  let stderr = '';
+  try {
+    const r = await execFileAsync('lark-cli', full, {
+      cwd: ROOT,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    stdout = r.stdout;
+    stderr = r.stderr;
+  } catch (e) {
+    stdout = e.stdout || '';
+    stderr = e.stderr || '';
+    if (!stdout && !stderr) {
+      throw new LarkError(`lark-cli 执行失败：${e.message}`, e.code, null);
+    }
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    const text = (stdout || stderr).trim();
+    if (allowFail) return { ok: false, error: { message: text } };
+    throw new LarkError(`lark-cli 返回非 JSON：${text.slice(0, 200)}`, 0, text);
+  }
+
+  if (parsed.ok === true) return parsed.data ?? parsed;
+  if (allowFail) return parsed;
+
+  const err = parsed.error || {};
+  throw new LarkError(
+    err.message || `lark-cli 调用失败（${args.join(' ')}）`,
+    err.code,
+    parsed
+  );
+}
+
+/** 把大 JSON 写到临时文件，用 @file 传入（避免 argv 转义问题） */
+function writeTmp(name, obj) {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+  // 文件名里的中文和特殊字符清理掉
+  const safe = name.replace(/[^\w.-]/g, '_');
+  const p = path.join(TMP_DIR, safe);
+  fs.writeFileSync(p, JSON.stringify(obj, null, 2), 'utf8');
+  // lark-cli 只接受 cwd 下的相对路径
+  return path.relative(ROOT, p);
+}
+
+function cleanupTmp() {
+  try {
+    fs.rmSync(TMP_DIR, { recursive: true, force: true });
+  } catch {
+    /* 忽略 */
+  }
+}
 
 // ---------- 配置 ----------
 function loadConfig() {
   if (!fs.existsSync(CONFIG_PATH)) {
-    fail(`配置文件不存在：${CONFIG_PATH}`);
-    info(`先执行：${C.bold('cp config/config.example.json config/config.json')}`);
-    process.exit(1);
+    const example = path.join(ROOT, 'config', 'config.example.json');
+    fs.copyFileSync(example, CONFIG_PATH);
+    info(`已从模板创建 ${C.gray('config/config.json')}`);
   }
-  let cfg;
   try {
-    cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   } catch (e) {
     fail(`config.json 不是合法 JSON：${e.message}`);
     info('检查是否有 # / // 注释、中文引号、多余逗号');
     process.exit(1);
   }
-  const f = cfg.feishu || {};
-  const missing = [];
-  if (!f.app_id) missing.push('feishu.app_id');
-  if (!f.app_secret) missing.push('feishu.app_secret');
-  if (!f.base_app_token) missing.push('feishu.base_app_token');
-  if (missing.length) {
-    fail(`配置缺少：${missing.join(', ')}`);
-    info('对照 docs/feishu-setup-guide.md 第二步、第一步填好这三个值');
-    process.exit(1);
-  }
-  return cfg;
 }
 
 function saveConfig(cfg) {
-  // 原子写：先写临时文件再替换，避免写一半损坏
   const tmp = `${CONFIG_PATH}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, CONFIG_PATH);
 }
 
-// ---------- API ----------
-class ApiError extends Error {
-  constructor(code, msg, stage) {
-    super(`${stage}[${code}] ${msg}`);
-    this.code = code;
-    this.apiMsg = msg || '';
-    this.stage = stage;
-  }
-}
-
-async function api(urlPath, { method = 'GET', token, body } = {}) {
-  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  let lastErr;
-  // 飞书接口有频率限制，命中限流自动退避重试 3 次
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let data;
-    try {
-      const res = await fetch(`${API}${urlPath}`, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      const text = await res.text();
-      try {
-        data = JSON.parse(text);
-      } catch {
-        throw new ApiError(res.status, `响应不是 JSON：${text.slice(0, 150)}`, 'HTTP');
-      }
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      lastErr = new ApiError(0, e.message, '网络');
-      await sleep(800 * (attempt + 1));
-      continue;
+// ---------- schema 预览 ----------
+function printSchema() {
+  console.log(`\n== MediaOps 飞书表结构（${TABLE_KEYS.length} 张表）==\n`);
+  let total = 0;
+  let coreTotal = 0;
+  for (const key of TABLE_KEYS) {
+    const t = TABLES[key];
+    total += t.fields.length;
+    coreTotal += t.fields.filter((f) => f.core).length;
+    console.log(C.bold(`${key}  ${C.gray(`（${t.cn}）`)}  ${t.fields.length} 字段`));
+    for (const f of t.fields) {
+      const opt = f.options
+        ? `  选项(${f.options.length}): ${f.options.slice(0, 6).join('/')}${f.options.length > 6 ? '...' : ''}`
+        : '';
+      console.log(
+        `  - ${f.name.padEnd(24)} ${typeLabel(f).padEnd(6)}${f.core ? C.red(' [必需]') : '      '}${opt}`
+      );
     }
-
-    // 返回完整响应体：部分接口（如 token）数据在顶层，部分在多维表格的 data 里
-    if (data.code === 0) return data;
-
-    // 限流：等待重试
-    if (data.code === 1254290 || data.code === 99991400 && /rate/i.test(data.msg)) {
-      lastErr = new ApiError(data.code, data.msg, '限流');
-      await sleep(1200 * (attempt + 1));
-      continue;
-    }
-    throw new ApiError(data.code, data.msg, '接口');
+    console.log('');
   }
-  throw lastErr;
-}
-
-async function getToken(appId, appSecret) {
-  const d = await api('/auth/v3/tenant_access_token/internal', {
-    method: 'POST',
-    body: { app_id: appId, app_secret: appSecret },
-  });
-  // token 接口字段在顶层，不在 data 里
-  const token = d.tenant_access_token || d.data?.tenant_access_token;
-  if (!token) throw new ApiError(0, '拿到响应但没有 tenant_access_token 字段', '凭证');
-  return token;
-}
-
-const listTables = (token, appToken) =>
-  api(`/bitable/v1/apps/${appToken}/tables?page_size=100`, { token }).then(
-    (d) => d.data?.items || []
-  );
-
-const listFields = (token, appToken, tableId) =>
-  api(`/bitable/v1/apps/${appToken}/tables/${tableId}/fields?page_size=200`, { token }).then(
-    (d) => d.data?.items || []
-  );
-
-const createTable = (token, appToken, name) =>
-  api(`/bitable/v1/apps/${appToken}/tables`, {
-    method: 'POST',
-    token,
-    body: { name, default_view_name: '表格' },
-  });
-
-const createField = (token, appToken, tableId, field) =>
-  api(`/bitable/v1/apps/${appToken}/tables/${tableId}/fields`, {
-    method: 'POST',
-    token,
-    body: field,
-  });
-
-const updateField = (token, appToken, tableId, fieldId, patch) =>
-  api(`/bitable/v1/apps/${appToken}/tables/${tableId}/fields/${fieldId}`, {
-    method: 'PUT',
-    token,
-    body: patch,
-  });
-
-// ---------- 字段载荷构造 ----------
-/** 把 schema 里的字段定义转成飞书 API 需要的格式 */
-function toApiField(def) {
-  const body = { field_name: def.name, type: def.type };
-
-  switch (def.type) {
-    case 2: {
-      // 数字：engagement_rate 保留 4 位小数，其余整数
-      const fmt = def.name === 'engagement_rate' ? '0.0000' : '0';
-      body.property = { formatter: fmt };
-      break;
-    }
-    case 3:
-    case 4:
-      body.property = { options: (def.options || []).map((name) => ({ name })) };
-      break;
-    case 5:
-      body.property = { date_formatter: 'yyyy/MM/dd HH:mm', auto_fill: false };
-      break;
-    default:
-      // 文本 / 复选框 / 人员 / 超链接 / 附件：无需 property
-      break;
-  }
-  return body;
+  console.log(`合计 ${total} 个字段（${coreTotal} 必需）`);
+  const viewCount = Object.values(VIEWS).reduce((n, v) => n + v.length, 0);
+  const dashBlocks = DASHBOARDS.reduce((n, d) => n + d.blocks.length, 0);
+  console.log(`视图 ${viewCount} 个，仪表盘 ${DASHBOARDS.length} 屏共 ${dashBlocks} 个图表\n`);
+  process.exit(0);
 }
 
 // ---------- 错误诊断 ----------
 function diagnose(err) {
-  const code = err.code;
-  const hay = `${err.message} ${err.apiMsg}`;
+  const msg = String(err.message || '');
   const tips = [];
 
-  if (code === 10003 || /app_id|app_secret|invalid param/i.test(hay)) {
-    tips.push('凭证错误 → 重新复制 App ID / App Secret（Secret 丢了去「凭证与基础信息」重置）');
+  if (/command not found|ENOENT/i.test(msg)) {
+    tips.push('lark-cli 未安装 → 在连接器里重新启用飞书，或执行 npm i -g @larksuite/cli');
   }
-  if (code === 99991663 || /no permission/i.test(hay)) {
-    tips.push('权限未开通 → 「权限管理」开通 bitable:app，然后创建版本并发布');
+  if (/unauthorized|token|auth|重新登录|refresh/i.test(msg)) {
+    tips.push('授权失效 → 执行 lark-cli auth login --recommend 重新登录');
   }
-  if (code === 1254036 || code === 91403 || /FORBIDDEN/i.test(hay)) {
-    tips.push('应用无权访问 Base → Base 右上角「协作者」把应用加为「可管理」');
-  }
-  if (code === 1254040 || code === 91402 || /NOTEXIST/i.test(hay)) {
-    tips.push('Base App Token 不对 → 从地址栏 /base/ 后面那一段重新复制');
-  }
-  if (code === 1254001 || /FieldName|duplicate/i.test(hay)) {
-    tips.push('字段名重复或非法 → 通常说明表里已有同名字段，删掉重复的再跑一次');
-  }
-  if (code === 1254290 || /rate limit/i.test(hay)) {
-    tips.push('请求过于频繁 → 等 1 分钟再跑一次，脚本会跳过已存在的表');
+  if (/scope|permission|forbidden|1254036/i.test(msg)) {
+    tips.push('缺少权限范围 → 执行 lark-cli auth login --recommend 补授权');
   }
   if (!tips.length) {
-    tips.push('把这段报错发给 MediaOps 排查');
+    tips.push(`原始报错：${msg.slice(0, 300)}`);
   }
   return tips;
 }
 
-function die(err) {
-  fail(err.message);
-  diagnose(err).forEach((t) => info(`→ ${t}`));
-  console.log('');
-  process.exit(1);
-}
-
 // ---------- 主流程 ----------
 async function main() {
-  console.log('\n== MediaOps 飞书 Base 自动建表 ==\n');
+  if (SCHEMA_ONLY) printSchema();
 
-  // 1. 配置
-  step('[1/5] 读取配置');
+  console.log('\n== MediaOps 飞书数据中心搭建 ==\n');
+
+  // 1. 环境检查
+  step('[1/7] 检查 lark-cli 与授权');
+  try {
+    const st = await lark(['auth', 'status'], { allowFail: true, globalFlags: false });
+    if (!st || st.ok === false) {
+      fail('lark-cli 授权状态读取失败');
+      info('执行：lark-cli auth login --recommend');
+      process.exit(1);
+    }
+    const user = st.identities?.user || {};
+    if (!user.available) {
+      fail('用户身份不可用');
+      info('执行：lark-cli auth login --recommend');
+      process.exit(1);
+    }
+    ok(`lark-cli 就绪，用户身份：${user.userName || user.openId || '(未知)'}`);
+    if (user.status !== 'ready') {
+      warn(`身份状态 ${user.status}，首次调用会自动刷新`);
+    }
+    if (user.refreshExpiresAt) {
+      info(`授权可刷新至 ${user.refreshExpiresAt}`);
+    }
+  } catch (e) {
+    fail('lark-cli 检查失败');
+    diagnose(e).forEach((t) => info(`→ ${t}`));
+    process.exit(1);
+  }
+
   const cfg = loadConfig();
-  const { app_id, app_secret, base_app_token } = cfg.feishu;
-  cfg.feishu.tables = cfg.feishu.tables || {};
-  ok(`App ID：${app_id}`);
-  ok(`Base Token：${String(base_app_token).slice(0, 8)}...`);
 
-  const totalFields = TABLE_KEYS.reduce((n, k) => n + countFields(k), 0);
-  info(`待建：${TABLE_KEYS.length} 张表、${totalFields} 个字段`);
+  // 2. Base
+  step('[2/7] 确定目标 Base');
+  let baseToken = BASE_ARG || cfg.feishu?.base_app_token;
+
+  if (!baseToken || /^BAZx/i.test(baseToken) || /^YOUR_/.test(baseToken)) {
+    if (DRY_RUN) {
+      warn('预览模式：跳过创建 Base');
+      baseToken = 'dryrun_base_token';
+    } else {
+      info('没有可用 Base，正在创建「MediaOps 内容运营中心」…');
+      try {
+        const d = await lark([
+          'base', '+base-create',
+          '--name', 'MediaOps 内容运营中心',
+          '--table-name', 'init',
+          '--fields', JSON.stringify([{ name: 'id', type: 'text' }]),
+        ]);
+        baseToken = d.base?.base_token;
+        if (!baseToken) throw new LarkError('创建成功但没返回 base_token');
+        ok(`Base 已创建：${baseToken}`);
+        if (d.base?.url) info(`地址：${d.base.url}`);
+      } catch (e) {
+        fail('创建 Base 失败');
+        diagnose(e).forEach((t) => info(`→ ${t}`));
+        process.exit(1);
+      }
+    }
+  } else {
+    const g = await lark(['base', '+base-get', '--base-token', baseToken], { allowFail: true });
+    if (g && g.ok === false) {
+      fail(`Base 不可访问：${baseToken}`);
+      diagnose({ message: g.error?.message || '' }).forEach((t) => info(`→ ${t}`));
+      info('用 --base <token> 指定另一个 Base');
+      process.exit(1);
+    }
+    ok(`复用已有 Base：${g?.base?.name || baseToken}`);
+  }
+
+  cfg.feishu = cfg.feishu || {};
+  cfg.feishu.base_app_token = baseToken;
 
   if (DRY_RUN) {
-    step('[预览模式] 不实际调用接口');
-    for (const key of TABLE_KEYS) {
-      const t = TABLES[key];
-      info(`${key}（${t.cn}）${t.fields.length} 个字段`);
-      t.fields.forEach((f) => {
-        const opt = f.options ? `  [${f.options.length} 个选项]` : '';
-        console.log(`    ${f.name.padEnd(24)} ${FIELD_TYPE_CN[f.type]}${opt}`);
-      });
+    step('[预览模式] 不会写入任何数据');
+    info(`将创建 ${TABLE_KEYS.length} 张表、${TABLE_KEYS.reduce((n, k) => n + countFields(k), 0)} 个字段`);
+    info(`将创建 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个视图`);
+    if (!SKIP_DASHBOARD) {
+      info(`将创建 ${DASHBOARDS.length} 个仪表盘、${DASHBOARDS.reduce((n, d) => n + d.blocks.length, 0)} 个图表`);
     }
     console.log('');
     process.exit(0);
   }
 
-  // 2. 连接
-  step('[2/5] 连接飞书');
-  let token;
+  // 清理建 Base 时产生的 init 占位表
   try {
-    token = await getToken(app_id, app_secret);
-    ok('tenant_access_token 获取成功');
-  } catch (e) {
-    die(e);
-  }
-
-  let existing = [];
-  try {
-    existing = await listTables(token, base_app_token);
-    ok(`Base 可访问，当前已有 ${existing.length} 张表`);
-    if (existing.length) info(`已有：${existing.map((t) => t.name).join('、')}`);
-  } catch (e) {
-    die(e);
+    const tl0 = await lark(['base', '+table-list', '--base-token', baseToken], { allowFail: true });
+    const t0 = (tl0?.tables || tl0?.items || []).find((t) => (t.name || t.table_name) === 'init');
+    if (t0) {
+      const tid = t0.table_id || t0.id;
+      await lark(
+        ['base', '+table-delete', '--base-token', baseToken, '--table-id', tid, '--yes'],
+        { allowFail: true }
+      );
+      info(`已清理占位表 init ${C.gray(tid)}`);
+    }
+  } catch {
+    /* 清理失败不影响主流程 */
   }
 
   // 3. 建表
-  step('[3/5] 创建数据表与字段');
+  step('[3/7] 创建数据表与字段');
   const tableIdMap = {};
   let createdTables = 0;
   let reusedTables = 0;
-  let createdFields = 0;
-  let skippedFields = 0;
+
+  let existingTables = [];
+  try {
+    const tl = await lark(['base', '+table-list', '--base-token', baseToken], { allowFail: true });
+    existingTables = tl?.tables || tl?.items || [];
+  } catch {
+    existingTables = [];
+  }
+  const nameToTable = new Map(existingTables.map((t) => [t.name || t.table_name, t]));
+
+  /** 在已有表上补齐 schema 中缺失的字段 */
+  async function fillMissingFields(bt, tid, def) {
+    const fl = await lark(['base', '+field-list', '--base-token', bt, '--table-id', tid], {
+      allowFail: true,
+    });
+    const cur = new Set((fl?.fields || fl?.items || []).map((f) => f.name || f.field_name));
+    const missing = def.fields.filter((f) => !cur.has(f.name));
+    if (!missing.length) return { added: 0 };
+
+    const p = writeTmp(`add-${def.primary}.json`, missing.map(toLarkField));
+    const r = await lark(
+      ['base', '+field-create', '--base-token', bt, '--table-id', tid, '--json', `@${p}`],
+      { allowFail: true }
+    );
+    if (r && r.ok === false) {
+      warn(`补建字段失败：${(r.error?.message || '').slice(0, 100)}`);
+      return { added: 0 };
+    }
+    return { added: missing.length };
+  }
 
   for (let i = 0; i < TABLE_KEYS.length; i++) {
     const key = TABLE_KEYS[i];
     const def = TABLES[key];
     const tag = C.gray(`${i + 1}/${TABLE_KEYS.length}`);
-
-    let tableId;
-    const found = existing.find((t) => t.name === key);
+    const found = nameToTable.get(key);
 
     if (found) {
-      tableId = found.table_id;
+      const tid = found.table_id || found.id;
+      tableIdMap[key] = tid;
       reusedTables++;
-      warn(`${tag} ${key}（${def.cn}）已存在，复用 ${C.gray(tableId)}`);
-    } else {
-      try {
-        const d = await createTable(token, base_app_token, key);
-        // 兼容两种返回结构：{data:{table_id}} 或 {data:{table:{table_id}}}
-        tableId = d.data?.table_id || d.data?.table?.table_id || d.table_id;
-        if (!tableId) throw new ApiError(0, '创建成功但没返回 table_id', '建表');
-        createdTables++;
-        ok(`${tag} ${key}（${def.cn}）建表成功 ${C.gray(tableId)}`);
-      } catch (e) {
-        fail(`${tag} ${key} 建表失败`);
-        diagnose(e).forEach((t) => info(`  → ${t}`));
-        continue;
-      }
-      await sleep(250);
-    }
-
-    tableIdMap[key] = tableId;
-
-    // 读取现有字段
-    let current = [];
-    try {
-      current = await listFields(token, base_app_token, tableId);
-    } catch (e) {
-      fail(`${tag} ${key} 读取字段失败`);
-      diagnose(e).forEach((t) => info(`  → ${t}`));
+      warn(`${tag} ${key}（${def.cn}）已存在，复用 ${C.gray(tid)}`);
+      const added = await fillMissingFields(baseToken, tid, def);
+      if (added.added) info(`    ${C.green(`补建 ${added.added} 个缺失字段`)}`);
+      else info(`    ${C.gray('字段完整，无需补建')}`);
       continue;
     }
 
-    const curNames = new Set(current.map((f) => f.field_name));
-    const tCreated = [];
-    const tSkipped = [];
-    const tFailed = [];
-    const tRenamed = [];
-
-    // 主字段：飞书建表会自动生成一个名为「文本」的主字段，把它改名成我们的主键名
-    // 主字段类型固定为文本，只传 field_name；传 type 部分租户会报错
-    const primaryDef = def.fields.find((f) => f.name === def.primary);
-    const primaryActual = current.find((f) => f.is_primary) || current[0];
-
-    if (curNames.has(def.primary)) {
-      tSkipped.push(def.primary);
-      skippedFields++;
-    } else if (primaryDef && primaryActual) {
-      try {
-        await updateField(token, base_app_token, tableId, primaryActual.field_id, {
-          field_name: def.primary,
-        });
-        curNames.delete(primaryActual.field_name);
-        curNames.add(def.primary);
-        tRenamed.push(`${primaryActual.field_name} -> ${def.primary}`);
-        createdFields++;
-        await sleep(200);
-      } catch (e) {
-        // 改名失败不阻断：主键稍后作为普通字段新建，飞书允许多个文本字段
-        tRenamed.push(`${primaryActual.field_name} -> ${def.primary}（改名失败，改新建）`);
-      }
+    const fieldJson = writeTmp(`fields-${key}.json`, def.fields.map(toLarkField));
+    try {
+      const d = await lark([
+        'base', '+table-create',
+        '--base-token', baseToken,
+        '--name', key,
+        '--fields', `@${fieldJson}`,
+      ]);
+      const t = d.table || d;
+      const tid = t.table_id || t.id;
+      if (!tid) throw new LarkError('建表成功但没返回 table_id');
+      tableIdMap[key] = tid;
+      createdTables++;
+      ok(`${tag} ${key}（${def.cn}）${def.fields.length} 个字段 ${C.gray(tid)}`);
+    } catch (e) {
+      fail(`${tag} ${key} 建表失败：${e.message.slice(0, 120)}`);
+      diagnose(e).forEach((t) => info(`  → ${t}`));
     }
+  }
 
-    // 其余字段（主键若改名失败，curNames 里没有它，这里会自动补建）
-    for (const f of def.fields) {
-      if (curNames.has(f.name)) {
-        if (f.name !== def.primary) {
-          tSkipped.push(f.name);
-          skippedFields++;
-        }
+  // 4. 视图
+  step('[4/7] 创建视图');
+  let createdViews = 0;
+  let skippedViews = 0;
+
+  for (const [key, viewDefs] of Object.entries(VIEWS)) {
+    const tid = tableIdMap[key];
+    if (!tid) continue;
+
+    const vl = await lark(['base', '+view-list', '--base-token', baseToken, '--table-id', tid], {
+      allowFail: true,
+    });
+    const existingViews = new Set((vl?.views || vl?.items || []).map((v) => v.name || v.view_name));
+
+    for (const vd of viewDefs) {
+      if (existingViews.has(vd.name)) {
+        skippedViews++;
         continue;
       }
-
-      try {
-        await createField(token, base_app_token, tableId, toApiField(f));
-        tCreated.push(f.name);
-        createdFields++;
-        await sleep(180);
-      } catch (e) {
-        // 人员字段在某些租户下可能受限，记录但不整体失败
-        tFailed.push(`${f.name}[${e.code}]`);
+      const p = writeTmp(`view-${key}-${vd.name}.json`, { name: vd.name, type: vd.type });
+      const r = await lark(
+        ['base', '+view-create', '--base-token', baseToken, '--table-id', tid, '--json', `@${p}`],
+        { allowFail: true }
+      );
+      if (r && r.ok === false) {
+        warn(`视图「${vd.name}」创建失败：${(r.error?.message || '').slice(0, 80)}`);
+      } else {
+        createdViews++;
       }
     }
+  }
+  ok(`视图：新建 ${createdViews} 个${skippedViews ? `，跳过 ${skippedViews} 个已存在` : ''}`);
 
-    const status =
-      tFailed.length === 0
-        ? C.green(`新建 ${tCreated.length} 个字段`)
-        : C.yellow(`新建 ${tCreated.length} 个，失败 ${tFailed.length} 个`);
-    info(`    ${status}${tSkipped.length ? C.gray(`，已存在跳过 ${tSkipped.length} 个`) : ''}`);
-    if (tRenamed.length) info(`    ${C.gray(`主字段：${tRenamed.join('；')}`)}`);
-    if (tFailed.length) info(`    ${C.red('失败字段')}：${tFailed.join('、')}`);
+  // 5. 仪表盘
+  if (!SKIP_DASHBOARD) {
+    step('[5/7] 创建仪表盘');
+    const dl = await lark(['base', '+dashboard-list', '--base-token', baseToken], { allowFail: true });
+    const existingDash = new Map(
+      (dl?.dashboards || dl?.items || []).map((d) => [d.name, d.dashboard_id || d.id])
+    );
+
+    let createdDash = 0;
+    let createdBlocks = 0;
+
+    for (const dd of DASHBOARDS) {
+      let did = existingDash.get(dd.name);
+      if (did) {
+        warn(`仪表盘「${dd.name}」已存在，复用`);
+      } else {
+        const r = await lark(
+          ['base', '+dashboard-create', '--base-token', baseToken, '--name', dd.name],
+          { allowFail: true }
+        );
+        if (r && r.ok === false) {
+          warn(`仪表盘「${dd.name}」创建失败：${(r.error?.message || '').slice(0, 80)}`);
+          continue;
+        }
+        did = r?.dashboard?.dashboard_id || r?.dashboard_id;
+        createdDash++;
+      }
+      if (!did) continue;
+
+      const bl = await lark(
+        ['base', '+dashboard-block-list', '--base-token', baseToken, '--dashboard-id', did],
+        { allowFail: true }
+      );
+      const existBlocks = new Set((bl?.blocks || bl?.items || []).map((b) => b.name));
+
+      for (const bd of dd.blocks) {
+        if (existBlocks.has(bd.name)) continue;
+        const cfgPath = writeTmp(`blk-${bd.name}.json`, bd.config);
+        const r = await lark(
+          [
+            'base', '+dashboard-block-create',
+            '--base-token', baseToken,
+            '--dashboard-id', did,
+            '--name', bd.name,
+            '--type', bd.type,
+            '--data-config', `@${cfgPath}`,
+          ],
+          { allowFail: true }
+        );
+        if (r && r.ok === false) {
+          warn(`图表「${bd.name}」失败：${(r.error?.message || '').slice(0, 70)}`);
+        } else {
+          createdBlocks++;
+        }
+      }
+    }
+    ok(`仪表盘：新建 ${createdDash} 个，图表 ${createdBlocks} 个`);
   }
 
-  // 4. 回填配置
-  step('[4/5] 回填 config.json');
-  let filled = 0;
-  for (const key of TABLE_KEYS) {
-    if (tableIdMap[key]) {
-      cfg.feishu.tables[key] = tableIdMap[key];
-      filled++;
-    }
+  // 6. 回填配置
+  step('[6/7] 回填 config.json');
+  cfg.feishu.tables = cfg.feishu.tables || {};
+  for (const [k, v] of Object.entries(tableIdMap)) cfg.feishu.tables[k] = v;
+  for (const k of Object.keys(cfg.feishu.tables)) {
+    if (/^tblXXXX/i.test(String(cfg.feishu.tables[k]))) delete cfg.feishu.tables[k];
   }
   saveConfig(cfg);
-  ok(`已写入 ${filled} 个 table_id 到 config/config.json`);
-  info(C.gray('文件已备份为 config/config.json 的原子替换，无残留临时文件'));
+  ok(`已写入 base_token + ${Object.keys(tableIdMap).length} 个 table_id`);
 
-  // 5. 汇总
-  step('[5/5] 完成');
-  if (createdTables) ok(`新建 ${createdTables} 张表`);
-  if (reusedTables) info(`复用 ${reusedTables} 张已有表`);
-  ok(`新建 ${createdFields} 个字段，跳过 ${skippedFields} 个已存在字段`);
-  info(`配置已回填 ${filled}/${TABLE_KEYS.length} 张表`);
-
+  // 7. 完成
+  step('[7/7] 完成');
+  if (createdTables) ok(`新建表 ${createdTables} 张`);
+  if (reusedTables) info(`复用表 ${reusedTables} 张`);
+  info(`配置已更新：${C.gray('config/config.json')}`);
   console.log('');
-  if (filled === TABLE_KEYS.length) {
-    ok(C.bold('全部完成。下一步运行校验：'));
-    info(C.bold('node scripts/verify-feishu.mjs'));
-  } else {
-    warn('部分表未建成，重跑本脚本即可补齐（已存在的会自动跳过）：');
-    info(C.bold('node scripts/setup-feishu.mjs'));
+  const done = Object.keys(tableIdMap).length;
+  if (done === TABLE_KEYS.length) {
+    ok(C.bold('飞书数据中心搭建完成'));
+    info(C.bold('下一步：node scripts/verify-feishu.mjs'));
+  } else {    warn(`有 ${TABLE_KEYS.length - done} 张表未建成，重跑本脚本可补齐`);
   }
   console.log('');
+
+  cleanupTmp();
 }
 
 main().catch((e) => {
+  cleanupTmp();
   fail(`未预期错误：${e.message}`);
   if (process.env.DEBUG) console.log(e.stack);
   process.exit(1);

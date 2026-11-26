@@ -23,7 +23,7 @@
    ├── 云盘（图片素材）
    ├── 日历视图（发布排期）
    └── 仪表盘（运营数据）
-        │  飞书 Open API
+        │  lark-cli（飞书官方连接器，用户身份）
         ▼
    MediaOps Worker（Mac 常驻进程）
    ├── 任务调度器（cron / 间隔）
@@ -60,7 +60,7 @@
 
 | 适配器 | 职责 |
 |--------|------|
-| `feishu/` | 飞书 Open API：记录增删改查、附件上传、云盘、云文档 |
+| `feishu/` | 飞书多维表格：经 `lark-cli` 读写记录、上传附件、操作云盘与云文档 |
 | `trend_collector/` | 热点采集：Python 脚本 / HTTP 服务 / RSS 三种协议 |
 | `publisher/` | 发布引擎：素材转换、格式校验、状态机、防重、人工确认 |
 | `llm/` | 文本模型统一接口，支持多 Provider 切换 |
@@ -131,6 +131,6 @@
 | 运行时 | Node.js 22.5+（主）、Python 3.10+（采集器） |
 | 队列 | SQLite（node:sqlite 内置模块） |
 | 浏览器 | Chrome + CDP |
-| 飞书 | Open API（tenant_access_token） |
+| 飞书 | `lark-cli` 连接器（用户 OAuth 身份，7 天 refresh） |
 | AI | OpenAI / Anthropic / Gemini / 兼容 API |
 | 进程管理 | macOS LaunchAgent |

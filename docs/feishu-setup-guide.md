@@ -1,127 +1,117 @@
 # 飞书数据中心搭建手册（P1 阶段）
 
-本文档指导你从零搭建 MediaOps 的飞书数据中心。全程在飞书网页端操作，预计耗时 40–60 分钟。
+本文档是 MediaOps 飞书数据中心的**完整参考手册**。日常搭建只需要看 [feishu-quickstart.md](feishu-quickstart.md)（两步搞定），本文用于查阅表结构、视图、仪表盘的每一项设计。
 
 完成后你会得到：
-- 一个多维表格 Base（10 张业务表）
-- 一个飞书自建应用（Worker 用它读写数据）
-- 填好的 `config.json`
+
+- 一个多维表格 Base「MediaOps 内容运营中心」
+- 10 张业务表、160 个字段、20 个视图、4 屏仪表盘
+- 自动填好的 `config/config.json`
 
 ---
 
-# 第一步：创建多维表格 Base
+# 路线说明：为什么不用飞书自建应用
 
-1. 打开飞书，左侧导航点「云文档」→「新建」→「多维表格」
-2. 命名为 **MediaOps 内容运营中心**
-3. 创建后，**从浏览器地址栏记下 App Token**
+P1 最初的设计是「创建企业自建应用 + 开通 API 权限 + 把应用加为 Base 协作者」，那套流程要走 4 步、耗时 10 分钟，而且常在第 4 步（加协作者）卡住。
 
-地址格式长这样：
+现在改用**飞书官方连接器**（底层是 `lark-cli`）。它用**你本人的身份**操作飞书，等价于你在网页上手动点，因此：
 
+| 对比项 | 自建应用 + Open API | lark-cli 连接器 |
+|--------|---------------------|------------------|
+| 建应用 | 要 | 不要 |
+| 开权限 | 要（`bitable:app` 等 4 个） | 不要（连接器已含） |
+| 加 Base 协作者 | 要，漏了就 FORBIDDEN | 不要 |
+| 发布应用版本 | 要 | 不要 |
+| 建表命令 | 自己写 HTTP 请求 | `lark-cli base +table-create` |
+| 授权有效期 | 永久（App Secret） | 7 天 refresh，需定期刷新 |
+
+代价只有一个：**授权会过期，需要定期刷新**（见文末「授权维护」）。
+
+---
+
+# 第一步：确认连接器授权
+
+两种方式，任选其一。
+
+**方式 A：图形界面**
+
+WorkBuddy 左下角「+」→ 连接器 → 找到**飞书** → 状态应为**已连接 / 确认链接**。
+
+**方式 B：终端验证（推荐）**
+
+```bash
+lark-cli auth status
 ```
-https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
-                            └──── 这一段就是 App Token ────┘
+
+期望输出（关键字段）：
+
+```json
+{
+  "ok": true,
+  "identities": {
+    "user": {
+      "available": true,
+      "userName": "李子豪",
+      "status": "ready",
+      "refreshExpiresAt": "2026-12-03T11:47:57+08:00"
+    }
+  }
+}
 ```
 
-记下来，后面要填进配置。
+判读：
 
-> ⚠️ **重要**：Base 必须由**你本人（团队成员账号）**创建，不要让应用创建。这样团队成员才能正常管理，应用只是被授权访问。
+| 字段 | 期望 | 不对怎么办 |
+|------|------|-----------|
+| `ok` | `true` | `lark-cli auth login --recommend` |
+| `identities.user.available` | `true` | 同上，重新授权 |
+| `status` | `ready` 或 `needs_refresh` | `needs_refresh` 不用管，首次调用会自动刷新 |
+| `refreshExpiresAt` | 未来时间 | 已过期则必须重新登录 |
 
----
-
-# 第二步：创建飞书自建应用
-
-1. 打开飞书开放平台：https://open.feishu.cn/app
-2. 用你的飞书账号登录
-3. 点右上角「创建企业自建应用」
-4. 填写：
-   - 应用名称：`MediaOps Worker`
-   - 应用描述：`MediaOps 自媒体运营系统自动化执行程序`
-   - 图标：随便传一个或跳过
-5. 点「创建」
-
-## 获取凭证
-
-创建后进入应用详情页，左侧点「凭证与基础信息」，记下两项：
-
-| 名称 | 格式 | 说明 |
-|------|------|------|
-| **App ID** | `cli_` 开头 | 公开标识 |
-| **App Secret** | 长字符串 | **密钥，只显示一次，立即复制保存** |
-
-> 🔐 App Secret 泄露等于别人能操作你的飞书数据。存到密码管理器或本机安全位置，不要发群里、不要提交 Git。
+> `lark-cli` 在连接器目录里：`/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli`
+> 如果终端里 `command not found`，用绝对路径，或把所在目录加进 `PATH`。
 
 ---
 
-# 第三步：配置应用权限
+# 第二步：一条命令建完
 
-左侧点「权限管理」，在搜索框逐个搜索并开通以下权限：
+```bash
+cd /Users/lzh/MediaOps
+node scripts/setup-feishu.mjs
+```
 
-## 必需权限
+脚本走七步：
 
-| 权限名称 | 权限标识 | 用途 |
-|---------|---------|------|
-| 查看、评论、编辑和管理多维表格 | `bitable:app` | 读写 10 张业务表（核心） |
-| 查看、评论、编辑和管理云空间 | `drive:drive` | 上传图片到云盘、创建云文档 |
+| 步骤 | 做什么 |
+|------|--------|
+| 1 | 检查 `lark-cli` 与授权状态 |
+| 2 | 确定目标 Base（没有就新建，有就复用） |
+| 3 | 建 10 张表 + 160 个字段（含单选/多选选项） |
+| 4 | 建 20 个视图 |
+| 5 | 建 4 屏仪表盘 + 13 个图表卡片 |
+| 6 | 回填 `base_token` 和 10 个 `table_id` 到 `config/config.json` |
+| 7 | 汇总结果 |
 
-## 建议权限
+参数：
 
-| 权限名称 | 权限标识 | 用途 |
-|---------|---------|------|
-| 获取与发送单聊、群组消息 | `im:message` | 任务失败/发布完成时发飞书通知 |
-| 以应用身份发消息 | `im:message:send_as_bot` | 机器人通知 |
-| 查看、评论、编辑和管理文档 | `docx:document` | 母版长文存为飞书云文档 |
+```bash
+node scripts/setup-feishu.mjs --dry-run            # 预览，不写入
+node scripts/setup-feishu.mjs --base <base_token>  # 指定已有 Base，不新建
+node scripts/setup-feishu.mjs --skip-dashboard     # 跳过仪表盘
+node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（不联网）
+```
 
-## 操作方式
-
-每搜到一个权限，点右侧「开通权限」按钮。全部开通后：
-
-1. 点页面顶部「版本管理与发布」
-2. 点「创建版本」
-3. 填写：
-   - 版本号：`1.0.0`
-   - 更新说明：`首次发布，开通多维表格与云盘权限`
-   - **可用范围**：选「仅企业内成员可用」
-4. 点「保存」→「申请线上发布」
-
-> 💡 **自用场景**：选「仅企业内成员可用」通常无需飞书官方审核，直接生效。如果提示需管理员审批，找你的飞书管理员点一下同意。
+**幂等保证**：表按表名匹配、视图按名称匹配、仪表盘按名称匹配，已存在的全部跳过。表存在但字段不全时，会自动补建缺失字段（`fillMissingFields`）。所以跑多少次都安全。
 
 ---
 
-# 第四步：把应用加为 Base 协作者（最关键，最容易漏）
+# 表结构参考
 
-**即使开了权限，应用也必须被邀请进具体表格才能访问数据。**
-
-1. 打开你刚创建的 **MediaOps 内容运营中心** Base
-2. 点右上角「协作者」图标（人像图标），或「···」→「添加协作者」
-3. 搜索框输入应用名称 `MediaOps Worker`
-4. 选中它，权限选 **「可管理」**
-5. 点「添加」/「完成」
-
-> ❗ 这一步没做，后面所有 API 调用都会报 `NOTEXIST` 或 `FORBIDDEN` 错误。
-
----
-
-# 第五步：创建 10 张数据表
-
-在 Base 里，点底部「+」新建数据表。每张表的**表名必须完全一致**（英文），因为程序按表名查找。
-
-> 💡 **建表时建议开一个终端窗口**，随时打印字段清单对照，比翻文档快：
+> 这是**唯一真相源**在 `adapters/feishu/schema.mjs`。本文档是它的可读说明，两者不一致时以代码为准。
 >
-> ```bash
-> cd /Users/lzh/MediaOps
-> node scripts/verify-feishu.mjs --schema
-> ```
->
-> 它会列出 10 张表共 160 个字段、每个字段的类型和选项，标红的是 `[必需]` 字段。
+> 想随时打印最新清单：`node scripts/setup-feishu.mjs --schema`
 
-## 表结构速查
-
-创建时建议：
-- **第一列自动是「文本」类型，把它重命名为 `主键ID` 字段名**
-- 其余字段按下面清单逐个添加
-- 字段类型对照：文本 / 数字 / 单选 / 多选 / 日期 / 复选框 / 人员 / 超链接 / 附件 / 关联
-
----
+共 **10 张表 / 160 个字段**，其中 **73 个必需**字段。字段类型用 lark-cli 的字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`。
 
 ## 表 1：`accounts`（账号管理）
 
@@ -130,7 +120,7 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 | `account_id` | 文本 | 主键，如 `acc_xhs_001` |
 | `platform` | 单选 | 选项：`xhs`、`douyin`、`bilibili`、`channels`、`wechat-mp`、`youtube`、`x`、`instagram`、`threads`、`zsz` |
 | `account_name` | 文本 | 账号名称 |
-| `account_url` | 超链接 | 账号主页 |
+| `account_url` | 超链接 | 账号主页（`text` + `style.type=url`） |
 | `account_positioning` | 文本 | 账号定位 |
 | `target_audience` | 文本 | 目标受众 |
 | `content_pillars` | 多选 | 内容支柱 |
@@ -204,7 +194,7 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 | `dedup_key` | 文本 | 去重键 |
 | `trend_status` | 单选 | 选项：`新采集`、`已分析`、`已采用`、`已忽略` |
 
-> 💡 `dedup_key` 建议设为**唯一索引**（表格右上「···」→ 字段设置里可加索引），防重复入库。
+> 💡 `dedup_key` 建议在飞书网页端设为唯一索引（表格右上「···」→ 字段设置），防止重复入库。这一步 API 不支持，需手动。
 
 ---
 
@@ -286,7 +276,7 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 | `error_message` | 文本 | 错误信息 |
 | `idempotency_key` | 文本 | 幂等键（防重复） |
 
-### status 单选选项（按顺序填）
+### status 单选选项（13 个，按顺序）
 
 ```
 待选题
@@ -303,6 +293,8 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 已完成
 失败
 ```
+
+> 这个字段的选项顺序有意义：Worker 的状态机按顺序推进，选项不能少、不能改名。
 
 ---
 
@@ -345,12 +337,12 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 | `saves` | 数字 | 收藏 |
 | `shares` | 数字 | 转发 |
 | `followers_total` | 数字 | 粉丝总数 |
-| `engagement_rate` | 数字 | 互动率（保留 4 位小数） |
+| `engagement_rate` | 数字 | 互动率（`precision: 4`） |
 | `collected_at` | 日期 | 采集时间 |
 | `data_source` | 单选 | 选项：`官方API`、`浏览器读取`、`人工补录` |
 | `data_quality` | 单选 | 选项：`完整`、`部分`、`估算` |
 
-### 快照字段（同表增加 4 个文本字段）
+### 快照字段（同表 4 个文本字段）
 
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
@@ -384,185 +376,131 @@ https://xxx.feishu.cn/base/BAZxxxxxxxxxxxxxx?table=tblYYYYYYYY
 
 ---
 
-# 第六步：创建视图
+# 视图设计（20 个，脚本自动建）
 
-打开 `content_calendar` 表，点左侧视图区「+」新建视图。
+定义在 `adapters/feishu/schema.mjs` 的 `VIEWS`。脚本用 `lark-cli base +view-create` 逐个创建，按名称去重。
 
-## 1. 月度发布日历
+| 表 | 视图名 | 类型 | 说明 |
+|----|--------|------|------|
+| `content_calendar` | 月度发布日历 | 日历 | 按 `scheduled_at` |
+| | 本周发布日历 | 日历 | 按 `scheduled_at` |
+| | 今日待办 | 表格 | |
+| | 我的任务 | 表格 | |
+| | 待审核内容 | 表格 | |
+| | 等待人工发布 | 表格 | |
+| | 已发布内容 | 表格 | |
+| | 延期任务 | 表格 | |
+| | 按平台看板 | 看板 | 分组 `platform` |
+| | 按账号看板 | 看板 | 分组 `account_id` |
+| `topics` | 按优先级看板 | 看板 | 分组 `priority` |
+| | 按状态看板 | 看板 | 分组 `status` |
+| `contents` | 按平台看板 | 看板 | 分组 `platform` |
+| | 按审核状态看板 | 看板 | 分组 `review_status` |
+| `publish_records` | 按平台看板 | 看板 | 分组 `platform` |
+| | 按发布状态看板 | 看板 | 分组 `publish_status` |
+| `trends` | 按状态看板 | 看板 | 分组 `trend_status` |
+| | 按平台看板 | 看板 | 分组 `platform` |
+| `content_metrics` | 按平台看板 | 看板 | 分组 `platform` |
+| `accounts` | 按平台看板 | 看板 | 分组 `platform` |
 
-- 视图类型：**日历**
-- 日期字段：`scheduled_at`
-- 显示：`task_title` + `platform`
+**视图类型只有 5 种**：`grid`（表格）/ `kanban`（看板）/ `gallery`（画册）/ `calendar`（日历）/ `gantt`（甘特）。表单视图走单独的 form 命令。
 
-## 2. 本周发布日历
-
-- 类型：日历
-- 日期字段：`scheduled_at`
-- 筛选：`scheduled_at` 在本周内
-
-## 3. 今日待办
-
-- 类型：表格
-- 筛选：`due_at` = 今天 AND `status` 不等于「已完成」
-
-## 4. 我的任务
-
-- 类型：表格
-- 筛选：`owner` = 当前用户
-
-## 5. 待审核内容
-
-- 类型：表格
-- 筛选：`status` = 「待审核」
-
-## 6. 等待人工发布
-
-- 类型：表格
-- 筛选：`status` = 「等待人工发布」
-
-## 7. 已发布内容
-
-- 类型：表格
-- 筛选：`status` = 「已发布」
-
-## 8. 延期任务
-
-- 类型：表格
-- 筛选：`due_at` < 今天 AND `status` 不等于「已完成」
-
-## 9–10. 按平台 / 按账号
-
-- 类型：**看板**
-- 分组字段：`platform` / `account_id`
+> **筛选条件无法通过 API 设置**。脚本建的是「空筛选」的视图骨架，筛选需要你在网页端手动加（比如「今日待办」加 `due_at = 今天`）。这属于飞书 API 的能力边界，不是脚本的问题。
 
 ---
 
-# 第七步：创建运营仪表盘
+# 仪表盘设计（4 屏 / 13 图表，脚本自动建）
 
-Base 左侧点「仪表盘」→「新建仪表盘」。
+定义在 `DASHBOARDS`。脚本用 `+dashboard-create` 建屏，`+dashboard-block-create` 建图表卡片。
 
-## 第一屏：团队运营总览
+| 屏 | 图表 | 类型 | 数据 |
+|----|------|------|------|
+| 第一屏 · 团队运营总览 | 选题总数 | 指标卡 | `topics` 计数 |
+| | 发布记录数 | 指标卡 | `publish_records` 计数 |
+| | 任务总数 | 指标卡 | `content_calendar` 计数 |
+| | 总播放量 | 指标卡 | `content_metrics.views` SUM |
+| | 总互动量 | 指标卡 | `content_metrics.likes` SUM |
+| 第二屏 · 平台表现 | 各平台播放量 | 柱状图 | 按 `platform` 分组 SUM `views` |
+| | 各平台互动量 | 柱状图 | 按 `platform` 分组 SUM `likes` |
+| | 平台播放占比 | 饼图 | 按 `platform` 分组 SUM `views` |
+| 第三屏 · 内容效果 | 选题状态分布 | 环形图 | `topics` 按 `status` |
+| | 内容类型分布 | 饼图 | `contents` 按 `content_type` |
+| | 任务状态分布 | 柱状图 | `content_calendar` 按 `status` |
+| 第四屏 · 复盘分析 | 复盘总数 | 指标卡 | `reviews` 计数 |
+| | 复盘周期分布 | 饼图 | `reviews` 按 `review_period` |
 
-添加**统计卡片**：
+**15 种可用图表类型**：`column` / `bar` / `line` / `pie` / `ring` / `area` / `combo` / `scatter` / `funnel` / `wordCloud` / `radar` / `ranking` / `statistics` / `nps` / `text`。
 
-| 卡片 | 数据源 | 计算方式 |
-|------|--------|----------|
-| 本月选题数 | `topics` | 计数，筛选 `created_at` 在本月 |
-| 本月发布数 | `publish_records` | 计数，筛选 `published_at` 在本月 |
-| 待发布数 | `content_calendar` | 计数，筛选 `status` = 待发布 |
-| 总播放/阅读 | `content_metrics` | 求和 `views` + `reads` |
-| 总互动量 | `content_metrics` | 求和 `likes`+`comments`+`saves`+`shares` |
-| 粉丝变化 | `content_metrics` | 求和 `followers_total` |
-
-## 第二屏：平台表现
-
-- **柱状图**：`content_metrics` 按 `platform` 分组，求和 `views`
-- **条形图**：作品排行，`content_metrics` 按 `post_url` 降序取前 10
-- **折线图**：各平台互动率趋势，按 `collected_at`
-
-## 第三屏：内容效果
-
-- **饼图**：`topics` 按 `content_category` 分布
-- **柱状图**：`content_metrics` 按发布时间段分组平均播放
-
-## 第四屏：复盘分析
-
-- **表格**：`reviews` 按 `reviewed_at` 降序
-- **指标卡**：选题成功率 = 已完成选题 / 总选题
+> 数据为空时图表显示「暂无数据」是正常的。往表里写几条记录就有了。
 
 ---
 
-# 第八步：填写配置文件
+# 配置文件说明
 
-在项目目录创建 `config/config.json`：
+**不用手填。** 脚本第 6 步会自动回填 `base_app_token` 和 10 个 `table_id`。
 
-```bash
-cd /Users/lzh/MediaOps
-cp config/config.example.json config/config.json
-```
-
-然后编辑 `config/config.json`，只改 `feishu` 这一段，其余（模型、Worker、发布平台）保持不动：
+`config/config.json` 里 `feishu` 段的结构：
 
 ```json
 {
   "feishu": {
-    "app_id": "cli_xxxxxxxxxxxx",
-    "app_secret": "你复制的 App Secret",
-    "base_app_token": "BAZxxxxxxxxxxxxxx",
+    "app_id": "",
+    "app_secret": "",
+    "base_app_token": "BP2RbsIeEapzLFs6qT4c7xjvnnx",
     "tables": {
-      "accounts": "tblXXXXXX01",
-      "account_styles": "tblXXXXXX02",
-      "sources": "tblXXXXXX03",
-      "trends": "tblXXXXXX04",
-      "topics": "tblXXXXXX05",
-      "contents": "tblXXXXXX06",
-      "content_calendar": "tblXXXXXX07",
-      "publish_records": "tblXXXXXX08",
-      "content_metrics": "tblXXXXXX09",
-      "reviews": "tblXXXXXX10"
+      "accounts": "tblMzcJEiU3ARaic",
+      "account_styles": "tblsNZkssvk32LDL",
+      "sources": "tblBCoO1T2wMB1ZB",
+      "trends": "tbl04ypyXFNuLFe3",
+      "topics": "tblz54076YF89eXf",
+      "contents": "tblu8jAgejCkVksd",
+      "content_calendar": "tbldXgGSsfOTmT5I",
+      "publish_records": "tblhJODbW91E7rCU",
+      "content_metrics": "tblB6K4Oj76HvYhJ",
+      "reviews": "tblH8rvVpE5Ge4Ss"
     }
   }
 }
 ```
 
-> ⚠️ **JSON 不能写注释**。不要加 `//` 或 `#`，不要用中文引号「」，最后一组值后面不要留多余逗号。写完保存，编辑器如果提示 JSON 格式错误，先修好再继续。
+> `app_id` / `app_secret` 现在**留空即可**，lark-cli 路线不需要它们。字段保留是为了兼容早期配置，未来可以删。
+>
+> `config/config.json` 已在 `.gitignore` 里，不会提交 Git。
 
-## 怎么拿每张表的 Table ID
-
-在 Base 里点开任意一张表，看地址栏：
+**怎么手动拿 Table ID**：在 Base 里点开任意一张表，看地址栏
 
 ```
-https://xxx.feishu.cn/base/BAZxxxx?table=tblYYYY&view=vewZZZZ
-                                          └─ 这个就是 Table ID ─┘
+https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx?table=tblMzcJEiU3ARaic
+                                                        └─ Table ID ─┘
 ```
 
-逐张表点开，把 10 个 `tbl` 开头的 ID 填进对应位置。
-
-> 💡 **省力做法**：不确定每张表 ID 对应哪个字段没关系。先随便填，跑第九步的验证脚本，它会列出 Base 里所有表的真实 ID 和表名，你照着对回去即可。
+或者直接跑 `lark-cli base +table-list --base-token <token> --as user --format json`。
 
 ---
 
-# 第九步：验证连通性
-
-填完配置后，运行验证：
+# 校验
 
 ```bash
-cd /Users/lzh/MediaOps
 node scripts/verify-feishu.mjs
 ```
 
-这个脚本做五件事：
+五步：
 
 | 步骤 | 检查内容 |
 |------|---------|
-| 1 | App ID / Secret / Token 格式是否正常 |
-| 2 | 能否换到 tenant_access_token（凭证对不对） |
-| 3 | 能否读到 Base（协作者加没加） |
-| 4 | 列出 Base 里所有表（帮你核对 Table ID） |
-| 5 | **逐字段比对** 10 张表的 160 个字段：缺哪个、类型错哪个、单选选项漏哪些 |
+| 1 | `lark-cli auth status`，用户身份是否可用 |
+| 2 | Base 是否可访问，打印名称和 URL |
+| 3 | 列出 Base 里所有数据表 |
+| 4 | **逐字段比对** 160 个字段：缺必需、缺可选、类型错、选项漏、多余字段 |
+| 5 | 视图数量（20/20）、仪表盘数量（4/4） |
 
-全部通过时输出：
-
-```
-== 结果 ==
-✓ 10 张表结构完整：accounts、account_styles、...、reviews
-✓ 飞书数据中心校验通过，可以进入 P2 阶段（Worker 开发）
-```
-
-## 三个实用参数
+参数：
 
 ```bash
-# 建表前先看看每张表该有哪些字段（不联网）
-node scripts/verify-feishu.mjs --schema
-
-# 只重验某一张表
-node scripts/verify-feishu.mjs --table content_calendar
-
-# 展开每个字段的比对明细（含多余字段提示）
-node scripts/verify-feishu.mjs --verbose
+node scripts/verify-feishu.mjs --schema                    # 不联网，打印字段清单
+node scripts/verify-feishu.mjs --table content_calendar    # 只验一张表
+node scripts/verify-feishu.mjs --verbose                   # 展开每个字段的明细
 ```
-
-> 💡 `--schema` 特别适合建表时对照着看，比翻文档快。
 
 ## 结果怎么读
 
@@ -570,40 +508,144 @@ node scripts/verify-feishu.mjs --verbose
 |------|------|-----------|
 | `✓ 结构完整` | 字段全对 | 不用 |
 | `! 主体完整，缺 N 个可选字段` | 核心字段够用，辅助字段缺 | 可以先跑，功能受限 |
-| `✗ 结构有偏差` | 缺必需字段 / 类型错 / 选项不全 | **必须修** |
+| `✗ 结构有偏差` | 缺必需字段 / 类型错 / 选项不全 | **必须修**，重跑 `setup-feishu.mjs` 补齐 |
 
-标 `[必需]` 的字段缺失会直接阻断，必须补。
+校验通过时脚本会自动把 `table_id` 同步回 `config.json`，所以即使你手动改过 Base 也不会错位。
 
-## 报错排查表
+---
 
-| 错误码 / 提示 | 原因 | 解决 |
+# 报错排查
+
+## lark-cli 层
+
+| 现象 | 原因 | 解决 |
 |------|------|------|
-| `[10003] invalid param` | 凭证错误 | 重新复制 App ID / Secret；Secret 丢了去「凭证与基础信息」点重置 |
-| `解析失败 Unexpected token '#'` | JSON 里写了注释或中文引号 | 删掉注释，检查引号 |
-| `[99991663]` / `no permission` | 权限未开通 | 回第三步检查 `bitable:app`，改完要重新发布版本 |
-| `[1254040]` / `NOTEXIST` | Base 或 Table ID 错误 | 重新复制地址栏，注意别把 `&view=` 带进去 |
-| `[1254036]` / `FORBIDDEN` | 应用不是 Base 协作者 | 回第四步添加协作者「可管理」 |
-| `版本未生效` | 应用未发布 | 回第三步「创建版本」并发布 |
+| `command not found: lark-cli` | 连接器未启用 / PATH 未包含 | 启用飞书连接器，或用绝对路径 |
+| `unauthorized` / `token expired` | 授权过期 | `lark-cli auth login --recommend` |
+| `scope` / `permission` / `forbidden` | 授权范围不够 | 同上，`--recommend` 会补全 scope |
+| `lark-cli 返回非 JSON` | 参数写错，输出了帮助文本 | `DEBUG=1` 重跑看完整堆栈 |
+| `unsafe file path` | `--json @` 用了绝对路径 | 改成 cwd 下的相对路径 |
+| 退出码 10 | `risk: "high-risk-write"` | 命令加 `--yes` |
 
-脚本遇到错误会直接给出针对性的下一步提示，不用自己查文档。
+## 数据层
+
+| 现象 | 原因 | 解决 |
+|------|------|------|
+| `Base 不可访问` | token 错 / 不属于你 | 换 `--base <token>`，或去掉让它自动建 |
+| 建表成功但字段少几个 | 某字段类型不被 API 支持 | 看 warning，手动在网页补 |
+| 图表创建失败 | 仪表盘 API 对字段/聚合有限制 | 手动在网页补，不影响主流程 |
+| `record-list` 返回 0 条 | **分页参数问题，不是没写进去** | 用 `+record-get --record-id` 精确查 |
+| 写完立刻读不到最新值 | 多维表格写入是异步生效的 | 等 1-2 秒再读 |
+| `config.json 不是合法 JSON` | 有注释 / 中文引号 / 多余逗号 | 删掉 `#`、`//`，换成英文引号 |
+
+## 字段类型的坑
+
+| 想建的类型 | 实际怎么建 |
+|-----------|-----------|
+| 超链接 / URL | `type: text` + `style: { type: 'url' }` |
+| 电话 / 邮箱 | `type: text` + `style: { type: 'phone' \| 'email' }` |
+| 数字带小数 | `type: number` + `style: { type: 'plain', precision: 0..4 }` |
+| 单选 | `type: select` + `multiple: false` + `options` |
+| 多选 | `type: select` + `multiple: true` + `options` |
+
+---
+
+# 授权维护（重要）
+
+lark-cli 的用户授权是 **7 天 refresh**（`refreshExpiresAt`）。到期后所有命令会报 `unauthorized`。
+
+**手动刷新**：
+
+```bash
+lark-cli auth login --recommend
+```
+
+**自动检查**（建议加进 Worker 启动流程，P2 阶段实现）：
+
+```js
+// 每次启动 Worker 前检查，快过期就提醒
+const st = await lark(['auth', 'status'], { globalFlags: false });
+const exp = new Date(st.identities.user.refreshExpiresAt);
+const daysLeft = (exp - Date.now()) / 86400000;
+if (daysLeft < 2) console.warn(`飞书授权 ${daysLeft.toFixed(1)} 天后过期，请执行 lark-cli auth login --recommend`);
+```
+
+授权里已包含 `offline_access` scope，所以**只要在过期前刷新一次就能续上**，不会掉登录。
+
+---
+
+# lark-cli 命令速查
+
+脚本没覆盖到的场景，直接手敲：
+
+```bash
+# 全局约定：--as user --format json；成功判据 ok === true
+
+# 身份
+lark-cli auth status
+lark-cli auth login --recommend
+
+# Base
+lark-cli base +base-list
+lark-cli base +base-get --base-token <token>
+lark-cli base +base-create --name "名称" --table-name init --fields '[{"name":"id","type":"text"}]'
+
+# 表
+lark-cli base +table-list --base-token <token>
+lark-cli base +table-create --base-token <token> --name contents --fields @fields.json
+lark-cli base +table-delete --base-token <token> --table-id <tid> --yes
+
+# 字段
+lark-cli base +field-list --base-token <token> --table-id <tid>
+lark-cli base +field-create --base-token <token> --table-id <tid> --json @fields.json
+
+# 记录
+lark-cli base +record-batch-create --base-token <token> --table-id <tid> \
+  --json '{"create_records":[{"platform":["xhs"],"account_name":"测试账号"}]}'
+lark-cli base +record-list --base-token <token> --table-id <tid>
+lark-cli base +record-get --base-token <token> --table-id <tid> --record-id <rid>
+
+# 视图
+lark-cli base +view-list --base-token <token> --table-id <tid>
+lark-cli base +view-create --base-token <token> --table-id <tid> \
+  --json '{"name":"按平台看板","type":"kanban"}'
+
+# 仪表盘
+lark-cli base +dashboard-list --base-token <token>
+lark-cli base +dashboard-create --base-token <token> --name "第一屏"
+lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> \
+  --name "总播放量" --type statistics --data-config @cfg.json
+```
+
+**写记录时的坑**：单选字段的值必须是**数组**
+
+```jsonc
+// ✓ 对
+{ "platform": ["xhs"], "status": ["启用"] }
+
+// ✗ 错
+{ "platform": "xhs" }
+```
+
+---
+
+# 完整字段规范（SSOT）
+
+如果上面表格和代码不一致，以代码为准：
+
+- `adapters/feishu/schema.mjs` —— 表结构、视图、仪表盘的**唯一定义**
+- `lark-base-field-schema.md`（连接器内置）—— lark-cli 字段类型的官方规范
 
 ---
 
 # 完成检查清单
 
-- [ ] 创建了 Base「MediaOps 内容运营中心」
-- [ ] 记下了 Base App Token
-- [ ] 创建了自建应用 `MediaOps Worker`
-- [ ] 记下了 App ID 和 App Secret
-- [ ] 开通了 `bitable:app`、`drive:drive`、`im:message`、`docx:document`
-- [ ] 创建版本并发布（可用范围：仅企业内成员）
-- [ ] 把应用加为 Base 协作者，权限「可管理」
-- [ ] 创建了 10 张表，表名完全一致
-- [ ] 每张表字段与 `--schema` 输出一致（共 160 个字段，73 个必需）
-- [ ] `content_calendar` 的 status 有 13 个选项
-- [ ] 创建了 10 个视图
-- [ ] 创建了 4 屏仪表盘
-- [ ] 填写了 `config/config.json`
-- [ ] 运行 `verify-feishu.mjs` 全部通过
+- [ ] `lark-cli auth status` 返回 `ok: true` 且 `user.available: true`
+- [ ] 跑了 `node scripts/setup-feishu.mjs`，10 张表全部建成
+- [ ] `config/config.json` 里 `base_app_token` 和 10 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
+- [ ] 跑了 `node scripts/verify-feishu.mjs`，**10 张表结构完整、视图 20/20、仪表盘 4/4**
+- [ ] 打开 Base 能看到 4 屏仪表盘
+- [ ] `content_calendar` 的 `status` 有 13 个选项且顺序正确
+- [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权
 
 全部打勾后，P1 阶段完成，可以进入 P2（Worker 开发）。

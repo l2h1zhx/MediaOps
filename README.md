@@ -10,13 +10,15 @@
 
 ## 运营平台
 
-小红书、抖音、微信公众号
+支持 10 个平台：小红书、抖音、B站、视频号、微信公众号、YouTube、X、Instagram、Threads、知乎
+
+平台 DOM 适配放在独立的 Chrome 扩展里，主仓库只保留调度框架和平台无关接口。详见 [platform-capabilities.md](docs/platform-capabilities.md)。
 
 ## 技术栈
 
 - Node.js 22.5+
 - Python 3.10+（按需）
-- 飞书 Open API / 多维表格
+- 飞书多维表格（通过官方连接器 `lark-cli`，用本人身份读写）
 - 外部 LLM API 与图像生成 API
 - Chrome 浏览器自动化（CDP）
 
@@ -41,7 +43,7 @@ MediaOps/
 │   ├── jobs/              # 任务定义
 │   └── runtime/           # 运行时
 ├── adapters/              # 外部能力适配层
-│   ├── feishu/            # 飞书 Open API
+│   ├── feishu/            # 飞书多维表格（经 lark-cli）
 │   ├── trend-collector/   # 热点采集适配
 │   ├── publisher/         # 发布引擎适配
 │   ├── llm/               # 文本模型
@@ -72,34 +74,50 @@ MediaOps/
 
 ## 快速开始
 
-飞书数据中心只需手动点 4 步，10 张表和 160 个字段由脚本自动创建。
-
-详见 **[docs/feishu-quickstart.md](docs/feishu-quickstart.md)**，核心流程：
+飞书数据中心**不需要建应用、不需要开权限、不需要加协作者**。确认连接器已授权，跑一条命令即可。
 
 ```bash
-cp config/config.example.json config/config.json
-# 编辑 config.json，只填 app_id / app_secret / base_app_token 三个值
-
-node scripts/setup-feishu.mjs     # 自动建表并回填 table_id（可重复跑）
+lark-cli auth status              # 确认已授权（identities.user.available: true）
+cd /Users/lzh/MediaOps
+node scripts/setup-feishu.mjs     # 建 Base + 10 表 + 160 字段 + 20 视图 + 4 屏仪表盘
 node scripts/verify-feishu.mjs    # 逐字段校验
 ```
 
+脚本会自动创建：
+
+| 对象 | 数量 |
+|------|------|
+| 数据表 | 10 张 |
+| 字段 | 160 个（73 个必需） |
+| 视图 | 20 个（2 日历 + 6 表格 + 12 看板） |
+| 仪表盘 | 4 屏 / 13 个图表 |
+
+并把 `base_token` 和 10 个 `table_id` 回填到 `config/config.json`。**可重复执行**，已存在的全部跳过，只补缺失项。
+
+详见 **[docs/feishu-quickstart.md](docs/feishu-quickstart.md)**。
+
 | 命令 | 作用 |
 |------|------|
+| `node scripts/setup-feishu.mjs` | 全新搭建（自动建 Base） |
+| `node scripts/setup-feishu.mjs --base <token>` | 在已有 Base 上补齐 |
 | `node scripts/setup-feishu.mjs --dry-run` | 只看会建什么，不实际动手 |
-| `node scripts/setup-feishu.mjs` | 建 10 张表 + 160 字段，回填配置 |
+| `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图 |
+| `node scripts/setup-feishu.mjs --schema` | 打印 160 个字段清单（不联网） |
 | `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
-| `node scripts/verify-feishu.mjs --schema` | 打印表结构清单（不联网） |
+| `node scripts/verify-feishu.mjs --table <key>` | 只校验某一张表 |
+| `node scripts/verify-feishu.mjs --verbose` | 展开字段比对明细 |
 
 文档：
 
 | 文档 | 内容 |
 |------|------|
-| [feishu-quickstart.md](docs/feishu-quickstart.md) | 快速上手（推荐） |
-| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整手册（含视图、仪表盘手动配置） |
+| [feishu-quickstart.md](docs/feishu-quickstart.md) | 快速上手（推荐，两步） |
+| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整手册（表结构、视图、仪表盘、排查、lark-cli 速查） |
 | [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计 |
 | [architecture.md](docs/architecture.md) | 系统架构 |
 | [platform-capabilities.md](docs/platform-capabilities.md) | 10 平台能力矩阵 |
+
+> **授权会过期**：lark-cli 是 7 天 refresh 周期，到期执行 `lark-cli auth login --recommend`。P2 阶段会在 Worker 启动时自动检查。
 
 ## 开发阶段
 

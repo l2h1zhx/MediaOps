@@ -36,3 +36,6 @@ adapters/publisher/data/
 
 # OS
 Thumbs.db
+
+# 脚本临时文件
+.tmp/

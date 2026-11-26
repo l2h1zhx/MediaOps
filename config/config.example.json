@@ -1,20 +1,9 @@
 {
   "feishu": {
-    "app_id": "cli_xxxxxxxxxxxxxxxx",
-    "app_secret": "YOUR_APP_SECRET",
-    "base_app_token": "BAZxxxxxxxxxxxxxxxx",
-    "tables": {
-      "accounts": "tblXXXXXXXX01",
-      "account_styles": "tblXXXXXXXX02",
-      "sources": "tblXXXXXXXX03",
-      "trends": "tblXXXXXXXX04",
-      "topics": "tblXXXXXXXX05",
-      "contents": "tblXXXXXXXX06",
-      "content_calendar": "tblXXXXXXXX07",
-      "publish_records": "tblXXXXXXXX08",
-      "content_metrics": "tblXXXXXXXX09",
-      "reviews": "tblXXXXXXXX10"
-    }
+    "app_id": "",
+    "app_secret": "",
+    "base_app_token": "",
+    "tables": {}
   },
 
   "models": {
