@@ -1,0 +1,21 @@
+{
+  "name": "mediaops",
+  "version": "1.0.0",
+  "description": "自媒体内容运营系统 - 飞书为数据中心，Mac 为执行节点",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node worker/runtime/main.mjs",
+    "dev": "node --watch worker/runtime/main.mjs",
+    "collect": "node worker/jobs/collect-trends.mjs",
+    "publish": "node worker/jobs/prepare-publish.mjs",
+    "metrics": "node worker/jobs/collect-metrics.mjs",
+    "review": "node worker/jobs/generate-review.mjs",
+    "health": "node scripts/health-check.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

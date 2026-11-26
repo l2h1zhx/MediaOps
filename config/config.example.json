@@ -1,0 +1,68 @@
+# MediaOps 配置模板
+# 复制为 config.json 后填入实际值，config.json 已被 .gitignore 忽略
+
+{
+  "feishu": {
+    "app_id": "cli_xxxxxxxxxxxx",
+    "app_secret": "YOUR_APP_SECRET",
+    "base_app_token": "YOUR_BASE_APP_TOKEN",
+    "tables": {
+      "accounts": "tbl_xxx",
+      "account_styles": "tbl_xxx",
+      "sources": "tbl_xxx",
+      "trends": "tbl_xxx",
+      "topics": "tbl_xxx",
+      "contents": "tbl_xxx",
+      "content_calendar": "tbl_xxx",
+      "publish_records": "tbl_xxx",
+      "content_metrics": "tbl_xxx",
+      "reviews": "tbl_xxx"
+    }
+  },
+
+  "models": {
+    "text": {
+      "provider": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4o",
+      "api_key_env": "MEDIAOPS_TEXT_API_KEY",
+      "max_tokens": 4096,
+      "temperature": 0.7
+    },
+    "image": {
+      "provider": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-image-1",
+      "api_key_env": "MEDIAOPS_IMAGE_API_KEY",
+      "size": "1024x1024"
+    }
+  },
+
+  "task_models": {
+    "trend_summary": "text",
+    "topic_analysis": "text",
+    "content_generate": "text",
+    "platform_rewrite": "text",
+    "review_analysis": "text",
+    "cover_image": "image",
+    "inline_image": "image"
+  },
+
+  "worker": {
+    "concurrency": 1,
+    "log_level": "info",
+    "retry_max": 3,
+    "retry_delay_seconds": 60
+  },
+
+  "publish": {
+    "chrome_profile_dir": "local/chrome-profile",
+    "require_manual_confirm": true,
+    "platforms": ["xhs", "douyin", "wechat-mp"]
+  },
+
+  "collectors": {
+    "default_timeout_seconds": 20,
+    "max_items_per_source": 100
+  }
+}
