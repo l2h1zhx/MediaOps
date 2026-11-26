@@ -8,13 +8,16 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "start": "node worker/runtime/main.mjs",
-    "dev": "node --watch worker/runtime/main.mjs",
-    "collect": "node worker/jobs/collect-trends.mjs",
-    "publish": "node worker/jobs/prepare-publish.mjs",
-    "metrics": "node worker/jobs/collect-metrics.mjs",
-    "review": "node worker/jobs/generate-review.mjs",
-    "health": "node scripts/health-check.mjs",
+    "start": "node --no-warnings worker/runtime/main.mjs",
+    "dev": "node --no-warnings --watch worker/runtime/main.mjs",
+    "once": "node --no-warnings worker/runtime/main.mjs --once --force --verbose",
+    "health": "node --no-warnings scripts/health-check.mjs",
+    "status": "node --no-warnings scripts/worker-ctl.mjs status",
+    "dead": "node --no-warnings scripts/worker-ctl.mjs dead",
+    "retry": "node --no-warnings scripts/worker-ctl.mjs retry",
+    "daemon:install": "node --no-warnings scripts/daemon-install.mjs install",
+    "daemon:uninstall": "node --no-warnings scripts/daemon-install.mjs uninstall",
+    "daemon:status": "node --no-warnings scripts/daemon-install.mjs status",
     "feishu:setup": "node scripts/setup-feishu.mjs",
     "feishu:verify": "node scripts/verify-feishu.mjs",
     "feishu:export": "node scripts/export-schema.mjs"

@@ -21,6 +21,8 @@ local/cache/
 local/logs/
 local/queue.db
 local/chrome-profile/
+local/worker.lock
+local/*.lock
 data/
 
 # 运行时配置（含密钥、webhook、登录路径，禁止提交）

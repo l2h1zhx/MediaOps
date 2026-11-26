@@ -133,23 +133,45 @@ npm run feishu:verify             # 逐字段校验
 | [feishu-quickstart.md](docs/feishu-quickstart.md) | 人读的快速上手（路径 B） |
 | [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整参考（表结构、视图、仪表盘、排查、lark-cli 速查） |
 | [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计思路 |
+| [worker.md](docs/worker.md) | **Worker 机制**（队列、调度、job 开发、排查） |
 | [architecture.md](docs/architecture.md) | 系统架构 |
 | [platform-capabilities.md](docs/platform-capabilities.md) | 10 平台能力矩阵 |
 
-> **授权会过期**：lark-cli 是 7 天 refresh 周期，到期执行 `lark-cli auth login --recommend`。P2 阶段会在 Worker 启动时自动检查。
+> **授权会过期**：lark-cli 是 7 天 refresh 周期，到期执行 `lark-cli auth login --recommend`。Worker 启动时会检查，剩余不足 3 天会打警告。
+
+## 运行 Worker
+
+```bash
+npm run once        # 立刻把所有 job 跑一遍再退出（改完代码先验证这个）
+npm start           # 常驻运行
+npm run status      # 看队列、正在执行、最近运行
+npm run health      # 自检：授权 / 配置 / 10 表连通性 / 队列
+npm run daemon:install   # 装成 macOS LaunchAgent，开机自启 + 崩溃重启
+```
+
+Worker 每 5 秒 tick 一次：到点的 job 投进队列 → 抢一个执行（并发 1）→ 回收租约过期的僵死任务。
+
+队列基于本地 SQLite（`node:sqlite`，零 npm 依赖），业务数据仍然只在飞书。
+
+| job | 触发 | 做什么 |
+|-----|------|--------|
+| `health-check` | 每 5 分钟 | 授权、10 表可读性、队列堆积、dead 任务 |
+| `scan-calendar` | 每 2 分钟 | 扫发布日历，找出逾期 / 今日待办 / 等待人工发布 |
+
+加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
 
 ## 开发阶段
 
-| 阶段 | 内容 |
-|------|------|
-| P0 | 源码审计和项目初始化 |
-| P1 | 飞书数据中心（Base + 10 张表 + 仪表盘） |
-| P2 | MediaOps Worker（调度、队列、飞书适配） |
-| P3 | AI Gateway 和内容生产 |
-| P4 | 热点采集 |
-| P5 | 发布系统 |
-| P6 | 数据回采和复盘 |
-| P7 | 整体测试和稳定运行 |
+| 阶段 | 内容 | 状态 |
+|------|------|------|
+| P0 | 源码审计和项目初始化 | ✅ |
+| P1 | 飞书数据中心（Base + 10 张表 + 视图 + 仪表盘） | ✅ |
+| P2 | MediaOps Worker（调度、队列、飞书适配） | ✅ |
+| P3 | AI Gateway 和内容生产 | |
+| P4 | 热点采集 | |
+| P5 | 发布系统 | |
+| P6 | 数据回采和复盘 | |
+| P7 | 整体测试和稳定运行 | |
 
 ## 安全规则
 

@@ -1,0 +1,332 @@
+/**
+ * 飞书多维表格 · 业务语义层
+ *
+ * 在 client.mjs（原始 lark-cli 调用）之上，提供「按表 key 读写记录」的接口，
+ * 让 Worker / services 不用关心 --json 的矩阵格式、CellValue 编码规则、分页。
+ *
+ * 关键事实（实测）：
+ *   +record-list --json 返回的是「列式矩阵」不是对象数组：
+ *     { data: [[v1,v2,...], ...], fields: [列名...], field_type_list: [...], record_id_list: [...] }
+ *   所以要按 fields 的索引把每行 zip 回对象。
+ *
+ *   CellValue 编码（写记录时）：
+ *     text/phone/url  → "字符串"
+ *     number          → 12.5
+ *     select          → ["选项"]（多选可多个，单选也只能是数组）
+ *     datetime        → "2026-03-24 10:00"
+ *     checkbox        → true / false
+ *     user/group/link → [{"id":"ou_xxx"}]
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { lark, ROOT, writeTmp, LarkError } from './client.mjs';
+
+const CONFIG_PATH = path.join(ROOT, 'config', 'config.json');
+
+let cachedConfig = null;
+
+/** 读取 config/config.json（带缓存）；不存在则报错并给出指引 */
+export function loadConfig({ reload = false } = {}) {
+  if (cachedConfig && !reload) return cachedConfig;
+  if (!fs.existsSync(CONFIG_PATH)) {
+    throw new LarkError(
+      `配置不存在：${path.relative(ROOT, CONFIG_PATH)}。先跑 node scripts/setup-feishu.mjs`,
+      { type: 'config' }
+    );
+  }
+  try {
+    cachedConfig = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (e) {
+    throw new LarkError(`config.json 不是合法 JSON：${e.message}`, { type: 'config' });
+  }
+  return cachedConfig;
+}
+
+export function saveConfig(cfg) {
+  const tmp = `${CONFIG_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, CONFIG_PATH);
+  cachedConfig = cfg;
+}
+
+/** 取 Base token */
+export function baseToken() {
+  const t = loadConfig()?.feishu?.base_app_token;
+  if (!t) {
+    throw new LarkError('config.json 里没有 feishu.base_app_token，先跑 setup 脚本', {
+      type: 'config',
+    });
+  }
+  return t;
+}
+
+/** 按业务 key 取 table_id，兼容直接用 tbl 开头的裸 ID */
+export function tableId(keyOrId) {
+  if (/^tbl/.test(String(keyOrId))) return keyOrId;
+  const id = loadConfig()?.feishu?.tables?.[keyOrId];
+  if (!id) {
+    throw new LarkError(
+      `config.json 里没有表 ${keyOrId} 的 table_id，先跑 setup 脚本或 verify 脚本同步`,
+      { type: 'config' }
+    );
+  }
+  return id;
+}
+
+// ---------- 矩阵 → 对象 ----------
+
+/**
+ * 把 +record-list 的列式矩阵转成对象数组。
+ * 返回值每项包含 `_record_id`，字段值用原字段名。
+ */
+export function toObjects(d) {
+  const cols = d?.fields || [];
+  const ids = d?.record_id_list || [];
+  const rows = d?.data || [];
+  return rows.map((row, i) => {
+    const obj = { _record_id: ids[i] || null };
+    for (let j = 0; j < cols.length; j++) obj[cols[j]] = row[j] ?? null;
+    return obj;
+  });
+}
+
+// ---------- 读 ----------
+
+/**
+ * 列出记录。
+ *
+ * @param {string} key 表 key 或 table_id
+ * @param {object} [opts]
+ * @param {object} [opts.filter] lark-cli 的 filter JSON：{logic,conditions:[[field,op,val]]}
+ * @param {Array}  [opts.sort] 如 [{field:'due_at',desc:true}]
+ * @param {string[]} [opts.fields] 只取这些字段
+ * @param {number} [opts.limit] 默认 200
+ * @param {number} [opts.offset]
+ * @param {boolean} [opts.all] 自动翻页取全部（上限 2000）
+ * @returns {Promise<Array<object>>} 每项含 _record_id
+ */
+export async function list(key, opts = {}) {
+  const { filter, sort, fields, limit = 200, offset = 0, all = false } = opts;
+  const collected = [];
+  let cur = offset;
+
+  for (;;) {
+    const args = [
+      'base', '+record-list',
+      '--base-token', baseToken(),
+      '--table-id', tableId(key),
+      '--limit', String(all ? 200 : Math.min(limit, 200)),
+      '--offset', String(cur),
+      '--json',
+    ];
+    if (filter) args.push('--filter-json', JSON.stringify(filter));
+    if (sort?.length) args.push('--sort-json', JSON.stringify(sort));
+    if (fields?.length) for (const f of fields) args.push('--field-id', f);
+
+    const d = await lark(args);
+    const batch = toObjects(d);
+    collected.push(...batch);
+
+    if (!all) break;
+    if (!d?.has_more || batch.length === 0) break;
+    cur += batch.length;
+    if (cur >= 2000) break;
+  }
+
+  return collected;
+}
+
+/** 按 record_id 精确取一条（不依赖分页，最可靠） */
+export async function get(key, recordId) {
+  const d = await lark([
+    'base', '+record-get',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--record-id', recordId,
+  ]);
+  const list0 = toObjects(d);
+  return list0[0] || null;
+}
+
+// ---------- 写 ----------
+
+/** 新建一条，返回 record_id */
+export async function create(key, fields) {
+  const p = writeTmp(`rec-${Date.now()}.json`, fields);
+  const d = await lark([
+    'base', '+record-upsert',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--json', `@${p}`,
+  ]);
+  const ids = d?.record?.record_id_list || d?.record_id_list || [];
+  return ids[0] || null;
+}
+
+/** 更新指定记录 */
+export async function update(key, recordId, fields) {
+  const p = writeTmp(`upd-${Date.now()}.json`, fields);
+  const d = await lark([
+    'base', '+record-upsert',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--record-id', recordId,
+    '--json', `@${p}`,
+  ]);
+  return d?.record?.record_id_list?.[0] || recordId;
+}
+
+/**
+ * 批量创建。
+ * @param {object[]} records 每项是字段对象
+ */
+export async function batchCreate(key, records) {
+  if (!records?.length) return [];
+  const p = writeTmp(`batch-${Date.now()}.json`, { create_records: records });
+  const d = await lark([
+    'base', '+record-batch-create',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--json', `@${p}`,
+  ]);
+  return d?.records?.map((r) => r.record_id) || d?.record_id_list || [];
+}
+
+/**
+ * 批量更新。
+ * @param {Array<{record_id:string, fields:object}>} items
+ */
+export async function batchUpdate(key, items) {
+  if (!items?.length) return;
+  const p = writeTmp(`batchupd-${Date.now()}.json`, {
+    records: items.map((it) => ({ record_id: it.record_id, fields: it.fields })),
+  });
+  await lark([
+    'base', '+record-batch-update',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--json', `@${p}`,
+  ]);
+}
+
+/** 删除（需要 --yes） */
+export async function remove(key, recordIds) {
+  const ids = Array.isArray(recordIds) ? recordIds : [recordIds];
+  if (!ids.length) return;
+  const args = [
+    'base', '+record-delete',
+    '--base-token', baseToken(),
+    '--table-id', tableId(key),
+    '--yes',
+  ];
+  for (const id of ids) args.push('--record-id', id);
+  await lark(args);
+}
+
+/**
+ * 按业务主键 upsert：先按主键查，有则更新，无则创建。
+ * 注意 lark-cli 的 +record-upsert 不会按业务键自动 upsert，必须自己先查。
+ *
+ * @param {string} key 表 key
+ * @param {string} primaryField 主键字段名（如 account_id）
+ * @param {object} fields 字段对象，必须包含 primaryField
+ */
+export async function upsertByKey(key, primaryField, fields) {
+  const pk = fields[primaryField];
+  if (!pk) throw new LarkError(`upsertByKey 缺少主键值：${primaryField}`, { type: 'usage' });
+
+  const found = await list(key, {
+    filter: { logic: 'and', conditions: [[primaryField, '==', pk]] },
+    limit: 1,
+  });
+
+  if (found.length) {
+    await update(key, found[0]._record_id, fields);
+    return { recordId: found[0]._record_id, created: false };
+  }
+  const recordId = await create(key, fields);
+  return { recordId, created: true };
+}
+
+// ---------- CellValue 编码辅助 ----------
+
+/** select 字段：统一成数组 */
+export const encSelect = (v) => (v == null ? null : Array.isArray(v) ? v : [v]);
+
+/** checkbox：布尔兜底 */
+export const encCheckbox = (v) => Boolean(v);
+
+/** number：空值转 null，字符串数字转 number */
+export const encNumber = (v) =>
+  v === '' || v === null || v === undefined ? null : Number(v);
+
+/**
+ * datetime：飞书接受 "YYYY-MM-DD HH:mm" 字符串。
+ * 传 Date 或 ISO 字符串都会转成这个格式。
+ */
+export function encDatetime(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return fmtDateTime(v);
+  const s = String(v);
+  // 已经是 "2026-03-24 10:00" 这种就直接用
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return fmtDateTime(d);
+}
+
+/** 本地时区的 "YYYY-MM-DD HH:mm" */
+export function fmtDateTime(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(
+    d.getHours()
+  )}:${p(d.getMinutes())}`;
+}
+
+/** 本地时区的 "YYYY-MM-DD" */
+export function fmtDate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * 把飞书返回的日期值解析成 Date。
+ * 飞书同一个字段可能返回：毫秒时间戳（number）、"2026-03-24 10:00"、ISO 字符串，都会兼容。
+ * 空值或不认识的值返回 null（调用方自己判断，不要抛错打断整个任务）。
+ */
+export function parseDatetime(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number') {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (Array.isArray(v)) return parseDatetime(v[0]);
+  const s = String(v).trim();
+  // 纯数字字符串当时间戳
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return new Date(s.length === 10 ? n * 1000 : n);
+  }
+  const d = new Date(s.replace(' ', 'T'));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// ---------- filter 构造（只用实测可用的操作符） ----------
+
+export const F = {
+  /** 等于：["field","==",value] */
+  eq: (field, value) => [field, '==', value],
+  /** 不等于 */
+  ne: (field, value) => [field, '!=', value],
+  /** 文本包含 / 选项交集：["field","intersects",value] */
+  has: (field, value) => [field, 'intersects', value],
+};
+
+/** 组合成 and 条件的 filter 对象 */
+export function where(...conditions) {
+  const conds = conditions.filter(Boolean);
+  if (!conds.length) return null;
+  return { logic: 'and', conditions: conds };
+}
