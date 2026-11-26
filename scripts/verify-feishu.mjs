@@ -24,7 +24,8 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_PATH = path.join(ROOT, 'config', 'config.json');
-const FEISHU_API = 'https://open.feishu.cn/open-apis';
+// 默认飞书开放平台地址；可用 MEDIAOPS_FEISHU_API 覆盖（自建网关 / 代理 / 本地测试）
+const FEISHU_API = (process.env.MEDIAOPS_FEISHU_API || 'https://open.feishu.cn/open-apis').replace(/\/$/, '');
 
 const ARGV = process.argv.slice(2);
 const VERBOSE = ARGV.includes('--verbose');

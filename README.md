@@ -70,6 +70,37 @@ MediaOps/
 └── vendor/                # 上游代码参考副本
 ```
 
+## 快速开始
+
+飞书数据中心只需手动点 4 步，10 张表和 160 个字段由脚本自动创建。
+
+详见 **[docs/feishu-quickstart.md](docs/feishu-quickstart.md)**，核心流程：
+
+```bash
+cp config/config.example.json config/config.json
+# 编辑 config.json，只填 app_id / app_secret / base_app_token 三个值
+
+node scripts/setup-feishu.mjs     # 自动建表并回填 table_id（可重复跑）
+node scripts/verify-feishu.mjs    # 逐字段校验
+```
+
+| 命令 | 作用 |
+|------|------|
+| `node scripts/setup-feishu.mjs --dry-run` | 只看会建什么，不实际动手 |
+| `node scripts/setup-feishu.mjs` | 建 10 张表 + 160 字段，回填配置 |
+| `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
+| `node scripts/verify-feishu.mjs --schema` | 打印表结构清单（不联网） |
+
+文档：
+
+| 文档 | 内容 |
+|------|------|
+| [feishu-quickstart.md](docs/feishu-quickstart.md) | 快速上手（推荐） |
+| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整手册（含视图、仪表盘手动配置） |
+| [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计 |
+| [architecture.md](docs/architecture.md) | 系统架构 |
+| [platform-capabilities.md](docs/platform-capabilities.md) | 10 平台能力矩阵 |
+
 ## 开发阶段
 
 | 阶段 | 内容 |
