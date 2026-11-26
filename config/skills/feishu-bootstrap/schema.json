@@ -1,0 +1,1725 @@
+{
+  "$comment": "由 scripts/export-schema.mjs 从 adapters/feishu/schema.mjs 生成，请勿手改。改结构请改 .mjs 后重跑导出。",
+  "version": 1,
+  "stats": {
+    "tables": 10,
+    "fields": 160,
+    "required_fields": 73,
+    "views": 20,
+    "dashboards": 4,
+    "dashboard_blocks": 13
+  },
+  "type_hints": {
+    "字段为什么有两套类型": "不同接入方式的字段类型定义不一样，按你用的工具取对应那套。",
+    "lark_cli": {
+      "used_by": "WorkBuddy 飞书连接器 / lark-cli 命令行的 --fields 参数",
+      "text": "text（超链接/电话/邮箱也是 text，靠 style.type 区分）",
+      "number": "number + style:{type:\"plain\",precision:0..4}",
+      "select": "select + multiple:boolean + options:[{name}]",
+      "datetime": "datetime",
+      "checkbox": "checkbox",
+      "user": "user",
+      "attachment": "attachment"
+    },
+    "open_api": {
+      "used_by": "飞书 Open API / 官方 MCP（@larksuiteoapi/lark-mcp）",
+      "codes": {
+        "1": "多行文本",
+        "2": "数字",
+        "3": "单选",
+        "4": "多选",
+        "5": "日期",
+        "7": "复选框",
+        "11": "人员",
+        "13": "电话",
+        "15": "超链接",
+        "17": "附件"
+      }
+    }
+  },
+  "tables": [
+    {
+      "key": "accounts",
+      "name_cn": "账号管理",
+      "primary_field": "account_id",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "xhs",
+            "douyin",
+            "bilibili",
+            "channels",
+            "wechat-mp",
+            "youtube",
+            "x",
+            "instagram",
+            "threads",
+            "zsz"
+          ]
+        },
+        {
+          "name": "account_name",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_url",
+          "type": "text:url",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 15
+        },
+        {
+          "name": "account_positioning",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "target_audience",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_pillars",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "style_id",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "owner",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "publish_frequency",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "启用",
+            "停用"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "account_styles",
+      "name_cn": "账号风格库",
+      "primary_field": "style_id",
+      "fields": [
+        {
+          "name": "style_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "brand_positioning",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "target_audience",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "tone",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "writing_style",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "sentence_structure",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "title_patterns",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "opening_patterns",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_structure",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "visual_style",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "color_palette",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "cover_style",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "image_prompt_template",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "preferred_words",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "forbidden_words",
+          "type": "select:multi",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "compliance_rules",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "reference_content",
+          "type": "attachment",
+          "required": false,
+          "lark_cli": "attachment",
+          "open_api": 17
+        },
+        {
+          "name": "prompt_version",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        }
+      ]
+    },
+    {
+      "key": "sources",
+      "name_cn": "采集数据源",
+      "primary_field": "source_id",
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "source_name",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "source_type",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "python",
+            "http",
+            "rss"
+          ]
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "weibo",
+            "douyin",
+            "zhihu",
+            "bilibili",
+            "baidu",
+            "toutiao",
+            "custom"
+          ]
+        },
+        {
+          "name": "keywords",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "collector_path",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "enabled",
+          "type": "checkbox",
+          "required": true,
+          "lark_cli": "checkbox",
+          "open_api": 7
+        },
+        {
+          "name": "refresh_interval",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "last_collected_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "last_status",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "成功",
+            "失败"
+          ]
+        },
+        {
+          "name": "error_message",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        }
+      ]
+    },
+    {
+      "key": "trends",
+      "name_cn": "热点库",
+      "primary_field": "trend_id",
+      "fields": [
+        {
+          "name": "trend_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "source_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "weibo",
+            "douyin",
+            "zhihu",
+            "bilibili",
+            "baidu",
+            "toutiao",
+            "custom"
+          ]
+        },
+        {
+          "name": "keyword",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "url",
+          "type": "text:url",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 15
+        },
+        {
+          "name": "published_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "collected_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "heat_score",
+          "type": "number",
+          "required": true,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "summary",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_category",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3
+        },
+        {
+          "name": "related_accounts",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "dedup_key",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "trend_status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "新采集",
+            "已分析",
+            "已采用",
+            "已忽略"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "topics",
+      "name_cn": "选题库",
+      "primary_field": "topic_id",
+      "fields": [
+        {
+          "name": "topic_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "trend_ids",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "topic_title",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "topic_angle",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "target_audience",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "audience_pain",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_value",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "trend_score",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "account_fit_score",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "risk_score",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "priority",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "高",
+            "中",
+            "低"
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "decision",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "待决策",
+            "通过",
+            "放弃"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "待分析",
+            "待确认",
+            "已通过",
+            "已放弃",
+            "创作中",
+            "已完成"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        }
+      ]
+    },
+    {
+      "key": "contents",
+      "name_cn": "内容资产库",
+      "primary_field": "content_id",
+      "fields": [
+        {
+          "name": "content_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "topic_id",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_title",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "master_doc_url",
+          "type": "text:url",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 15
+        },
+        {
+          "name": "content_type",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "母版",
+            "平台版本"
+          ]
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "xhs",
+            "douyin",
+            "bilibili",
+            "channels",
+            "wechat-mp",
+            "youtube",
+            "x",
+            "instagram",
+            "threads",
+            "zsz"
+          ]
+        },
+        {
+          "name": "platform_title",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform_body",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "hashtags",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "cover_file_token",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "image_file_tokens",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "required": true,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "model_provider",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "model_name",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "prompt_version",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "review_status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "待审核",
+            "通过",
+            "退回"
+          ]
+        },
+        {
+          "name": "approved_by",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        }
+      ]
+    },
+    {
+      "key": "content_calendar",
+      "name_cn": "发布日历",
+      "primary_field": "task_id",
+      "fields": [
+        {
+          "name": "task_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "topic_id",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "xhs",
+            "douyin",
+            "bilibili",
+            "channels",
+            "wechat-mp",
+            "youtube",
+            "x",
+            "instagram",
+            "threads",
+            "zsz"
+          ]
+        },
+        {
+          "name": "task_title",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "task_type",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "选题",
+            "写文案",
+            "制作图片",
+            "审核",
+            "发布",
+            "复盘"
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "priority",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "高",
+            "中",
+            "低"
+          ]
+        },
+        {
+          "name": "start_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "due_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "scheduled_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "actual_published_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "待选题",
+            "待写文案",
+            "待制作图片",
+            "待审核",
+            "待修改",
+            "已审核",
+            "待发布",
+            "准备发布中",
+            "等待人工发布",
+            "已发布",
+            "待复盘",
+            "已完成",
+            "失败"
+          ]
+        },
+        {
+          "name": "checklist",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "reviewer",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "approved_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "publisher",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "publish_task_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "error_message",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "idempotency_key",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        }
+      ]
+    },
+    {
+      "key": "publish_records",
+      "name_cn": "发布记录",
+      "primary_field": "publish_id",
+      "fields": [
+        {
+          "name": "publish_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "task_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "xhs",
+            "douyin",
+            "bilibili",
+            "channels",
+            "wechat-mp",
+            "youtube",
+            "x",
+            "instagram",
+            "threads",
+            "zsz"
+          ]
+        },
+        {
+          "name": "platform_post_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "post_url",
+          "type": "text:url",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 15
+        },
+        {
+          "name": "publish_status",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "准备中",
+            "等待人工确认",
+            "已发布",
+            "失败"
+          ]
+        },
+        {
+          "name": "prepared_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "manual_confirmed_by",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "published_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "last_sync_at",
+          "type": "datetime",
+          "required": false,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "error_message",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "retry_count",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        }
+      ]
+    },
+    {
+      "key": "content_metrics",
+      "name_cn": "作品数据",
+      "primary_field": "metric_id",
+      "fields": [
+        {
+          "name": "metric_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "publish_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "xhs",
+            "douyin",
+            "bilibili",
+            "channels",
+            "wechat-mp",
+            "youtube",
+            "x",
+            "instagram",
+            "threads",
+            "zsz"
+          ]
+        },
+        {
+          "name": "post_url",
+          "type": "text:url",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 15
+        },
+        {
+          "name": "views",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "reads",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "likes",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "comments",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "saves",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "shares",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "followers_total",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "engagement_rate",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2,
+          "precision": 4
+        },
+        {
+          "name": "collected_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "data_source",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "官方API",
+            "浏览器读取",
+            "人工补录"
+          ]
+        },
+        {
+          "name": "data_quality",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "完整",
+            "部分",
+            "估算"
+          ]
+        },
+        {
+          "name": "day1_snapshot",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "day3_snapshot",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "day7_snapshot",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "day30_snapshot",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        }
+      ]
+    },
+    {
+      "key": "reviews",
+      "name_cn": "复盘库",
+      "primary_field": "review_id",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "content_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "publish_id",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "review_period",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "D1",
+            "D3",
+            "D7",
+            "D30",
+            "周报"
+          ]
+        },
+        {
+          "name": "performance_summary",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "views_comparison",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "engagement_comparison",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "strengths",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "weaknesses",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "topic_insights",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "style_insights",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "next_actions",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "reviewer",
+          "type": "user",
+          "required": false,
+          "lark_cli": "user",
+          "open_api": 11
+        },
+        {
+          "name": "reviewed_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "table": "content_calendar",
+      "views": [
+        {
+          "name": "月度发布日历",
+          "type": "calendar",
+          "calendar_field": "scheduled_at"
+        },
+        {
+          "name": "本周发布日历",
+          "type": "calendar",
+          "calendar_field": "scheduled_at"
+        },
+        {
+          "name": "今日待办",
+          "type": "grid"
+        },
+        {
+          "name": "我的任务",
+          "type": "grid"
+        },
+        {
+          "name": "待审核内容",
+          "type": "grid"
+        },
+        {
+          "name": "等待人工发布",
+          "type": "grid"
+        },
+        {
+          "name": "已发布内容",
+          "type": "grid"
+        },
+        {
+          "name": "延期任务",
+          "type": "grid"
+        },
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        },
+        {
+          "name": "按账号看板",
+          "type": "kanban",
+          "group_by_field": "account_id"
+        }
+      ]
+    },
+    {
+      "table": "topics",
+      "views": [
+        {
+          "name": "按优先级看板",
+          "type": "kanban",
+          "group_by_field": "priority"
+        },
+        {
+          "name": "按状态看板",
+          "type": "kanban",
+          "group_by_field": "status"
+        }
+      ]
+    },
+    {
+      "table": "contents",
+      "views": [
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        },
+        {
+          "name": "按审核状态看板",
+          "type": "kanban",
+          "group_by_field": "review_status"
+        }
+      ]
+    },
+    {
+      "table": "publish_records",
+      "views": [
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        },
+        {
+          "name": "按发布状态看板",
+          "type": "kanban",
+          "group_by_field": "publish_status"
+        }
+      ]
+    },
+    {
+      "table": "trends",
+      "views": [
+        {
+          "name": "按状态看板",
+          "type": "kanban",
+          "group_by_field": "trend_status"
+        },
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        }
+      ]
+    },
+    {
+      "table": "content_metrics",
+      "views": [
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        }
+      ]
+    },
+    {
+      "table": "accounts",
+      "views": [
+        {
+          "name": "按平台看板",
+          "type": "kanban",
+          "group_by_field": "platform"
+        }
+      ]
+    }
+  ],
+  "dashboards": [
+    {
+      "name": "第一屏 · 团队运营总览",
+      "blocks": [
+        {
+          "name": "选题总数",
+          "type": "statistics",
+          "config": {
+            "table_name": "topics",
+            "count_all": true
+          }
+        },
+        {
+          "name": "发布记录数",
+          "type": "statistics",
+          "config": {
+            "table_name": "publish_records",
+            "count_all": true
+          }
+        },
+        {
+          "name": "任务总数",
+          "type": "statistics",
+          "config": {
+            "table_name": "content_calendar",
+            "count_all": true
+          }
+        },
+        {
+          "name": "总播放量",
+          "type": "statistics",
+          "config": {
+            "table_name": "content_metrics",
+            "series": [
+              {
+                "field_name": "views",
+                "rollup": "SUM"
+              }
+            ]
+          }
+        },
+        {
+          "name": "总互动量",
+          "type": "statistics",
+          "config": {
+            "table_name": "content_metrics",
+            "series": [
+              {
+                "field_name": "likes",
+                "rollup": "SUM"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "第二屏 · 平台表现",
+      "blocks": [
+        {
+          "name": "各平台播放量",
+          "type": "column",
+          "config": {
+            "table_name": "content_metrics",
+            "group_by": [
+              {
+                "field_name": "platform"
+              }
+            ],
+            "series": [
+              {
+                "field_name": "views",
+                "rollup": "SUM"
+              }
+            ]
+          }
+        },
+        {
+          "name": "各平台互动量",
+          "type": "column",
+          "config": {
+            "table_name": "content_metrics",
+            "group_by": [
+              {
+                "field_name": "platform"
+              }
+            ],
+            "series": [
+              {
+                "field_name": "likes",
+                "rollup": "SUM"
+              }
+            ]
+          }
+        },
+        {
+          "name": "平台播放占比",
+          "type": "pie",
+          "config": {
+            "table_name": "content_metrics",
+            "group_by": [
+              {
+                "field_name": "platform"
+              }
+            ],
+            "series": [
+              {
+                "field_name": "views",
+                "rollup": "SUM"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "第三屏 · 内容效果",
+      "blocks": [
+        {
+          "name": "选题状态分布",
+          "type": "ring",
+          "config": {
+            "table_name": "topics",
+            "group_by": [
+              {
+                "field_name": "status"
+              }
+            ],
+            "count_all": true
+          }
+        },
+        {
+          "name": "内容类型分布",
+          "type": "pie",
+          "config": {
+            "table_name": "contents",
+            "group_by": [
+              {
+                "field_name": "content_type"
+              }
+            ],
+            "count_all": true
+          }
+        },
+        {
+          "name": "任务状态分布",
+          "type": "column",
+          "config": {
+            "table_name": "content_calendar",
+            "group_by": [
+              {
+                "field_name": "status"
+              }
+            ],
+            "count_all": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "第四屏 · 复盘分析",
+      "blocks": [
+        {
+          "name": "复盘总数",
+          "type": "statistics",
+          "config": {
+            "table_name": "reviews",
+            "count_all": true
+          }
+        },
+        {
+          "name": "复盘周期分布",
+          "type": "pie",
+          "config": {
+            "table_name": "reviews",
+            "group_by": [
+              {
+                "field_name": "review_period"
+              }
+            ],
+            "count_all": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -74,46 +74,63 @@ MediaOps/
 
 ## 快速开始
 
-飞书数据中心**不需要建应用、不需要开权限、不需要加协作者**。确认连接器已授权，跑一条命令即可。
+飞书数据中心的第一步只有一个：**选一条适合你的接入路径**。表结构是数据，怎么建进去不重要。
+
+| 路径 | 适合谁 | 前置成本 |
+|------|--------|---------|
+| **A · 让 AI 帮你建**（推荐） | 任何用 AI agent 的人 | 把 `config/skills/feishu-bootstrap/SKILL.md` 交给你的 agent，说"搭飞书" |
+| **B · 跑脚本** | 本机有 Node + 飞书连接器 | 一条命令 |
+| **C · 手动建** | 想完全掌控 / 用别的工具 | 照 `schema.json` 点 160 个字段 |
+
+三条路径产出完全一致：**10 张表 / 160 字段（73 必需）/ 20 视图 / 4 屏仪表盘 13 图表**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
+
+### 路径 A：交给 AI
+
+`config/skills/feishu-bootstrap/` 是一个自包含的 skill：
+
+- `SKILL.md` —— 给 AI 执行的操作手册（探测环境 → 建 Base → 逐表建 → 建视图 → 建仪表盘 → 校验 → 交付报告）
+- `schema.json` —— 平台无关的完整表结构（38 KB，含 lark-cli 与 Open API 两套字段类型映射）
+
+把它放进任何支持 skill / 自定义指令的 agent（WorkBuddy、Claude Code、Cursor、Codex……），说一句"搭飞书"，它会自己判断该用哪条接入方式，然后建完。
+
+**不要求目标机器有 Node。** AI 直接调飞书接口，`schema.json` 是纯数据。
+
+`schema.json` 由 `node scripts/export-schema.mjs` 从 `adapters/feishu/schema.mjs` 生成，别手改。
+
+### 路径 B：跑脚本
 
 ```bash
 lark-cli auth status              # 确认已授权（identities.user.available: true）
-cd /Users/lzh/MediaOps
-node scripts/setup-feishu.mjs     # 建 Base + 10 表 + 160 字段 + 20 视图 + 4 屏仪表盘
-node scripts/verify-feishu.mjs    # 逐字段校验
+npm run feishu:setup              # 建 Base + 10 表 + 160 字段 + 20 视图 + 4 屏仪表盘
+npm run feishu:verify             # 逐字段校验
 ```
 
-脚本会自动创建：
-
-| 对象 | 数量 |
-|------|------|
-| 数据表 | 10 张 |
-| 字段 | 160 个（73 个必需） |
-| 视图 | 20 个（2 日历 + 6 表格 + 12 看板） |
-| 仪表盘 | 4 屏 / 13 个图表 |
-
-并把 `base_token` 和 10 个 `table_id` 回填到 `config/config.json`。**可重复执行**，已存在的全部跳过，只补缺失项。
-
-详见 **[docs/feishu-quickstart.md](docs/feishu-quickstart.md)**。
+**可重复执行**，已存在的全部跳过，只补缺失项。
 
 | 命令 | 作用 |
 |------|------|
-| `node scripts/setup-feishu.mjs` | 全新搭建（自动建 Base） |
+| `npm run feishu:setup` | 全新搭建（自动建 Base） |
 | `node scripts/setup-feishu.mjs --base <token>` | 在已有 Base 上补齐 |
 | `node scripts/setup-feishu.mjs --dry-run` | 只看会建什么，不实际动手 |
 | `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图 |
-| `node scripts/setup-feishu.mjs --schema` | 打印 160 个字段清单（不联网） |
-| `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
+| `npm run feishu:verify` | 五步校验，逐字段比对 |
 | `node scripts/verify-feishu.mjs --table <key>` | 只校验某一张表 |
-| `node scripts/verify-feishu.mjs --verbose` | 展开字段比对明细 |
+| `npm run feishu:export` | 重新导出 `schema.json` |
 
-文档：
+### 路径 C：手动建
+
+打开 `config/skills/feishu-bootstrap/schema.json`，按 `tables[].key` 建表（表名用英文 key），按 `fields[]` 建字段（第一项必须是主字段）。
+
+> **字段类型有两套**，按你用的工具取：`lark_cli`（字符串，WorkBuddy 连接器 / lark-cli）或 `open_api`（数字码，官方 MCP / Open API）。
+
+### 文档
 
 | 文档 | 内容 |
 |------|------|
-| [feishu-quickstart.md](docs/feishu-quickstart.md) | 快速上手（推荐，两步） |
-| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整手册（表结构、视图、仪表盘、排查、lark-cli 速查） |
-| [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计 |
+| [feishu-bootstrap/SKILL.md](config/skills/feishu-bootstrap/SKILL.md) | **AI 执行手册**（三条路径 + 已知的坑） |
+| [feishu-quickstart.md](docs/feishu-quickstart.md) | 人读的快速上手（路径 B） |
+| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整参考（表结构、视图、仪表盘、排查、lark-cli 速查） |
+| [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计思路 |
 | [architecture.md](docs/architecture.md) | 系统架构 |
 | [platform-capabilities.md](docs/platform-capabilities.md) | 10 平台能力矩阵 |
 

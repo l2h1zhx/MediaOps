@@ -4,6 +4,13 @@
 
 不需要创建飞书自建应用，不需要开权限，不需要加协作者。
 
+> 📌 **本文是「路径 B：本机跑脚本」的说明。**
+>
+> - 想交给 AI 帮你建 → 看 [`config/skills/feishu-bootstrap/SKILL.md`](../config/skills/feishu-bootstrap/SKILL.md)
+> - 想手动建 / 用别的 MCP → 照 [`config/skills/feishu-bootstrap/schema.json`](../config/skills/feishu-bootstrap/schema.json)
+>
+> 三条路径产出完全一致。
+
 ---
 
 ## 总览

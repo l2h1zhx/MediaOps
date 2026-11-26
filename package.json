@@ -14,7 +14,10 @@
     "publish": "node worker/jobs/prepare-publish.mjs",
     "metrics": "node worker/jobs/collect-metrics.mjs",
     "review": "node worker/jobs/generate-review.mjs",
-    "health": "node scripts/health-check.mjs"
+    "health": "node scripts/health-check.mjs",
+    "feishu:setup": "node scripts/setup-feishu.mjs",
+    "feishu:verify": "node scripts/verify-feishu.mjs",
+    "feishu:export": "node scripts/export-schema.mjs"
   },
   "dependencies": {},
   "devDependencies": {}
