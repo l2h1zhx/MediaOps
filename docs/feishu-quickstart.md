@@ -4,12 +4,13 @@
 
 不需要创建飞书自建应用，不需要开权限，不需要加协作者。
 
-> 📌 **本文是「路径 B：本机跑脚本」的说明。**
+> 📌 **本文是「方式二：本机跑脚本」的说明（WorkBuddy + Node 环境）。**
 >
 > - 想交给 AI 帮你建 → 看 [`config/skills/feishu-bootstrap/SKILL.md`](../config/skills/feishu-bootstrap/SKILL.md)
-> - 想手动建 / 用别的 MCP → 照 [`config/skills/feishu-bootstrap/schema.json`](../config/skills/feishu-bootstrap/schema.json)
+> - 不是 WorkBuddy 的 agent（Claude Code / Cursor / Codex）→ 同上那份 SKILL.md，走官方 MCP 分支
+> - 想手动建 → 照 [`config/skills/feishu-bootstrap/schema.json`](../config/skills/feishu-bootstrap/schema.json)
 >
-> 三条路径产出完全一致。
+> 表结构三条路径一致。唯一差异：**官方 MCP 建不了 4 屏仪表盘**（飞书 Open API 只有 list/copy，没有 create 接口），走那条路的需要在网页手动建。
 
 ---
 

@@ -74,30 +74,32 @@ MediaOps/
 
 ## 快速开始
 
-飞书数据中心的第一步只有一个：**选一条适合你的接入路径**。表结构是数据，怎么建进去不重要。
+飞书数据中心的接入方式按用户环境自动分流：**用 WorkBuddy 的走连接器（零配置），其它 AI agent 走飞书官方 MCP。**
 
-| 路径 | 适合谁 | 前置成本 |
-|------|--------|---------|
-| **A · 让 AI 帮你建**（推荐） | 任何用 AI agent 的人 | 把 `config/skills/feishu-bootstrap/SKILL.md` 交给你的 agent，说"搭飞书" |
-| **B · 跑脚本** | 本机有 Node + 飞书连接器 | 一条命令 |
-| **C · 手动建** | 想完全掌控 / 用别的工具 | 照 `schema.json` 点 160 个字段 |
+| 环境 | 走哪条 | 前置成本 | 能建仪表盘吗 |
+|------|--------|---------|-------------|
+| WorkBuddy | 飞书连接器（`lark-cli`） | 点一下授权 | ✅ |
+| Claude Code / Cursor / Codex / 其它 | 飞书官方 MCP | 建自建应用 + 开 `bitable:app` + 发布版本 | ❌ 只能手动建 |
+| 本机有 Node + 连接器 | 跑脚本 | 一条命令 | ✅ |
 
-三条路径产出完全一致：**10 张表 / 160 字段（73 必需）/ 20 视图 / 4 屏仪表盘 13 图表**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
+三条路径产出的表结构完全一致：**10 张表 / 160 字段（73 必需）/ 20 视图**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
 
-### 路径 A：交给 AI
+> **仪表盘是唯一的差异**：飞书 Open API 的仪表盘只有 `list` / `copy`，**没有创建接口**。所以走官方 MCP 的 agent 建不出 4 屏仪表盘，需在网页手动建（约 3 分钟，表和视图建完系统就能跑）。走 WorkBuddy 连接器的没有这个限制。
+
+### 方式一：交给 AI（推荐）
 
 `config/skills/feishu-bootstrap/` 是一个自包含的 skill：
 
-- `SKILL.md` —— 给 AI 执行的操作手册（探测环境 → 建 Base → 逐表建 → 建视图 → 建仪表盘 → 校验 → 交付报告）
-- `schema.json` —— 平台无关的完整表结构（38 KB，含 lark-cli 与 Open API 两套字段类型映射）
+- `SKILL.md` —— 给 AI 执行的操作手册。开头就是一条判断：**用 WorkBuddy → 连接器；不是 → 官方 MCP**，不用用户选。
+- `schema.json` —— 平台无关的完整表结构（38 KB），每个字段同时给 `lark_cli`（字符串类型）和 `open_api`（数字码）两套映射。
 
-把它放进任何支持 skill / 自定义指令的 agent（WorkBuddy、Claude Code、Cursor、Codex……），说一句"搭飞书"，它会自己判断该用哪条接入方式，然后建完。
+把它放进任何支持 skill / 自定义指令的 agent，说一句"搭飞书"，它会自己探测环境、选路线、建完、校验、出报告。
 
-**不要求目标机器有 Node。** AI 直接调飞书接口，`schema.json` 是纯数据。
+**不要求目标机器有 Node。** `schema.json` 是纯数据。
 
 `schema.json` 由 `node scripts/export-schema.mjs` 从 `adapters/feishu/schema.mjs` 生成，别手改。
 
-### 路径 B：跑脚本
+### 方式二：跑脚本（WorkBuddy + Node 环境）
 
 ```bash
 lark-cli auth status              # 确认已授权（identities.user.available: true）
@@ -117,11 +119,11 @@ npm run feishu:verify             # 逐字段校验
 | `node scripts/verify-feishu.mjs --table <key>` | 只校验某一张表 |
 | `npm run feishu:export` | 重新导出 `schema.json` |
 
-### 路径 C：手动建
+### 方式三：手动建
 
 打开 `config/skills/feishu-bootstrap/schema.json`，按 `tables[].key` 建表（表名用英文 key），按 `fields[]` 建字段（第一项必须是主字段）。
 
-> **字段类型有两套**，按你用的工具取：`lark_cli`（字符串，WorkBuddy 连接器 / lark-cli）或 `open_api`（数字码，官方 MCP / Open API）。
+> **字段类型有两套**，按你用的工具取：`lark_cli`（字符串，WorkBuddy 连接器）或 `open_api`（数字码，官方 MCP / Open API）。
 
 ### 文档
 
