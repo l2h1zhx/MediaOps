@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "include_builtin": true,
+  "sources": [
+    {
+      "id": "custom_rss_example",
+      "label": "自定义 RSS 示例",
+      "type": "rss",
+      "url": "https://example.com/feed.xml",
+      "enabled": false,
+      "default": false,
+      "timeout_seconds": 20,
+      "refresh_seconds": 600,
+      "max_stale_seconds": 86400
+    }
+  ]
+}

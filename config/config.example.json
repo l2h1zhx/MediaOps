@@ -1,22 +1,19 @@
-# MediaOps 配置模板
-# 复制为 config.json 后填入实际值，config.json 已被 .gitignore 忽略
-
 {
   "feishu": {
-    "app_id": "cli_xxxxxxxxxxxx",
+    "app_id": "cli_xxxxxxxxxxxxxxxx",
     "app_secret": "YOUR_APP_SECRET",
-    "base_app_token": "YOUR_BASE_APP_TOKEN",
+    "base_app_token": "BAZxxxxxxxxxxxxxxxx",
     "tables": {
-      "accounts": "tbl_xxx",
-      "account_styles": "tbl_xxx",
-      "sources": "tbl_xxx",
-      "trends": "tbl_xxx",
-      "topics": "tbl_xxx",
-      "contents": "tbl_xxx",
-      "content_calendar": "tbl_xxx",
-      "publish_records": "tbl_xxx",
-      "content_metrics": "tbl_xxx",
-      "reviews": "tbl_xxx"
+      "accounts": "tblXXXXXXXX01",
+      "account_styles": "tblXXXXXXXX02",
+      "sources": "tblXXXXXXXX03",
+      "trends": "tblXXXXXXXX04",
+      "topics": "tblXXXXXXXX05",
+      "contents": "tblXXXXXXXX06",
+      "content_calendar": "tblXXXXXXXX07",
+      "publish_records": "tblXXXXXXXX08",
+      "content_metrics": "tblXXXXXXXX09",
+      "reviews": "tblXXXXXXXX10"
     }
   },
 
@@ -52,7 +49,9 @@
     "concurrency": 1,
     "log_level": "info",
     "retry_max": 3,
-    "retry_delay_seconds": 60
+    "retry_delay_seconds": 60,
+    "poll_interval_seconds": 30,
+    "lock_timeout_seconds": 600
   },
 
   "publish": {
@@ -64,6 +63,7 @@
 
   "collectors": {
     "default_timeout_seconds": 20,
-    "max_items_per_source": 100
+    "max_items_per_source": 100,
+    "sources_config": "config/trend-sources.json"
   }
 }
