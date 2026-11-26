@@ -1,5 +1,5 @@
 // 从发布素材 md 生成 publish.json，写进 NAS 工程目录，并校验。
-// 用法：node src/make-publish.mjs <发布素材.md> <工程目录> [--require 账号名标签] [--schedule "2026-11-05 18:00"]
+// 用法：node adapters/publisher/core/make-publish.mjs <发布素材.md> <工程目录> [--require 账号名标签] [--schedule "2026-11-05 18:00"]
 //
 // md 约定（发布 skill 的模板，见上游仓库 skills/mediaops-publish）：
 //   头部：「> 序号：31」「> 定时发布：2026-11-05 18:00」

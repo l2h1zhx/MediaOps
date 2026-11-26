@@ -20,17 +20,17 @@ import { config, notify } from './feishu.mjs';
 import { collectFollowers } from './followers.mjs';
 import * as drv from './driver.mjs';
 import { SITE } from './site.mjs';
-import { learnOn, learnUrl, GROUP_URL } from './learn.mjs';
+import { helpOn, troubleHint } from './learn.mjs';
 import { validateProject } from './validate.mjs';
 import { STORE_URL, pluginInfo } from './plugin.mjs';
 import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
-// 出错时附一次交流群和教程入口；每天最多一次，不刷屏（config.learnLinks = false 关掉）
-function helpTip() {
-  if (!learnOn(config)) return '';
+// 出错时附带排查方向；每天最多一次，不刷屏（config.helpLinks = false 关掉）
+function helpTip(stage) {
+  if (!helpOn(config)) return '';
   const day = new Date().toLocaleDateString('sv-SE');
-  if (getMeta('learnTipDay') === day) return '';
-  setMeta('learnTipDay', day);
-  return `\n\n💡 平台改版或卡住了：交流群和踩坑手册 ${GROUP_URL} ；完整教程 ${learnUrl('mediaops-error')}`;
+  if (getMeta('helpTipDay') === day) return '';
+  setMeta('helpTipDay', day);
+  return '\n\n' + troubleHint(stage);
 }
 
 const args = process.argv.slice(2), cmd = args[0];
@@ -61,7 +61,9 @@ const projectOf = (ep, pj) => ({ dir: path.relative(config.rootPath, ep.dir), da
 // 停用的平台：config.disabled（系统页里开关）。从登录、体检、保活、发布、采粉丝里都去掉
 // 每次现读 config.disabled：网页「系统 → 平台」改的是同一个 config 对象，守护进程不用重启就生效
 export const DISABLED = { has: (id) => (config.disabled || []).includes(id) };
-const ALL_IDS = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram', 'threads', ...(config.batches?.flat().includes('wechat') ? ['wechat'] : []), 'zsz'];
+// 全平台清单。wechat 指微信公众号（与 channels 视频号是不同平台）；
+// zsz 需配置自有站点才启用，其余平台由 config.disabled 控制。
+const ALL_IDS = ['bilibili', 'xhs', 'douyin', 'channels', 'wechat', 'youtube', 'x', 'instagram', 'threads', 'zsz'];
 // 每次都重算：知识站可能在系统页停用（SITE 热更新），停用的平台由 config.disabled 决定
 const canPublish = id => id !== 'zsz' || !SITE?.salesOnly;
 const ALL = () => ALL_IDS.filter(id => (id !== 'zsz' || SITE) && !DISABLED.has(id) && canPublish(id));   // 没配自有站点就不管 zsz；停用的不管
@@ -344,7 +346,7 @@ async function metricsReport(list, { accounts = true } = {}) {
 
 async function doctor() {
   const p = pluginInfo();
-  if (!p.dir) throw new Error(`还没装发布助手：运行 node src/hub.mjs login，在专用 Chrome 里从应用商店添加（${STORE_URL}）`);
+  if (!p.dir) throw new Error(`还没装发布助手：运行 node adapters/publisher/core/hub.mjs login，在专用 Chrome 里从应用商店添加（${STORE_URL}）`);
   console.log(`发布助手：${p.source === 'store' ? '商店版' : '本地'} ${p.version || ''}`);
   await drv.ensure();
   const only = opt('--only') ? opt('--only').split(',').filter(id => LOGIN_PAGES[id]) : null;

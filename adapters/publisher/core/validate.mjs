@@ -31,9 +31,9 @@ export async function validateProject(dir) {
   return { ok: !errors.length, errors, warnings, text: lines.join('\n') };
 }
 
-// node src/validate.mjs <工程目录>
+// node adapters/publisher/core/validate.mjs <工程目录>
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const dir = process.argv[2];
-  if (!dir) { console.error('用法：node src/validate.mjs <工程目录>'); process.exit(2); }
+  if (!dir) { console.error('用法：node adapters/publisher/core/validate.mjs <工程目录>'); process.exit(2); }
   const r = await validateProject(path.resolve(dir)); console.log(r.text); process.exit(r.ok ? 0 : 1);
 }

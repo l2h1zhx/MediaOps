@@ -21,6 +21,12 @@ local/cache/
 local/logs/
 local/queue.db
 local/chrome-profile/
+data/
+
+# 运行时配置（含密钥、webhook、登录路径，禁止提交）
+config/config.json
+adapters/publisher/config.json
+adapters/publisher/data/
 
 # IDE
 .idea/
