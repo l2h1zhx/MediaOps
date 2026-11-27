@@ -60,7 +60,7 @@ MediaOps/
 │   ├── publish-service/   # 发布服务
 │   └── metrics-service/   # 数据指标服务
 ├── config/                # 配置
-│   ├── models/            # 模型配置
+│   ├── models/            # 模型配置（官方/中转站可切换，见 docs/ai-models.md）
 │   ├── collectors/        # 采集器配置
 │   └── platforms/         # 平台配置
 ├── local/                 # 本地运行时（不入库）
@@ -82,7 +82,7 @@ MediaOps/
 | Claude Code / Cursor / Codex / 其它 | 飞书官方 MCP | 建自建应用 + 开 `bitable:app` + 发布版本 | ❌ 只能手动建 |
 | 本机有 Node + 连接器 | 跑脚本 | 一条命令 | ✅ |
 
-三条路径产出的表结构完全一致：**10 张表 / 160 字段（73 必需）/ 20 视图**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
+三条路径产出的表结构完全一致：**10 业务表 + 1 使用说明表 / 166 字段（77 必需）/ 20 视图**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
 
 > **仪表盘是唯一的差异**：飞书 Open API 的仪表盘只有 `list` / `copy`，**没有创建接口**。所以走官方 MCP 的 agent 建不出 4 屏仪表盘，需在网页手动建（约 3 分钟，表和视图建完系统就能跑）。走 WorkBuddy 连接器的没有这个限制。
 
@@ -103,7 +103,7 @@ MediaOps/
 
 ```bash
 lark-cli auth status              # 确认已授权（identities.user.available: true）
-npm run feishu:setup              # 建 Base + 10 表 + 160 字段 + 20 视图 + 4 屏仪表盘
+npm run feishu:setup              # 建 Base + 10 业务表 + 1 使用说明表 + 166 字段 + 20 视图 + 4 屏仪表盘
 npm run feishu:verify             # 逐字段校验
 ```
 
@@ -121,7 +121,7 @@ npm run feishu:verify             # 逐字段校验
 
 ### 方式三：手动建
 
-打开 `config/skills/feishu-bootstrap/schema.json`，按 `tables[].key` 建表（表名用英文 key），按 `fields[]` 建字段（第一项必须是主字段）。
+打开 `config/skills/feishu-bootstrap/schema.json`，按 `tables[].key` 建表（表名用中文名（如「账号管理」，代码里用英文 key 映射）），按 `fields[]` 建字段（第一项必须是主字段）。
 
 > **字段类型有两套**，按你用的工具取：`lark_cli`（字符串，WorkBuddy 连接器）或 `open_api`（数字码，官方 MCP / Open API）。
 
@@ -157,6 +157,11 @@ Worker 每 5 秒 tick 一次：到点的 job 投进队列 → 抢一个执行（
 |-----|------|--------|
 | `health-check` | 每 5 分钟 | 授权、10 表可读性、队列堆积、dead 任务 |
 | `scan-calendar` | 每 2 分钟 | 扫发布日历，找出逾期 / 今日待办 / 等待人工发布 |
+| `collect-trends` | 每 30 分钟 | 采集热点写 trends 表（按 dedup_key 幂等） |
+| `publish-check` | 每小时 | 到期任务 dry-run 准备，等人工发布 |
+| `metrics-check` | 每天 09:00 | 数据回采写 content_metrics + 到期复盘 |
+| `topic-plan` | 每小时 | AI 评估新热点 → 七维打分选题（待人工决策） |
+| `daily-report` | 每天 09:00 | 运营日报：昨日成果 + 今日待办 + 选题建议 + 撞车提醒 |
 
 加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
 
@@ -167,11 +172,18 @@ Worker 每 5 秒 tick 一次：到点的 job 投进队列 → 抢一个执行（
 | P0 | 源码审计和项目初始化 | ✅ |
 | P1 | 飞书数据中心（Base + 10 张表 + 视图 + 仪表盘） | ✅ |
 | P2 | MediaOps Worker（调度、队列、飞书适配） | ✅ |
-| P3 | AI Gateway 和内容生产 | |
-| P4 | 热点采集 | |
-| P5 | 发布系统 | |
-| P6 | 数据回采和复盘 | |
-| P7 | 整体测试和稳定运行 | |
+| P3 | AI Gateway 和内容生产（文本/图片生成，官方/中转站可切换） | ✅ |
+| P4 | 热点采集（内置 6 平台 + 自定义源，幂等写入） | ✅ |
+| P5 | 发布系统（编排 + dry-run + 人工确认发布） | ✅ |
+| P6 | 数据回采和复盘（采集/人工补录 + D1/D3/D7/D30 复盘） | ✅ |
+| P7 | 整体测试和稳定运行（5 job 单轮全通） | ✅ |
+| P8 | 吸收 Easel/CreatorHub/麦田：AI选题打分、竞品分析、模板排版、数据大屏、发布防重、断点续跑 | ✅ |
+
+> P8 新增能力详见 [enhancements.md](docs/enhancements.md)。
+>
+> 实测说明：P3-P6 均已在本地跑通并真实写入飞书；`MEDIAOPS_AI_MOCK=1` 可不开额度验证 AI 链路；
+> 内置热点平台与真实发布/数据回采依赖上游接口和专用 Chrome，本地环境不可达时代码链路仍可跑通
+> （用 `MEDIAOPS_SKIP_BUILTIN=1` 跳过内置平台，或走 mock/人工补录路径）。
 
 ## 安全规则
 

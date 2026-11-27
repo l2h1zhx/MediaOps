@@ -9,8 +9,13 @@
 
 import healthCheck from './health-check.mjs';
 import scanCalendar from './scan-calendar.mjs';
+import collectTrends from './collect-trends.mjs';
+import publishCheck from './publish-check.mjs';
+import metricsCheck from './metrics-check.mjs';
+import topicPlan from './topic-plan.mjs';
+import dailyReport from './daily-report.mjs';
 
-export const JOBS = [healthCheck, scanCalendar];
+export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, dailyReport];
 
 /** job 名 → 定义 */
 export function jobMap() {

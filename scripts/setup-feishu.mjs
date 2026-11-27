@@ -36,6 +36,7 @@ import {
   typeLabel,
   toLarkField,
 } from '../adapters/feishu/schema.mjs';
+import { fieldCN } from '../adapters/feishu/field-cn.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -322,7 +323,16 @@ async function main() {
   } catch {
     existingTables = [];
   }
-  const nameToTable = new Map(existingTables.map((t) => [t.name || t.table_name, t]));
+  // 表名同时按「中文名」和「英文 key」登记：飞书里表已全中文，
+  // 用英文 key 匹配不到会重复建表（历史踩坑：多出 10 张英文空表）。
+  const nameToTable = new Map();
+  for (const t of existingTables) {
+    const n = t.name || t.table_name;
+    nameToTable.set(n, t);
+    for (const [k, def] of Object.entries(TABLES)) {
+      if (def.cn === n) nameToTable.set(k, t);
+    }
+  }
 
   /** 在已有表上补齐 schema 中缺失的字段 */
   async function fillMissingFields(bt, tid, def) {
@@ -330,7 +340,8 @@ async function main() {
       allowFail: true,
     });
     const cur = new Set((fl?.fields || fl?.items || []).map((f) => f.name || f.field_name));
-    const missing = def.fields.filter((f) => !cur.has(f.name));
+    // 兼容中英文表：字段已中文化时用 fieldCN 转换后再比对，避免误判为全缺
+    const missing = def.fields.filter((f) => !cur.has(f.name) && !cur.has(fieldCN(f.name)));
     if (!missing.length) return { added: 0 };
 
     const p = writeTmp(`add-${def.primary}.json`, missing.map(toLarkField));
@@ -367,7 +378,7 @@ async function main() {
       const d = await lark([
         'base', '+table-create',
         '--base-token', baseToken,
-        '--name', key,
+        '--name', def.cn,
         '--fields', `@${fieldJson}`,
       ]);
       const t = d.table || d;

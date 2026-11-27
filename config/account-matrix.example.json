@@ -1,0 +1,22 @@
+{
+  "//": "账号矩阵配置（吸收 CreatorHub）。复制为 config/account-matrix.json 生效。groups 用于分组管理；role 标注主号/采集号/混合；stagger_minutes 控制发布错峰间隔。",
+  "groups": [
+    {
+      "name": "主号组",
+      "accounts": [
+        { "account_id": "demo_acc_dy", "platform": "douyin", "role": "主号", "nick": "演示主号" },
+        { "account_id": "demo_acc_xhs", "platform": "xhs", "role": "主号", "nick": "演示主号" }
+      ],
+      "stagger_minutes": 15
+    },
+    {
+      "name": "采集号组",
+      "accounts": [
+        { "account_id": "collector_dy", "platform": "douyin", "role": "采集号", "nick": "采集专用" }
+      ],
+      "stagger_minutes": 0
+    }
+  ],
+  "//role": "主号=参与发布；采集号=只采集数据不发布；混合=两者都做",
+  "//stagger": "同组多平台发布时，每个平台顺延 N 分钟，避免同时操作触发风控"
+}

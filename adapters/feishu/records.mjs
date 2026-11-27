@@ -80,13 +80,51 @@ export function tableId(keyOrId) {
  * 把 +record-list 的列式矩阵转成对象数组。
  * 返回值每项包含 `_record_id`，字段值用原字段名。
  */
+import { fieldCN, fieldKey } from './field-cn.mjs';
+
+/**
+ * 把字段名对象转成飞书中文名（写边界）：
+ *   { publish_id: 'x' } → { '发布编号': 'x' }
+ * 内部字段（_ 开头）原样保留。
+ * raw=true 时字段名完全不翻译（用于字段名在飞书里保持英文原样的表，如 guide 使用说明表）。
+ */
+function toLarkFields(fields, raw = false) {
+  if (!fields || typeof fields !== 'object') return fields;
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) {
+    out[k.startsWith('_') ? k : (raw ? k : fieldCN(k))] = v;
+  }
+  return out;
+}
+
+/**
+ * 把 filter 里的字段名转中文（查询边界）。
+ * 注意：只转 conditions 里的字段名（第 0 项），**值必须原样保留**——
+ * 否则像 demo_topic_dy 这样的值会被 fieldCN 误翻成「demo选题dy」导致查不到。
+ */
+function toLarkQueryFields(filter) {
+  if (!filter) return filter;
+  const out = { ...filter };
+  if (Array.isArray(filter.conditions)) {
+    out.conditions = filter.conditions.map((c) => {
+      // condition 形如 [field, op, value]；只转第 0 项字段名
+      return Array.isArray(c) ? [fieldCN(c[0]), c[1], ...c.slice(2)] : c;
+    });
+  }
+  // 其它字段（logic 等）原样保留
+  return out;
+}
+
 export function toObjects(d) {
   const cols = d?.fields || [];
   const ids = d?.record_id_list || [];
   const rows = d?.data || [];
   return rows.map((row, i) => {
     const obj = { _record_id: ids[i] || null };
-    for (let j = 0; j < cols.length; j++) obj[cols[j]] = row[j] ?? null;
+    for (let j = 0; j < cols.length; j++) {
+      // 飞书返回中文字段名 → 转回代码用的英文 key
+      obj[fieldKey(cols[j])] = row[j] ?? null;
+    }
     return obj;
   });
 }
@@ -120,9 +158,12 @@ export async function list(key, opts = {}) {
       '--offset', String(cur),
       '--json',
     ];
-    if (filter) args.push('--filter-json', JSON.stringify(filter));
-    if (sort?.length) args.push('--sort-json', JSON.stringify(sort));
-    if (fields?.length) for (const f of fields) args.push('--field-id', f);
+    if (filter) args.push('--filter-json', JSON.stringify(toLarkQueryFields(filter)));
+    if (sort?.length) {
+      const larkSort = sort.map((s) => ({ ...s, field: fieldCN(s.field) }));
+      args.push('--sort-json', JSON.stringify(larkSort));
+    }
+    if (fields?.length) for (const f of fields) args.push('--field-id', fieldCN(f));
 
     const d = await lark(args);
     const batch = toObjects(d);
@@ -151,9 +192,9 @@ export async function get(key, recordId) {
 
 // ---------- 写 ----------
 
-/** 新建一条，返回 record_id */
-export async function create(key, fields) {
-  const p = writeTmp(`rec-${Date.now()}.json`, fields);
+/** 新建一条，返回 record_id；opts.raw=true 时字段名原样不翻译 */
+export async function create(key, fields, opts = {}) {
+  const p = writeTmp(`rec-${Date.now()}.json`, toLarkFields(fields, opts.raw));
   const d = await lark([
     'base', '+record-upsert',
     '--base-token', baseToken(),
@@ -164,9 +205,9 @@ export async function create(key, fields) {
   return ids[0] || null;
 }
 
-/** 更新指定记录 */
-export async function update(key, recordId, fields) {
-  const p = writeTmp(`upd-${Date.now()}.json`, fields);
+/** 更新指定记录；opts.raw=true 时字段名原样不翻译 */
+export async function update(key, recordId, fields, opts = {}) {
+  const p = writeTmp(`upd-${Date.now()}.json`, toLarkFields(fields, opts.raw));
   const d = await lark([
     'base', '+record-upsert',
     '--base-token', baseToken(),
@@ -183,7 +224,7 @@ export async function update(key, recordId, fields) {
  */
 export async function batchCreate(key, records) {
   if (!records?.length) return [];
-  const p = writeTmp(`batch-${Date.now()}.json`, { create_records: records });
+  const p = writeTmp(`batch-${Date.now()}.json`, { create_records: records.map(toLarkFields) });
   const d = await lark([
     'base', '+record-batch-create',
     '--base-token', baseToken(),
@@ -200,7 +241,7 @@ export async function batchCreate(key, records) {
 export async function batchUpdate(key, items) {
   if (!items?.length) return;
   const p = writeTmp(`batchupd-${Date.now()}.json`, {
-    records: items.map((it) => ({ record_id: it.record_id, fields: it.fields })),
+    records: items.map((it) => ({ record_id: it.record_id, fields: toLarkFields(it.fields) })),
   });
   await lark([
     'base', '+record-batch-update',

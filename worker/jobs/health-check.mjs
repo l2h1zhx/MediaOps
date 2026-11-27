@@ -45,7 +45,7 @@ export default {
     // 3. 队列
     const stats = queue.stats();
     if ((stats.dead || 0) > 0) {
-      problems.push(`有 ${stats.dead} 个任务进入 dead 状态，需人工处理（npm run worker:dead）`);
+      problems.push(`有 ${stats.dead} 个任务进入 dead 状态，需人工处理（npm run dead 查看，npm run retry <id> 重试）`);
     }
     if ((stats.pending || 0) > 50) {
       log.warn(`待执行任务堆积 ${stats.pending} 个`);

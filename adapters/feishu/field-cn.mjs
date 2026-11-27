@@ -1,0 +1,143 @@
+/**
+ * 飞书字段中英文映射
+ *
+ * 飞书表格给人看要全中文，但代码里用英文 key（r.publish_id）。
+ * 本模块在 records.mjs 的读写边界做双向转换：
+ *   - 读飞书：中文字段名 → 英文 key（toObjects）
+ *   - 写飞书：英文 key → 中文字段名（create/update/upsert）
+ *
+ * 表名也一并映射（代码用英文 key 查 config 里的 table_id，飞书表名改中文不影响）。
+ */
+
+/** 表名：英文 key → 中文显示名 */
+export const TABLE_CN = {
+  accounts: '账号管理',
+  account_styles: '账号风格库',
+  sources: '采集数据源',
+  trends: '热点库',
+  topics: '选题库',
+  contents: '内容资产库',
+  content_calendar: '发布日历',
+  publish_records: '发布记录',
+  content_metrics: '作品数据',
+  reviews: '复盘库',
+  guide: '使用说明',
+};
+
+/** 通用词根（优先精确匹配，再按下划线拆分逐词翻译） */
+const ROOT = {
+  id: '编号', ids: '编号列表', name: '名称', url: '链接', title: '标题', body: '正文',
+  desc: '简介', summary: '摘要', content: '内容', text: '文本', type: '类型', status: '状态',
+  platform: '平台', account: '账号', source: '来源', topic: '选题', trend: '热点',
+  style: '风格', owner: '负责人', reviewer: '审核人', publisher: '发布人',
+  time: '时间', at: '时间', date: '日期', created: '创建', updated: '更新',
+  published: '发布', collected: '采集', last: '最近', key: '键', score: '评分',
+  path: '路径', model: '模型', provider: '提供方', version: '版本', prompt: '提示词',
+  page: '页面', post: '帖子', file: '文件', token: '标识', error: '错误', message: '信息',
+  message2: '信息', retry: '重试', count: '次数', enabled: '启用', refresh: '刷新',
+  interval: '间隔', heat: '热度', keyword: '关键词', words: '词', tags: '标签',
+  hashtags: '话题标签', cover: '封面', image: '图片', images: '图片', visual: '视觉',
+  color: '配色', palette: '色板', audience: '人群', pain: '痛点', value: '价值',
+  angle: '角度', priority: '优先级', decision: '决策', checklist: '检查清单',
+  approved: '审核通过', confirmed: '确认', manual: '人工', prepared: '准备',
+  sync: '同步', actual: '实际', due: '截止', scheduled: '定时', start: '开始',
+  views: '播放量', reads: '阅读量', likes: '点赞', comments: '评论', saves: '收藏',
+  shares: '分享', followers: '粉丝', total: '总数', engagement: '互动',
+  rate: '率', quality: '质量', data: '数据', day1: '第1天', day3: '第3天',
+  day7: '第7天', day30: '第30天', snapshot: '快照', performance: '表现',
+  comparison: '对比', strengths: '亮点', weaknesses: '不足', insights: '洞察',
+  next: '下一步', actions: '行动', period: '周期', category: '分类',
+  related: '关联', dedup: '去重', master: '母版', doc: '文档', link: '链接',
+  position: '定位', pillars: '支柱', frequency: '频率', compliance: '合规',
+  rules: '规则', reference: '参考', tone: '语气', writing: '写作', sentence: '句式',
+  structure: '结构', opening: '开头', patterns: '范式', preferred: '偏好',
+  forbidden: '禁用', frequency2: '频率', manual2: '人工', confirmed2: '确认',
+  last2: '最近', status2: '状态', extra: '附加', number: '编号',
+};
+
+/** 特殊字段精确映射（覆盖通用规则无法准确表达的） */
+const EXACT = {
+  // 通用
+  account_id: '账号编号', platform: '平台', status: '状态', owner: '负责人',
+  created_at: '创建时间', updated_at: '更新时间', published_at: '发布时间',
+  collected_at: '采集时间', error_message: '错误信息',
+  // 账号管理
+  account_name: '账号名称', account_url: '账号主页', account_positioning: '账号定位',
+  target_audience: '目标人群', content_pillars: '内容支柱', style_id: '风格编号',
+  publish_frequency: '发布频率',
+  // 账号风格库
+  style_id2: '风格编号', brand_positioning: '品牌定位', tone: '语气风格',
+  writing_style: '写作风格', sentence_structure: '句式结构', title_patterns: '标题范式',
+  opening_patterns: '开头范式', content_structure: '内容结构', visual_style: '视觉风格',
+  color_palette: '配色方案', cover_style: '封面风格', image_prompt_template: '图片提示词模板',
+  preferred_words: '偏好用词', forbidden_words: '禁用词', compliance_rules: '合规规则',
+  reference_content: '参考内容', prompt_version: '提示词版本',
+  // 采集数据源
+  source_id: '来源编号', source_name: '来源名称', source_type: '来源类型',
+  keywords: '关键词', collector_path: '采集器路径', enabled: '是否启用',
+  refresh_interval: '刷新间隔', last_collected_at: '最近采集时间', last_status: '最近状态',
+  // 热点库
+  trend_id: '热点编号', keyword: '关键词', title: '标题', url: '链接',
+  heat_score: '热度分值', summary: '摘要', content_category: '内容分类',
+  related_accounts: '关联账号', dedup_key: '去重键', trend_status: '热点状态',
+  // 选题库
+  topic_id: '选题编号', trend_ids: '关联热点编号', topic_title: '选题标题',
+  topic_angle: '切入角度', audience_pain: '人群痛点', content_value: '内容价值',
+  trend_score: '热点评分', account_fit_score: '账号契合评分', risk_score: '风险评分',
+  decision: '决策', priority: '优先级',
+  // 内容资产库
+  content_id: '内容编号', content_title: '内容标题', master_doc_url: '母版文档链接',
+  content_type: '内容类型', platform_title: '平台标题', platform_body: '平台正文',
+  hashtags: '话题标签', cover_file_token: '封面文件标识', image_file_tokens: '图片文件标识',
+  version: '版本', model_provider: '模型提供方', model_name: '模型名称',
+  review_status: '审核状态', approved_by: '审核人',
+  // 发布日历
+  task_id: '任务编号', task_title: '任务标题', task_type: '任务类型',
+  start_at: '开始时间', due_at: '截止时间', scheduled_at: '定时时间',
+  actual_published_at: '实际发布时间', checklist: '检查清单', approved_at: '审核通过时间',
+  publish_task_id: '发布任务编号', idempotency_key: '幂等键',
+  // 发布记录
+  publish_id: '发布编号', platform_post_id: '平台帖子编号', post_url: '帖子链接',
+  publish_status: '发布状态', prepared_at: '准备时间', manual_confirmed_by: '人工确认人',
+  last_sync_at: '最近同步时间', retry_count: '重试次数',
+  // 作品数据
+  metric_id: '数据编号', views: '播放量', reads: '阅读量', likes: '点赞数',
+  comments: '评论数', saves: '收藏数', shares: '分享数', followers_total: '粉丝总数',
+  engagement_rate: '互动率', data_source: '数据来源', data_quality: '数据质量',
+  day1_snapshot: '第1天快照', day3_snapshot: '第3天快照',
+  day7_snapshot: '第7天快照', day30_snapshot: '第30天快照',
+  // 复盘库
+  review_id: '复盘编号', review_period: '复盘周期', performance_summary: '表现总评',
+  views_comparison: '播放量对比', engagement_comparison: '互动率对比',
+  strengths: '亮点', weaknesses: '不足', topic_insights: '选题洞察',
+  style_insights: '风格洞察', next_actions: '下一步行动', reviewed_at: '复盘时间',
+  // 使用说明库（字段名已中文化）
+  guide_id: '说明编号', section: '分组', steps: '操作步骤', tips: '提示',
+};
+
+/** 英文字段名 → 中文字段名 */
+export function fieldCN(key) {
+  if (!key) return '';
+  if (EXACT[key]) return EXACT[key];
+  // 词根组合：account_url → 账号链接；content_title → 内容标题
+  const parts = String(key).split('_').filter(Boolean);
+  const translated = parts.map((p) => ROOT[p] || p).join('');
+  return translated || String(key);
+}
+
+/** 中文字段名 → 英文字段名（反向） */
+const CN_FIELD = Object.fromEntries(
+  Object.entries(EXACT).map(([en, cn]) => [cn, en])
+);
+export function fieldKey(cn) {
+  if (!cn) return '';
+  if (CN_FIELD[cn]) return CN_FIELD[cn];
+  // 反向词根：中文串拆不回英文，只能靠 EXACT 全匹配
+  return String(cn);
+}
+
+/** 英文表名 → 中文表名 */
+export const tableCN = (key) => TABLE_CN[key] || String(key || '');
+/** 中文表名 → 英文表名 */
+const CN_TABLE = Object.fromEntries(Object.entries(TABLE_CN).map(([en, cn]) => [cn, en]));
+export const tableKey = (cn) => CN_TABLE[cn] || String(cn || '');

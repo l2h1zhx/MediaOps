@@ -18,6 +18,8 @@
  * 维护约定：改字段只改这里；文档 docs/feishu-schema.md 同步更新。
  */
 
+import { fieldCN } from './field-cn.mjs';
+
 /** lark-cli 字段类型（字符串） */
 export const T = {
   TEXT: 'text',
@@ -42,18 +44,22 @@ export const TYPE_CN = {
   attachment: '附件',
 };
 
-/** 全平台清单（账号 / 任务 / 内容表的 platform 字段共用） */
+/**
+ * 全平台清单（账号 / 任务 / 内容表的 platform 字段共用）
+ * 飞书下拉里只显示中文名——同事不会看到 xhs/小红书 两个选项。
+ * 代码内部仍用英文 key（xhs/douyin…），由 labels.mjs 的 platformKey 双向转换。
+ */
 export const PLATFORM_OPTIONS = [
-  'xhs',
-  'douyin',
-  'bilibili',
-  'channels',
-  'wechat-mp',
-  'youtube',
-  'x',
-  'instagram',
-  'threads',
-  'zsz',
+  '小红书',
+  '抖音',
+  'B站',
+  '视频号',
+  '公众号',
+  'YouTube',
+  'X',
+  'Instagram',
+  'Threads',
+  '知识站',
 ];
 
 /** 发布日历 13 种状态（顺序即流转顺序） */
@@ -315,7 +321,7 @@ export const TABLES = {
       { name: 'review_id', type: T.TEXT, core: true },
       { name: 'content_id', type: T.TEXT, core: true },
       { name: 'publish_id', type: T.TEXT, core: false },
-      { name: 'review_period', type: T.SELECT, options: ['D1', 'D3', 'D7', 'D30', '周报'], core: true },
+      { name: 'review_period', type: T.SELECT, options: ['D1', 'D3', 'D7', 'D30', '周报', '日报'], core: true },
       { name: 'performance_summary', type: T.TEXT, core: false },
       { name: 'views_comparison', type: T.TEXT, core: false },
       { name: 'engagement_comparison', type: T.TEXT, core: false },
@@ -326,6 +332,19 @@ export const TABLES = {
       { name: 'next_actions', type: T.TEXT, core: true },
       { name: 'reviewer', type: T.USER, core: false },
       { name: 'reviewed_at', type: T.DATETIME, core: true },
+    ],
+  },
+
+  guide: {
+    cn: '使用说明',
+    primary: '说明编号',
+    fields: [
+      { name: '说明编号', type: T.TEXT, core: true },
+      { name: '分组', type: T.SELECT, options: ['必读：能改与不能改', '快速上手', '日常运营', '发布操作', '数据复盘', '配置管理'], core: true },
+      { name: '标题', type: T.TEXT, core: true },
+      { name: '操作步骤', type: T.TEXT, core: true },
+      { name: '提示', type: T.TEXT, core: false },
+      { name: '更新时间', type: T.DATETIME, core: false },
     ],
   },
 };
@@ -350,7 +369,9 @@ export function typeLabel(def) {
  * 规范见 lark-base-field-schema.md
  */
 export function toLarkField(def) {
-  const out = { name: def.name, type: def.type };
+  // 飞书表里字段名一律中文（代码用英文 key，靠 field-cn 映射）。
+  // guide 表的 def.name 本身就是中文，fieldCN 对中文原样返回，无需特判。
+  const out = { name: fieldCN(def.name), type: def.type };
 
   if (def.type === T.TEXT && def.style) {
     out.style = { type: def.style };

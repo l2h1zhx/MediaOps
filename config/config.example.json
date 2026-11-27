@@ -7,6 +7,10 @@
   },
 
   "models": {
+    "//": "AI 模型配置。默认走 config/models/*.provider.json（见 config/models/ 下样例）。",
+    "//provider": "如需指名生效的 provider（否则取最后修改的那个），在此填它的 name，如 openai-official 或 relay。复制样例为 my.provider.json 并填 KEY 后，填 my。",
+    "provider": "",
+    "//text": "以下为静态兜底，仅当 config/models/ 无任何 provider 文件时生效（一般不会走到）",
     "text": {
       "provider": "openai",
       "base_url": "https://api.openai.com/v1",

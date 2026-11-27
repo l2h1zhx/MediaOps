@@ -19,7 +19,7 @@
 | 谁做 | 做什么 | 耗时 |
 |------|--------|------|
 | 你 | 确认飞书连接器已授权（截图里那个「确认链接」） | 10 秒 |
-| **脚本** | **建 Base + 10 张表 + 160 个字段 + 20 个视图 + 4 屏仪表盘 + 回填配置** | **约 3 分钟** |
+| **脚本** | **建 Base + 10 业务表 + 1 使用说明表 + 166 字段 + 20 视图 + 4 屏仪表盘 + 回填配置** | **约 3 分钟** |
 
 ---
 
@@ -126,7 +126,7 @@ node scripts/verify-feishu.mjs
 ✓ Base 可访问：「MediaOps 内容运营中心」
 [3/5] 读取数据表
 ✓ 共 10 张数据表
-[4/5] 逐表校验（10 张表 / 160 字段）
+[4/5] 逐表校验（11 张表 / 166 字段）
 ✓ accounts（账号管理）：11 字段，结构完整
 ...
 [5/5] 检查视图与仪表盘
@@ -134,7 +134,7 @@ node scripts/verify-feishu.mjs
 ✓ 仪表盘 4/4 全部就绪
 
 == 结果 ==
-✓ 10 张表结构完整
+✓ 11 张表结构完整
 ✓ 飞书数据中心校验通过
   下一步：进入 P2 阶段（Worker 开发）
 ```
@@ -151,7 +151,7 @@ node scripts/verify-feishu.mjs
 | `node scripts/setup-feishu.mjs --base <token>` | 在指定的已有 Base 上补齐（不新建） |
 | `node scripts/setup-feishu.mjs --dry-run` | 预览会建什么，不写入任何数据 |
 | `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图，跳过仪表盘 |
-| `node scripts/setup-feishu.mjs --schema` | 打印 10 张表 160 个字段的完整清单（不联网） |
+| `node scripts/setup-feishu.mjs --schema` | 打印 11 张表 166 个字段的完整清单（不联网） |
 | `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
 | `node scripts/verify-feishu.mjs --table content_calendar` | 只校验某一张表 |
 | `node scripts/verify-feishu.mjs --verbose` | 展开每个字段的比对明细 |

@@ -27,6 +27,7 @@ import {
   countCoreFields,
   typeLabel,
 } from '../adapters/feishu/schema.mjs';
+import { fieldCN } from '../adapters/feishu/field-cn.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -132,16 +133,17 @@ function compareTable(tableKey, actualFields) {
   const optionMissing = [];
 
   for (const exp of expected.fields) {
-    const act = byName.get(exp.name);
+    // 飞书表里字段名是中文，exp.name 是英文 key，双向查找兼容
+    const act = byName.get(exp.name) || byName.get(fieldCN(exp.name));
     if (!act) {
-      (exp.core ? missingCore : missingOptional).push(exp.name);
+      (exp.core ? missingCore : missingOptional).push(fieldCN(exp.name));
       continue;
     }
 
     const actType = act.type;
     // URL 字段实际是 text + style.type=url
     if (actType !== exp.type) {
-      typeMismatch.push({ field: exp.name, expected: typeLabel(exp), actual: actType });
+      typeMismatch.push({ field: fieldCN(exp.name), expected: typeLabel(exp), actual: actType });
       continue;
     }
 
@@ -150,11 +152,11 @@ function compareTable(tableKey, actualFields) {
         (act.property?.options || act.options || []).map((o) => o.name || o)
       );
       const lack = exp.options.filter((o) => !actOpts.has(o));
-      if (lack.length) optionMissing.push({ field: exp.name, lack, total: exp.options.length });
+      if (lack.length) optionMissing.push({ field: fieldCN(exp.name), lack, total: exp.options.length });
     }
   }
 
-  const expNames = new Set(expected.fields.map((f) => f.name));
+  const expNames = new Set(expected.fields.map((f) => fieldCN(f.name)));
   const extra = actualFields
     .map((f) => f.name || f.field_name)
     .filter((n) => !expNames.has(n));
@@ -206,7 +208,14 @@ async function main() {
   }
   const tables = tl?.tables || tl?.items || [];
   ok(`共 ${tables.length} 张数据表`);
-  const nameToTable = new Map(tables.map((t) => [t.name, t]));
+  // 表名同时按中文名和英文 key 登记，兼容飞书里已全中文的表
+  const nameToTable = new Map();
+  for (const t of tables) {
+    nameToTable.set(t.name, t);
+    for (const [k, def] of Object.entries(TABLES)) {
+      if (def.cn === t.name) nameToTable.set(k, t);
+    }
+  }
 
   // 4. 逐表校验
   const targetKeys = onlyTable

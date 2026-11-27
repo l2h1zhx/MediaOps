@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "include_builtin": true,
+  "sources": [
+    {
+      "id": "custom_rss_example",
+      "label": "自定义 RSS 示例",
+      "type": "rss",
+      "url": "https://example.com/feed.xml",
+      "enabled": false,
+      "default": false,
+      "timeout_seconds": 20,
+      "refresh_seconds": 600,
+      "max_stale_seconds": 86400
+    },
+    {
+      "id": "demo",
+      "label": "演示源",
+      "type": "python",
+      "script": "/Users/lzh/MediaOps/collectors/demo-collector.py",
+      "python": "/Users/lzh/.workbuddy/binaries/python/versions/3.13.12/bin/python3",
+      "enabled": true,
+      "default": false,
+      "timeout_seconds": 15,
+      "refresh_seconds": 600,
+      "max_stale_seconds": 86400
+    }
+  ]
+}

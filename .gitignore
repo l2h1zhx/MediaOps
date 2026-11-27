@@ -16,17 +16,28 @@ __pycache__/
 .venv/
 .env
 
-# Local runtime
+# Local runtime —— 全部是本机运行产物（备份/日志/队列/卡片/日报），不进版本库
+local/
 local/cache/
 local/logs/
 local/queue.db
 local/chrome-profile/
 local/worker.lock
 local/*.lock
+local/publish/
+local/testdata-backup/
+# 本地回滚备份（含配置快照/删除的模块），不进版本库
+local/backup/
 data/
 
 # 运行时配置（含密钥、webhook、登录路径，禁止提交）
 config/config.json
+
+# 模型 Provider 密钥配置：凡是填了真实 KEY 的文件一律忽略，禁止提交。
+# config/models/index.mjs 是代码（无密钥），保留跟踪；*.provider.json 可能含密钥，全部忽略。
+# 需要参考格式时看 config/models/*.provider.json 的本地文件或文档示例。
+config/models/*.provider.json
+
 adapters/publisher/config.json
 adapters/publisher/data/
 

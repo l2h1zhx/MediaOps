@@ -1,0 +1,328 @@
+/**
+ * 热点采集服务（P4）
+ *
+ * 复用上游 trend_collector（Python）做数据源采集：内置微博/抖音/知乎/B站/百度/头条 +
+ * 自定义 RSS/HTTP/Python 脚本，统一走 v1 JSON 协议。
+ *
+ * 本模块（JS）只做三件事：
+ *   1. 用 Node 子进程调 Python worker，按 config/trend-sources.json 的 enabled 来源逐源采集
+ *   2. 把采集结果（items）映射写入飞书 trends 表（按 dedup_key 幂等）
+ *   3. 用 AI Gateway 对每条热点做摘要（trend_summary 任务，可选）
+ *
+ * 对外接口：
+ *   collectAll({ withSummary })   采集全部启用来源 → 写飞书 → 返回 {source, created, updated, errors}
+ *   collectSource(sourceId)       只采集指定来源
+ *   summarizeTrends(limit)        给 trends 表里没有摘要的热点补摘要
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { list, get, update, create, upsertByKey, F, where, encSelect, encNumber, encDatetime, fmtDateTime } from '../../adapters/feishu/records.mjs';
+import { createGateway } from '../ai-gateway.mjs';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+const SOURCES_CONFIG = path.join(ROOT, 'config', 'trend-sources.json');
+const TREND_COLLECTOR_DIR = path.join(ROOT, 'adapters', 'trend_collector');
+// worker 以模块方式运行：cd 到 trend_collector 目录后 python -m core.worker
+const WORKER_MODULE = 'core.worker';
+const BUILTIN_MODULE = 'core.builtin';
+const BUILTIN_SCRIPT = path.join(TREND_COLLECTOR_DIR, 'core', 'builtin.py');
+const BUILTIN_IDS = new Set(['weibo', 'douyin', 'zhihu', 'bilibili', 'baidu', 'toutiao']);
+const BUILTIN_LABELS = {
+  weibo: '微博', douyin: '抖音', zhihu: '知乎',
+  bilibili: 'B站', baidu: '百度', toutiao: '头条',
+};
+
+/** Python 解释器（可被环境变量覆盖；缺省用系统 python3） */
+const PYTHON = process.env.MEDIAOPS_PYTHON || 'python3';
+
+export class TrendService {
+  /**
+   * @param {object} [opts] { gateway }
+   */
+  constructor(opts = {}) {
+    this.ai = opts.gateway || null;
+  }
+
+  // ---------- 配置 ----------
+
+  /** 读取 config/trend-sources.json；没有就报引导 */
+  readSourcesConfig() {
+    if (!fs.existsSync(SOURCES_CONFIG)) {
+      throw new Error(
+        `缺少 ${path.relative(ROOT, SOURCES_CONFIG)}。先：cp config/trend-sources.example.json config/trend-sources.json`
+      );
+    }
+    const doc = JSON.parse(fs.readFileSync(SOURCES_CONFIG, 'utf8'));
+    const custom = (doc.sources || []).filter((s) => s.enabled !== false);
+    const sources = [];
+    // 环境变量可临时跳过内置平台（本地调试/上游不可达时用），不改配置文件
+    const skipBuiltin = process.env.MEDIAOPS_SKIP_BUILTIN === '1';
+    // include_builtin（默认 true）时合并 6 个内置平台（微博/抖音/知乎/B站/百度/头条）
+    if (doc.include_builtin !== false && !skipBuiltin) {
+      for (const id of ['weibo', 'douyin', 'zhihu', 'bilibili', 'baidu', 'toutiao']) {
+        // 用户配置里显式 enabled=false 的内置平台跳过
+        const override = custom.find((s) => s.id === id);
+        if (override && override.enabled === false) continue;
+        sources.push({
+          id,
+          label: BUILTIN_LABELS[id],
+          type: 'python',
+          default: ['weibo', 'douyin', 'zhihu'].includes(id),
+          script: '__builtin__',
+        });
+      }
+    }
+    // 自定义源（含覆盖内置的）
+    for (const s of custom) {
+      if (s.enabled === false) continue;
+      if (BUILTIN_IDS.has(s.id)) continue; // 内置已在上面
+      sources.push(s);
+    }
+    return { doc, sources };
+  }
+
+  // ---------- 调 Python worker ----------
+
+  /**
+   * 调 Python worker 采集一个来源。
+   * @param {object} sourceConfig 来源配置行（含 id/label/type/url/script/...）
+   * @param {string} builtinScript builtin.py 路径（内置平台用）
+   */
+  _collectViaWorker(sourceConfig) {
+    // 内置平台：直接 python -m core.builtin <sourceId>（模块方式，绕开脚本相对 import）
+    if (sourceConfig.script === '__builtin__') {
+      return new Promise((resolve) => {
+        const child = spawn(PYTHON, ['-X', 'utf8', '-m', BUILTIN_MODULE, sourceConfig.id], {
+          cwd: TREND_COLLECTOR_DIR,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        let out = '';
+        let err = '';
+        // 内置平台上游（微博/抖音等公开接口）经常不可达，单源超时设短些，
+        // 让并发轮次尽快失败，避免整轮被 worker 超时杀掉
+        const timeoutSeconds = sourceConfig.timeout_seconds || 10;
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          resolve({ ok: false, error: 'timeout', stderr: err.slice(0, 300) });
+        }, timeoutSeconds * 1000 + 5000);
+
+        child.stdout.on('data', (d) => (out += d));
+        child.stderr.on('data', (d) => (err += d));
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          try {
+            const parsed = JSON.parse(out);
+            // builtin 输出的是 v1 payload（无 ok 信封），包一层 worker 信封
+            resolve({ ok: true, payload: parsed });
+          } catch {
+            resolve({ ok: false, error: `bad_json (exit ${code})`, stderr: err.slice(0, 300) });
+          }
+        });
+        child.stdin.end();
+      });
+    }
+
+    // 自定义源：走 worker 协议（stdin JSON → stdout JSON）
+    const request = {
+      source: {
+        id: sourceConfig.id,
+        label: sourceConfig.label || sourceConfig.id,
+        type: sourceConfig.type || 'rss',
+        default: Boolean(sourceConfig.default),
+        timeout: sourceConfig.timeout_seconds || 20,
+        refresh: sourceConfig.refresh_seconds || 600,
+        max_stale: sourceConfig.max_stale_seconds || 86400,
+        options: {
+          script: sourceConfig.script || (sourceConfig.type === 'python' ? sourceConfig.script : null),
+          python: sourceConfig.python || PYTHON,
+          args: sourceConfig.args || [],
+          url: sourceConfig.url || '',
+          env: sourceConfig.env || {},
+          memory_mb: 256,
+        },
+      },
+      environment: {},
+    };
+
+    return new Promise((resolve) => {
+      const child = spawn(PYTHON, ['-X', 'utf8', '-m', WORKER_MODULE], {
+        cwd: TREND_COLLECTOR_DIR,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve({ ok: false, error: 'timeout', stderr: err.slice(0, 300) });
+      }, (sourceConfig.timeout_seconds || 20) * 1000 + 5000);
+
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (err += d));
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        try {
+          const parsed = JSON.parse(out);
+          resolve(parsed);
+        } catch {
+          resolve({ ok: false, error: `bad_json (exit ${code})`, stderr: err.slice(0, 300) });
+        }
+      });
+      child.stdin.write(JSON.stringify(request));
+      child.stdin.end();
+    });
+  }
+
+  // ---------- 写飞书 ----------
+
+  /**
+   * 把 v1 payload 的 items 写入 trends 表。
+   * @param {object} payload {version, fetched_at, items:[{id,title,url,published_at,...}]}
+   * @param {string} sourceId
+   * @param {string} platformLabel 平台显示名（内置平台或自定义）
+   */
+  async _writeTrends(payload, sourceId, platformLabel) {
+    const items = payload?.items || [];
+    if (!items.length) return { created: 0, updated: 0 };
+
+    const fetchedAt = payload.fetched_at || new Date().toISOString();
+    let created = 0;
+    let updated = 0;
+
+    for (const it of items) {
+      // dedup_key = 采集源 id + 条目 id（协议里已对 title/url 做过哈希）
+      const dedupKey = `${sourceId}::${it.id}`;
+      const heatVal = it.heat?.value ?? it.heat_score ?? it.score ?? null;
+      const fields = {
+        trend_id: `t_${sourceId}_${it.id}`.replace(/[^\w-]/g, '_'),
+        source_id: sourceId,
+        platform: encSelect(platformLabel),
+        keyword: it.keyword || '',
+        title: it.title || '',
+        url: it.url || '',
+        published_at: encDatetime(it.published_at || null),
+        collected_at: encDatetime(fetchedAt),
+        heat_score: encNumber(heatVal),
+        summary: it.summary || '',
+        dedup_key: dedupKey,
+        trend_status: encSelect('新采集'),
+      };
+      const r = await upsertByKey('trends', 'dedup_key', fields);
+      if (r.created) created++; else updated++;
+    }
+    return { created, updated };
+  }
+
+  // ---------- 采集 ----------
+
+  /**
+   * 采集全部启用来源。
+   * @param {object} [opts] { withSummary, concurrency, onSource }
+   *   withSummary   采集后给无摘要的热点补摘要
+   *   concurrency   并发采集数（默认 4）。8GB Mac 上避免同时起太多 Python 进程；
+   *                 同时把整轮耗时压到≈单源超时，防止 worker 整轮超时被杀
+   * @returns {Promise<object>}
+   */
+  async collectAll(opts = {}) {
+    const { withSummary = false, concurrency = 4 } = opts;
+    const { sources } = this.readSourcesConfig();
+    if (!sources.length) return { collected: [], total_created: 0, total_updated: 0, errors: [] };
+
+    const results = [];
+    let totalCreated = 0;
+    let totalUpdated = 0;
+    const errors = [];
+
+    // 并行采集 + 并发限制：单源失败不中断整轮（collectSource 内部已容错）。
+    // 用共享队列 + 固定数量 worker，天然按源逐个推进、互不阻塞。
+    const srcQueue = [...sources];
+    const workerCount = Math.min(concurrency, srcQueue.length);
+    const runWorker = async () => {
+      while (srcQueue.length) {
+        const src = srcQueue.shift();
+        try {
+          const r = await this.collectSource(src.id);
+          results.push({ source: src.id, ...r });
+          totalCreated += r.created;
+          totalUpdated += r.updated;
+        } catch (e) {
+          errors.push({ source: src.id, error: e.message });
+          results.push({ source: src.id, error: e.message });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, runWorker));
+
+    if (withSummary) {
+      try {
+        const s = await this.summarizeTrends();
+        results.push({ source: 'summary', summarized: s.summarized });
+      } catch (e) {
+        errors.push({ source: 'summary', error: e.message });
+      }
+    }
+
+    return { collected: results, total_created: totalCreated, total_updated: totalUpdated, errors };
+  }
+
+  /**
+   * 只采集一个来源。
+   * @param {string} sourceId
+   */
+  async collectSource(sourceId) {
+    const { sources } = this.readSourcesConfig();
+    const src = sources.find((s) => s.id === sourceId);
+    if (!src) throw new Error(`数据源不存在：${sourceId}`);
+
+    // 内置平台走 core.builtin 模块（-m 方式）：config 里 script 已标记 __builtin__，
+    // 或 type=python 且没 script（老配置）时也转成内置
+    const isBuiltin = src.script === '__builtin__' || (src.type === 'python' && !src.script);
+    if (isBuiltin) {
+      src.script = '__builtin__'; // 标记，_collectViaWorker 里转成 python -m core.builtin <platform>
+      src.args = [sourceId];
+    }
+
+    const raw = await this._collectViaWorker(src);
+    if (!raw.ok) {
+      throw new Error(`采集失败（${sourceId}）：${raw.error}${raw.stderr ? ' — ' + raw.stderr : ''}`);
+    }
+
+    const platformLabel = isBuiltin ? src.label : src.label || src.id;
+    const { created, updated } = await this._writeTrends(raw.payload, sourceId, platformLabel);
+    return { created, updated, items: raw.payload?.items?.length || 0 };
+  }
+
+  // ---------- 摘要（可选，走 AI） ----------
+
+  /**
+   * 给 trends 表里没有摘要的热点补摘要。
+   * @param {number} [limit] 最多处理条数
+   */
+  async summarizeTrends(limit = 50) {
+    if (!this.ai) {
+      // 无 gateway 时跳过（不强制）
+      return { summarized: 0, skipped: 'no_gateway' };
+    }
+    const rows = await list('trends', {
+      filter: where(F.eq('summary', ''), F.eq('trend_status', '新采集')),
+      limit,
+    });
+    let summarized = 0;
+    for (const row of rows) {
+      const title = row.title || '';
+      if (!title) continue;
+      const summary = await this.ai.text('trend_summary', '你是热点分析师，用一两句话概括这个热点是什么、为什么热。', `标题：${title}`);
+      await update('trends', row._record_id, { summary, trend_status: '已分析' });
+      summarized++;
+    }
+    return { summarized };
+  }
+}
+
+/** 便捷工厂 */
+export function createTrendService(opts) {
+  return new TrendService(opts);
+}
