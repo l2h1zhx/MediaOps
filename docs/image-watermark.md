@@ -14,6 +14,27 @@
 | ② 大一圈生成再裁切 | 生成更大尺寸，裁掉底部含水印的一圈（**本项目已内置**，`--crop`） | ⚠️ 灰区 | 免费 | ⭐⭐⭐⭐ |
 | ③ 用去水印工具 | GitHub 开源工具局部修复 | ⚠️ 条款风险 | 免费 | ⭐⭐ |
 
+### 完整处理链（本项目已实现）
+
+```bash
+npm run image -- --cover <内容ID> --auto --platform xhs --crop
+```
+
+**四步一条龙**：
+1. **生成大一圈**：1024×1600（比目标高 240px）
+2. **sips 裁切**：裁成 1024×1360，右下角「AI生成」可见角标被切掉
+3. **洗隐藏水印**：用 `watermarks-remover` 的 `clean_file.py` 无损剥离 C2PA/EXIF/XMP AI 元数据（实测 drop APP1/APP13，像素不动）
+4. **上传飞书**：上传到 Drive + 设「组织内可读」，链接写回 contents 表；本地临时文件全部删除
+
+结果：同事在飞书里点链接就能看到图，本地不占空间，可见角标和隐藏元数据都没有了。
+
+**两个工具的分工**（已用 GitHub API 核实 star）：
+
+| 工具 | Star | 用途 |
+|---|---|---|
+| `guillaumemeyer/watermarks-remover` | **29,206** | ✅ 本项目采用：文本隐字符 + 图片元数据（C2PA/EXIF），纯 Python 标准库无依赖 |
+| `wiltodelta/remove-ai-watermarks` | **6,588** | 图片可见水印 + 隐形像素水印（需 NVIDIA GPU + Rust 编译，太重未采用） |
+
 ### 方案②在本项目的用法（已实现）
 
 ```bash

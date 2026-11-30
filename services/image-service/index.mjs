@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { list, update, F, where, encDatetime } from '../../adapters/feishu/records.mjs';
+import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -147,11 +148,47 @@ export class ImageService {
       throw new Error(`sips 裁切失败（需要 macOS）：${e.message}`);
     }
 
-    // 4. 转 data URL（自包含、不过期，发布环节可直接用）
-    const buf = fs.readFileSync(tmpOut);
-    const dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
-    fs.unlinkSync(tmpIn);
-    return { dataUrl, localPath: tmpOut, target: config.target };
+    // 4. 洗掉隐藏水印（C2PA/EXIF/XMP AI 元数据）——用 watermarks-remover 的纯 Python 标准库脚本
+    //    裁切只去可见角标；隐藏元数据仍留在文件里，这一步无损剥离（不动像素）。
+    const washer = path.join(ROOT, 'local', 'tools', 'watermarks-remover', 'service', 'scripts', 'clean_file.py');
+    const tmpWashed = path.join(CACHE_DIR, `washed-${Date.now()}.png`);
+    let uploadFrom = tmpOut;
+    if (fs.existsSync(washer)) {
+      try {
+        const json = execFileSync('python3', [washer, tmpOut, '-o', tmpWashed, '--json'], { encoding: 'utf8' });
+        const report = JSON.parse(json);
+        if (report.changed) console.log(`  🧹 已洗掉隐藏水印：${(report.actions || []).join('、')}`);
+        uploadFrom = tmpWashed;
+      } catch (e) {
+        console.log(`  ⚠️ 隐藏水印清理失败，用未清理版本：${e.message.slice(0, 80)}`);
+      }
+    }
+
+    // 5. 上传到飞书云盘 + 设置组织内可读（所有人能看到图，本地不占空间）
+    const name = `cover-${Date.now()}.png`;
+    const up = await lark([
+      'drive', '+upload',
+      '--file', uploadFrom,
+      '--name', name,
+    ], { allowFail: false });
+    const fileToken = up?.file_token;
+    const feishuUrl = up?.url;
+    if (!fileToken || !feishuUrl) throw new Error('上传到飞书失败：未返回 file_token/url');
+
+    // 设「组织内获得链接的人可阅读」，同事点链接即可看图
+    await lark([
+      'drive', 'permission.public', 'patch',
+      '--token', fileToken,
+      '--type', 'file',
+      '--data', JSON.stringify({ link_share_entity: 'tenant_readable' }),
+      '--yes',
+    ], { allowFail: true });
+
+    // 6. 清理本地临时文件（图在飞书，本地不占空间）
+    for (const f of [tmpIn, tmpOut, tmpWashed]) {
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+    return { url: feishuUrl, fileToken, target: config.target };
   }
 }
 

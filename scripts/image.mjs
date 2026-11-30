@@ -83,15 +83,14 @@ async function main() {
       const cropCfg = cropSizes[platform || 'xhs'];
       if (!cropCfg) throw new Error(`平台「${platform || 'xhs'}」没有裁切配置，可用：${Object.keys(image.watermark?.crop_sizes || {}).join('/')}`);
       const r = await svc.generateCropped(prompt, cropCfg);
-      // 飞书 TEXT 字段对超长 data URL（>10万字符）会静默拒绝，改存本地路径。
-      // 发布服务跑在同一台 Mac 上，能直接读 local/cache/ 下的文件。
-      const fields = { cover_file_token: `local:${r.localPath}`, updated_at: new Date().toISOString() };
+      // 上传飞书后写回链接（所有人可见，本地临时文件已清理）
+      const fields = { cover_file_token: r.url, updated_at: new Date().toISOString() };
       const { update } = await import('../adapters/feishu/records.mjs');
       const content = await svc.getContent(coverId);
       await update('contents', content._record_id, fields);
-      console.log(`✅ 无水印封面已生成并写回（${platform || 'xhs'}：${cropCfg.generate} → ${cropCfg.target}）：`);
-      console.log(`   本地文件：${r.localPath}`);
-      console.log(`   飞书字段：local: 路径（发布时直接读本地）`);
+      console.log(`✅ 无水印封面已生成并上传飞书（${platform || 'xhs'}：${cropCfg.generate} → ${cropCfg.target}）：`);
+      console.log(`   飞书链接：${r.url}`);
+      console.log(`   本地临时文件已清理，同事点链接即可看图`);
       return;
     }
     const size = sizeForPlatform(platform);
