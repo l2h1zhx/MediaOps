@@ -20,7 +20,7 @@
  */
 
 import { createImageService } from '../services/image-service/index.mjs';
-import { list } from '../adapters/feishu/records.mjs';
+import { list, loadConfig } from '../adapters/feishu/records.mjs';
 import { loadModels } from '../config/models/index.mjs';
 
 const args = process.argv.slice(2);
@@ -82,13 +82,24 @@ async function main() {
       const cropSizes = { ...DEFAULT_CROP_SIZES, ...(image.watermark?.crop_sizes || {}) };
       const cropCfg = cropSizes[platform || 'xhs'];
       if (!cropCfg) throw new Error(`平台「${platform || 'xhs'}」没有裁切配置，可用：${Object.keys(image.watermark?.crop_sizes || {}).join('/')}`);
-      const r = await svc.generateCropped(prompt, cropCfg);
+      // 命名规则：内容ID_平台_尺寸_日期.png（统一放「MediaOps 配图」文件夹）
+      const safeId = coverId.replace(/[^\w-]/g, '-');
+      const platformId = platform || 'xhs';
+      const d = new Date();
+      const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      // 内容ID已含平台后缀（如 ...__xhs）时不重复加平台，避免 xhs_xhs
+      const name = safeId.endsWith(`-${platformId}`) || safeId.endsWith(`__${platformId}`)
+        ? `${safeId}_${cropCfg.target.replace('x', '×')}_${date}.png`
+        : `${safeId}_${platformId}_${cropCfg.target.replace('x', '×')}_${date}.png`;
+      const folderToken = loadConfig().feishu?.assets_folder_token;
+      const r = await svc.generateCropped(prompt, cropCfg, { name, folderToken });
       // 上传飞书后写回链接（所有人可见，本地临时文件已清理）
       const fields = { cover_file_token: r.url, updated_at: new Date().toISOString() };
       const { update } = await import('../adapters/feishu/records.mjs');
       const content = await svc.getContent(coverId);
       await update('contents', content._record_id, fields);
-      console.log(`✅ 无水印封面已生成并上传飞书（${platform || 'xhs'}：${cropCfg.generate} → ${cropCfg.target}）：`);
+      console.log(`✅ 无水印封面已生成并上传飞书（${platformId}：${cropCfg.generate} → ${cropCfg.target}）：`);
+      console.log(`   文件名：${r.name}`);
       console.log(`   飞书链接：${r.url}`);
       console.log(`   本地临时文件已清理，同事点链接即可看图`);
       return;

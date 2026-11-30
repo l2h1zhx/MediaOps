@@ -119,9 +119,10 @@ export class ImageService {
    *
    * @param {string} prompt 图片提示词
    * @param {object} config { generate:'1024x1600', target:'1024x1360' }
-   * @returns {Promise<{dataUrl:string, localPath:string, target:string}>}
+   * @param {object} meta { name:'内容ID_平台_尺寸_日期.png', folderToken:'飞书文件夹token' }
+   * @returns {Promise<{url:string, fileToken:string, target:string, name:string}>}
    */
-  async generateCropped(prompt, config) {
+  async generateCropped(prompt, config, meta = {}) {
     if (!config?.generate || !config?.target) throw new Error('裁切配置需要 generate 和 target 尺寸');
     const [gw, gh] = config.generate.split('x').map(Number);
     const [tw, th] = config.target.split('x').map(Number);
@@ -164,13 +165,11 @@ export class ImageService {
       }
     }
 
-    // 5. 上传到飞书云盘 + 设置组织内可读（所有人能看到图，本地不占空间）
-    const name = `cover-${Date.now()}.png`;
-    const up = await lark([
-      'drive', '+upload',
-      '--file', uploadFrom,
-      '--name', name,
-    ], { allowFail: false });
+    // 5. 上传到飞书「MediaOps 配图」文件夹 + 设置组织内可读（所有人能看到图，本地不占空间）
+    const name = meta.name || `cover-${Date.now()}.png`;
+    const uploadArgs = ['drive', '+upload', '--file', uploadFrom, '--name', name];
+    if (meta.folderToken) uploadArgs.push('--folder-token', meta.folderToken);
+    const up = await lark(uploadArgs, { allowFail: false });
     const fileToken = up?.file_token;
     const feishuUrl = up?.url;
     if (!fileToken || !feishuUrl) throw new Error('上传到飞书失败：未返回 file_token/url');
@@ -188,7 +187,7 @@ export class ImageService {
     for (const f of [tmpIn, tmpOut, tmpWashed]) {
       if (fs.existsSync(f)) fs.unlinkSync(f);
     }
-    return { url: feishuUrl, fileToken, target: config.target };
+    return { url: feishuUrl, fileToken, target: config.target, name };
   }
 }
 
