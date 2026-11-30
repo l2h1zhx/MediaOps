@@ -106,6 +106,7 @@ npm run image -- --cover <内容ID> --auto --platform xhs --crop
 - **三轮提问**：①构图风格+标题 ②人脸参考+素材 ③表情/色调/字体/字色
 - **需模型支持多参考图**：即梦/Seedream 4.0/Nano Banana/GPT-Image（当前智谱 cogview 不支持，需换 provider）
 - ⚠️ 中文错字风险：即使有 accuracy guardrail，模型写中文仍可能出错——重要文字建议后期叠
+- ⚠️ **NVIDIA FLUX.1-Kontext 预览版不可用**（2026-11-30 实测）：只支持 NVIDIA 预置的 3 张示例图（example_id 0/1/2），不能传自己的图；且实跑 250 秒超时报 500 Deadline Exceeded。详见 `docs/cover-projects-top20.md` 实测记录
 
 ## 八、路线 D：真实素材+叠字（oil-cover 312 star / BLCaptain）
 

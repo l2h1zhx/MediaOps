@@ -76,10 +76,29 @@
 | D（真实素材叠字） | ⭐⭐ 强烈建议补 | 有发布截图/作品数据，真实证据比 AI 图更有说服力 |
 | 影像配方 | ⭐ 建议补 | 统一调色让系列视觉一致（sips 可做一些） |
 
+## NVIDIA FLUX.1-Kontext-dev 实测记录（2026-11-30）
+
+用户提供 key 实测了 NIM 预览接口，结论：**当前无法用于 C/D 路线**。
+
+### 实测过程与证据
+1. `POST https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-kontext-dev`
+   - 只传 prompt → HTTP 422：`missing image` —— 确认是**纯图生图模型**，不能文生图
+2. 传自己的图（base64）→ HTTP 422：`Expected: example_id, got: base64`
+3. 查官方文档确认硬限制：
+   > Preview API NIM supports only a predefined set of images. The image should be in form of `data:image/png;example_id,{example_id}` with example_id in range **[0,2]**.
+   —— **只能编辑 NVIDIA 预置的 3 张示例图，不能传自己的截图/产品图/人脸照**
+4. 用预置图 `example_id=0` 实跑 → 250 秒后 HTTP 500 `{"error":"Deadline Exceeded"}`
+
+### 结论
+- 免费预览接口两个硬伤：①只能编辑预置图（C/D 的核心需求正是编辑自己的图）②实际调用超时失败
+- key 已存 `config/models/nvidia-kontext.provider.json`（已被 gitignore，不进版本库），保留供后续验证
+- C/D 路线仍需找支持**上传自定义参考图**的服务（即梦/Seedream 4.0/Nano Banana/GPT-Image）
+- 国内网络访问 ai.api.nvidia.com 需代理（实测走本地代理 CONNECT 隧道）
+
 ## 结论
 
 用户判断正确：单一"9 种纯色模板"不够。正确做法是**按内容类型选路线**：
 - 纯知识/数据 → A 纯文字卡
 - 氛围/概念 → B AI 底图+叠字（已有）
-- 真人出镜/产品 → C AI 带字（需多参考图模型）
-- 工具教程/真实证据 → D 真实截图+叠字（最有区分度）
+- 真人出镜/产品 → C AI 带字（需多参考图模型，当前 NIM 预览版不满足）
+- 工具教程/真实证据 → D 真实截图+叠字（不依赖模型，优先级最高）
