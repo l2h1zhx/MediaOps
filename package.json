@@ -37,7 +37,6 @@
     "daily-report:feishu": "node --no-warnings scripts/daily-report.mjs --feishu",
     "image": "node --no-warnings scripts/image.mjs",
     "config-wizard": "node --no-warnings scripts/config-wizard.mjs",
-    "seed-guide": "node --no-warnings scripts/seed-guide.mjs",
     "guide-doc": "node --no-warnings scripts/guide-doc.mjs"
   },
   "dependencies": {},

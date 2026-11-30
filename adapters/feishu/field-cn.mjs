@@ -21,7 +21,6 @@ export const TABLE_CN = {
   publish_records: '发布记录',
   content_metrics: '作品数据',
   reviews: '复盘库',
-  guide: '使用说明',
 };
 
 /** 通用词根（优先精确匹配，再按下划线拆分逐词翻译） */

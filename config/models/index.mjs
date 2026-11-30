@@ -146,6 +146,8 @@ function expandProvider(prov) {
       max_tokens: p.max_tokens ?? base.max_tokens,
       temperature: p.temperature ?? base.temperature,
       size: p.size ?? base.size,
+      // 多平台尺寸表（如 xhs=3:4 / douyin=9:16），供生图 CLI 按平台选用
+      sizes: p.sizes || {},
     };
   }
   return out;

@@ -5,18 +5,33 @@
  * 用法：
  *   node scripts/image.mjs --list                  列出内容资产库（找 content_id）
  *   node scripts/image.mjs --cover <content_id> "提示词"   生成封面并写回 contents
- *   node scripts/image.mjs --cover <content_id> --auto     按内容标题自动生成封面
+ *   node scripts/image.mjs --cover <content_id> --auto --platform xhs    小红书 3:4 封面
+ *   node scripts/image.mjs --cover <content_id> --auto --platform douyin 抖音 9:16 封面
  *   node scripts/image.mjs --inline <content_id> "提示词1" "提示词2"  生成插图并写回
+ *
+ * 尺寸：默认用 provider 的 image.size（已设为 3:4）；--platform 按平台覆盖：
+ *   xhs=1024x1360（3:4 竖版）、douyin=1088x1920（9:16 竖版）、square=1024x1024
  *
  * 图片 URL 写入 contents 的「封面图源/图片图源」字段，发布时由发布环节下载上传。
  */
 
 import { createImageService } from '../services/image-service/index.mjs';
 import { list } from '../adapters/feishu/records.mjs';
+import { loadModels } from '../config/models/index.mjs';
 
 const args = process.argv.slice(2);
 const val = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const has = (k) => args.includes(k);
+
+/** 按平台取推荐尺寸（小红书 3:4 / 抖音 9:16），未指定则用 provider 默认 */
+function sizeForPlatform(platform) {
+  if (!platform) return undefined;
+  const image = loadModels().image || {};
+  const sizes = image.sizes || {};
+  const size = sizes[platform];
+  if (!size) throw new Error(`平台「${platform}」没有配置尺寸，可用：${Object.keys(sizes).join('/') || '(无)'}`);
+  return size;
+}
 
 async function main() {
   if (has('--list')) {
@@ -45,8 +60,10 @@ async function main() {
     } else {
       prompt = next;
     }
-    const r = await svc.generateCover(coverId, prompt);
-    console.log('✅ 封面已生成并写回：');
+    const platform = val('--platform');
+    const size = sizeForPlatform(platform);
+    const r = await svc.generateCover(coverId, prompt, size ? { size } : {});
+    console.log(`✅ 封面已生成并写回${platform ? `（${platform} ${size}）` : ''}：`);
     console.log(JSON.stringify(r, null, 2));
     return;
   }

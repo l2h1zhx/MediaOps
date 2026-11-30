@@ -335,18 +335,6 @@ export const TABLES = {
     ],
   },
 
-  guide: {
-    cn: '使用说明',
-    primary: '说明编号',
-    fields: [
-      { name: '说明编号', type: T.TEXT, core: true },
-      { name: '分组', type: T.SELECT, options: ['必读：能改与不能改', '快速上手', '日常运营', '发布操作', '数据复盘', '配置管理'], core: true },
-      { name: '标题', type: T.TEXT, core: true },
-      { name: '操作步骤', type: T.TEXT, core: true },
-      { name: '提示', type: T.TEXT, core: false },
-      { name: '更新时间', type: T.DATETIME, core: false },
-    ],
-  },
 };
 
 /** 表名清单（顺序与建表顺序一致） */

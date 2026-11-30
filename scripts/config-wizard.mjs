@@ -60,9 +60,10 @@ const MENU = `
  5. Worker 参数（重试延迟/超时）
  6. 账号矩阵（创建/查看配置）
  7. 查看当前全部配置
+ 8. 切换生图服务商（去「AI生成」水印）
  0. 退出
 ========================================
-请选择 [0-7]: `;
+请选择 [0-8]: `;
 
 /** 改某个 provider 的 api_key */
 async function editProviderKey(kind, label) {
@@ -162,6 +163,47 @@ async function editMatrix() {
   console.log('\n  要修改账号，请用编辑器打开 config/account-matrix.json（JSON 格式）。');
 }
 
+/**
+ * 切换生图服务商。
+ * 背景：智谱 cogview-3-flash 免费，但「AI生成」角标烧在像素里、API 关不掉；
+ * 火山方舟 Seedream / 阿里百炼 Qwen-Image 无可见水印，支持任意比例。
+ * 这里只负责切换 config.json.models.image_provider，KEY 用菜单 2 填。
+ */
+async function switchImageProvider() {
+  const cfg = readJson(CONFIG_JSON);
+  const active = cfg.models?.image_provider || '(未设)';
+  const files = fs.readdirSync(MODELS_DIR)
+    .filter((f) => f.endsWith('.provider.json'))
+    .filter((f) => {
+      const c = readJson(path.join(MODELS_DIR, f));
+      return Boolean(c.image?.model);
+    });
+  console.log('\n可用生图服务商（★ = 当前生效）：');
+  const rows = [];
+  files.forEach((f, i) => {
+    const c = readJson(path.join(MODELS_DIR, f));
+    const key = c.image?.api_key || c.api_key || (c.api_key_env && process.env[c.api_key_env]) || '';
+    const hasKey = Boolean(key);
+    const names = f.replace('.provider.json', '');
+    rows.push({ name: names, label: c.label || names, hasKey });
+    console.log(` ${names === active ? '★' : ' '}${i + 1}. ${c.label || names}  [${hasKey ? 'KEY已填' : '需填KEY'}]`);
+  });
+  console.log('\n  提示：智谱 cogview 的「AI生成」角标关不掉；若要无水印，选 Seedream 或 Qwen-Image 并先在菜单 2 填对应 KEY。');
+  const sel = await ask(`选一个作为生图服务商 [1-${rows.length}]，回车取消: `);
+  const idx = Number(sel) - 1;
+  if (!rows[idx]) { console.log('已取消。'); return; }
+  const chosen = rows[idx];
+  if (!chosen.hasKey) {
+    console.log(`⚠️ ${chosen.label} 还没填 KEY。请先在菜单 2 选它并填入 KEY，再来切换。`);
+    return;
+  }
+  cfg.models = cfg.models || {};
+  cfg.models.image_provider = chosen.name;
+  writeJson(CONFIG_JSON, cfg);
+  console.log(`✅ 生图服务商已切换为：${chosen.label}`);
+  console.log('   立刻生效，无需重启。可用 npm run image -- --cover <id> --auto --platform xhs 验证。');
+}
+
 /** 查看全部配置（只展示真实生效的） */
 function showAll() {
   const cfg = readJson(CONFIG_JSON);
@@ -204,6 +246,7 @@ async function main() {
     case '5': await editWorker(); break;
     case '6': await editMatrix(); break;
     case '7': showAll(); break;
+    case '8': await switchImageProvider(); break;
     case '0': console.log('再见。'); rl.close(); return;
     default: console.log('无效选择。'); break;
   }
