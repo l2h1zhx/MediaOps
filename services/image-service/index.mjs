@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { list, update, F, where, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 
@@ -106,6 +107,51 @@ export class ImageService {
     const buf = Buffer.from(await res.arrayBuffer());
     fs.writeFileSync(target, buf);
     return target;
+  }
+
+  /**
+   * 生成「大一圈」的图并裁掉底部水印区，返回 data URL（自包含、不过期）。
+   *
+   * 背景：智谱 cogview 把「AI生成」角标烧在右下角像素里，API 关不掉。
+   * 社区通用做法（dsh-guangke 等）：先生成比目标更高的图，裁掉底部含角标的一圈。
+   * 用 macOS 自带 sips 裁切，零 npm 依赖。
+   *
+   * @param {string} prompt 图片提示词
+   * @param {object} config { generate:'1024x1600', target:'1024x1360' }
+   * @returns {Promise<{dataUrl:string, localPath:string, target:string}>}
+   */
+  async generateCropped(prompt, config) {
+    if (!config?.generate || !config?.target) throw new Error('裁切配置需要 generate 和 target 尺寸');
+    const [gw, gh] = config.generate.split('x').map(Number);
+    const [tw, th] = config.target.split('x').map(Number);
+    if (gh <= th || gw < tw) throw new Error(`generate 必须比 target 更高（${config.generate} → ${config.target}）`);
+
+    // 1. 生成大图
+    const img = await this.ai.image('cover_image', { prompt, size: config.generate });
+    const url = img.url;
+    if (!url) throw new Error('图片生成无 URL（裁切方案需要 URL）');
+
+    // 2. 下载到本地
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    const tmpIn = path.join(CACHE_DIR, `crop-in-${Date.now()}.png`);
+    const tmpOut = path.join(CACHE_DIR, `crop-out-${Date.now()}.png`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}`);
+    fs.writeFileSync(tmpIn, Buffer.from(await res.arrayBuffer()));
+
+    // 3. sips 从顶部裁：保留上方 target 高度，底部含水印的部分被裁掉
+    try {
+      execFileSync('sips', ['--cropToHeightWidth', String(th), String(tw),
+        '--cropOffset', '0', '0', tmpIn, '--out', tmpOut], { stdio: 'pipe' });
+    } catch (e) {
+      throw new Error(`sips 裁切失败（需要 macOS）：${e.message}`);
+    }
+
+    // 4. 转 data URL（自包含、不过期，发布环节可直接用）
+    const buf = fs.readFileSync(tmpOut);
+    const dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+    fs.unlinkSync(tmpIn);
+    return { dataUrl, localPath: tmpOut, target: config.target };
   }
 }
 

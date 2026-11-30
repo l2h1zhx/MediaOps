@@ -195,9 +195,29 @@ export class PublishService {
     return { path: p, pj };
   }
 
-  /** 封面引用 → 本地文件（URL 下载；token 提示） */
+  /** 封面引用 → 本地文件（data URL 直接落地；URL 下载；token 提示） */
   async _resolveCover(coverRef, dir) {
     if (!coverRef) return { status: 'none', hint: 'contents.cover_file_token 为空，发布前需手动放封面图到 封面/ 目录' };
+    // local: 本地路径（裁掉水印后的图，发布服务与生图在同一台 Mac）
+    if (coverRef.startsWith('local:')) {
+      const src = coverRef.slice(6);
+      if (!fs.existsSync(src)) return { status: 'local_missing', hint: `本地封面不存在：${src}（重跑 npm run image -- --crop）` };
+      const ext = path.extname(src) || '.png';
+      const target = path.join(dir, '封面', `cover-cropped${ext}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(src, target);
+      return { status: 'local', path: target };
+    }
+    // data URL：兼容旧的自包含图片
+    if (/^data:image\//i.test(coverRef)) {
+      const m = String(coverRef).match(/^data:image\/(\w+);base64,(.+)$/s);
+      if (!m) return { status: 'invalid_data_url', hint: 'data URL 格式不正确' };
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+      const target = path.join(dir, '封面', `cover-cropped.${ext}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, Buffer.from(m[2], 'base64'));
+      return { status: 'data_url', path: target };
+    }
     if (/^https?:\/\//i.test(coverRef)) {
       try {
         const res = await fetch(coverRef);

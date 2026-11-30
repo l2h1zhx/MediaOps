@@ -7,7 +7,11 @@
  *   node scripts/image.mjs --cover <content_id> "提示词"   生成封面并写回 contents
  *   node scripts/image.mjs --cover <content_id> --auto --platform xhs    小红书 3:4 封面
  *   node scripts/image.mjs --cover <content_id> --auto --platform douyin 抖音 9:16 封面
+ *   node scripts/image.mjs --cover <content_id> --auto --platform xhs --crop    ← 无水印封面
  *   node scripts/image.mjs --inline <content_id> "提示词1" "提示词2"  生成插图并写回
+ *
+ * --crop（去「AI生成」角标）：先生成大一圈的图，再用 macOS sips 裁掉底部水印区，
+ * 结果转 data URL 存回飞书（自包含、不过期）。仅智谱 CogView 需要，无水印服务商不用加。
  *
  * 尺寸：默认用 provider 的 image.size（已设为 3:4）；--platform 按平台覆盖：
  *   xhs=1024x1360（3:4 竖版）、douyin=1088x1920（9:16 竖版）、square=1024x1024
@@ -22,6 +26,17 @@ import { loadModels } from '../config/models/index.mjs';
 const args = process.argv.slice(2);
 const val = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const has = (k) => args.includes(k);
+
+/**
+ * 内置裁切配置（兜底，不依赖含 KEY 的 provider 文件——那些文件被 gitignore 不进版本库）。
+ * 智谱 CogView 的「AI生成」角标烧在右下角，先生成大一圈再裁掉底部。
+ */
+const DEFAULT_CROP_SIZES = {
+  xhs: { generate: '1024x1600', target: '1024x1360' },
+  // 抖音：智谱限制像素数 ≤2^21，1088×2160 超限，改用 1008×2032 → 1008×1792
+  douyin: { generate: '1008x2032', target: '1008x1792' },
+  square: { generate: '1024x1280', target: '1024x1024' },
+};
 
 /** 按平台取推荐尺寸（小红书 3:4 / 抖音 9:16），未指定则用 provider 默认 */
 function sizeForPlatform(platform) {
@@ -61,6 +76,24 @@ async function main() {
       prompt = next;
     }
     const platform = val('--platform');
+    // --crop：生成大一圈再裁掉底部「AI生成」角标（智谱 CogView 专属）
+    if (has('--crop')) {
+      const image = loadModels().image || {};
+      const cropSizes = { ...DEFAULT_CROP_SIZES, ...(image.watermark?.crop_sizes || {}) };
+      const cropCfg = cropSizes[platform || 'xhs'];
+      if (!cropCfg) throw new Error(`平台「${platform || 'xhs'}」没有裁切配置，可用：${Object.keys(image.watermark?.crop_sizes || {}).join('/')}`);
+      const r = await svc.generateCropped(prompt, cropCfg);
+      // 飞书 TEXT 字段对超长 data URL（>10万字符）会静默拒绝，改存本地路径。
+      // 发布服务跑在同一台 Mac 上，能直接读 local/cache/ 下的文件。
+      const fields = { cover_file_token: `local:${r.localPath}`, updated_at: new Date().toISOString() };
+      const { update } = await import('../adapters/feishu/records.mjs');
+      const content = await svc.getContent(coverId);
+      await update('contents', content._record_id, fields);
+      console.log(`✅ 无水印封面已生成并写回（${platform || 'xhs'}：${cropCfg.generate} → ${cropCfg.target}）：`);
+      console.log(`   本地文件：${r.localPath}`);
+      console.log(`   飞书字段：local: 路径（发布时直接读本地）`);
+      return;
+    }
     const size = sizeForPlatform(platform);
     const r = await svc.generateCover(coverId, prompt, size ? { size } : {});
     console.log(`✅ 封面已生成并写回${platform ? `（${platform} ${size}）` : ''}：`);

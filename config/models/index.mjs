@@ -148,6 +148,8 @@ function expandProvider(prov) {
       size: p.size ?? base.size,
       // 多平台尺寸表（如 xhs=3:4 / douyin=9:16），供生图 CLI 按平台选用
       sizes: p.sizes || {},
+      // 水印裁切配置（生成大一圈再裁掉底部角标）
+      watermark: p.watermark || {},
     };
   }
   return out;
