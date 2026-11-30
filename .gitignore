@@ -33,10 +33,14 @@ data/
 # 运行时配置（含密钥、webhook、登录路径，禁止提交）
 config/config.json
 
-# 模型 Provider 密钥配置：凡是填了真实 KEY 的文件一律忽略，禁止提交。
-# config/models/index.mjs 是代码（无密钥），保留跟踪；*.provider.json 可能含密钥，全部忽略。
-# 需要参考格式时看 config/models/*.provider.json 的本地文件或文档示例。
+# 模型 Provider 密钥配置：默认全部忽略（用户填了真实 KEY 的文件禁止提交）。
+# 例外：放行无 KEY 的模板文件（api_key 为空，只含占位），其他一律本地保留。
 config/models/*.provider.json
+!config/models/doubao-seedream.provider.json
+!config/models/qwen-image.provider.json
+!config/models/openai-official.provider.json
+!config/models/relay.provider.json
+!config/models/image-openai.provider.json
 
 adapters/publisher/config.json
 adapters/publisher/data/

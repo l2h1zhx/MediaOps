@@ -1,0 +1,17 @@
+{
+  "//": "官方 OpenAI 直连配置样例。复制为 config/models/my.provider.json 并填 api_key 启用。",
+  "name": "openai-official",
+  "label": "OpenAI 官方",
+  "base_url": "https://api.openai.com/v1",
+  "api_key": "",
+  "api_key_env": "OPENAI_API_KEY",
+  "text": {
+    "model": "gpt-4o",
+    "max_tokens": 4096,
+    "temperature": 0.7
+  },
+  "image": {
+    "model": "gpt-image-1",
+    "size": "1024x1024"
+  }
+}

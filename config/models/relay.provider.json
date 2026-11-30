@@ -1,0 +1,17 @@
+{
+  "//": "中转站（Relay/中站）样例。复制为 config/models/my.provider.json 并填 api_key 启用。",
+  "name": "relay",
+  "label": "中转站",
+  "base_url": "https://your-relay.example.com/v1",
+  "api_key": "",
+  "api_key_env": "MEDIAOPS_RELAY_API_KEY",
+  "text": {
+    "model": "gpt-4o",
+    "max_tokens": 4096,
+    "temperature": 0.7
+  },
+  "image": {
+    "model": "gpt-image-1",
+    "size": "1024x1024"
+  }
+}

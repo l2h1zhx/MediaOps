@@ -1,0 +1,22 @@
+{
+  "//": "火山方舟 Seedream 生图 provider（无可见水印，支持任意宽高比）。用法：在火山方舟控制台开通 doubao-seedream 并拿 API KEY，填入 api_key，然后把 config.json 的 models.image_provider 设为 doubao-seedream。文本仍走原 provider，不受影响。",
+  "name": "doubao-seedream",
+  "label": "火山方舟 Seedream（无水印生图）",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+  "api_key": "",
+  "api_key_env": "ARK_API_KEY",
+  "text": {
+    "model": "doubao-seed-1-6-flash",
+    "max_tokens": 4096,
+    "temperature": 0.7
+  },
+  "image": {
+    "model": "doubao-seedream-5-0-flash",
+    "size": "1024x1360",
+    "sizes": {
+      "xhs": "1024x1360",
+      "douyin": "1080x1920",
+      "square": "1024x1024"
+    }
+  }
+}

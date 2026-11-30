@@ -1,0 +1,14 @@
+{
+  "//": "独立图像生成 provider 样例。文本模型（如 NIM）没有 /images/generations 接口时，把 config.json 的 models.image_provider 设为 image-openai 即可让图片走这家。base_url 需支持 OpenAI 兼容 /images/generations。",
+  "name": "image-openai",
+  "label": "图像生成（OpenAI 兼容）",
+  "base_url": "https://api.openai.com/v1",
+  "api_key_env": "MEDIAOPS_IMAGE_API_KEY",
+  "text": {
+    "model": "gpt-4o-mini"
+  },
+  "image": {
+    "model": "gpt-image-1",
+    "size": "1024x1024"
+  }
+}
