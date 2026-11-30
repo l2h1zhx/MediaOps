@@ -76,7 +76,29 @@
 | D（真实素材叠字） | ⭐⭐ 强烈建议补 | 有发布截图/作品数据，真实证据比 AI 图更有说服力 |
 | 影像配方 | ⭐ 建议补 | 统一调色让系列视觉一致（sips 可做一些） |
 
-## NVIDIA FLUX.1-Kontext-dev 实测记录（2026-11-30）
+## ✅ ModelScope Qwen-Image-2.1 实测通过（2026-11-30）—— C/D 路线可用！
+
+用户提供魔搭 Token 实测，**这是真正能做 C/D 路线的模型**。
+
+### 实测证据
+1. 文生图：POST + `X-ModelScope-Async-Mode: true` → task_id → GET + `X-ModelScope-Task-Type: image_generation` → 成功出图（约 5-10 秒）
+2. **图生图**：传 `image_url:[data URL]` → 成功保留参考图主体（实测：蓝色粒子女性侧脸 + 改成星空背景，主体完全一致）
+3. **中文文字渲染**：加「AI写自媒体」大字，清晰无乱码（Qwen-Image 系列中文优势）
+4. 免费每天 500 次
+
+### 关键调用格式（踩坑记录）
+- POST 必须带 `X-ModelScope-Async-Mode: true`，否则 task 查不到
+- GET 必须带 `X-ModelScope-Task-Type: image_generation`，否则报 `task not found`
+- 参考图：`image_url: ["data:image/jpeg;base64,..."]`（本地图转 data URL）
+- 模型也打「AI生成」角标 → 需生成大一圈（1024×1600）再裁回（1024×1360）
+
+### 项目已接入
+- `adapters/image/modelscope-edit.mjs`：异步任务适配器
+- `scripts/edit.mjs`：C/D 路线 CLI（`npm run edit -- --ref <图> "提示词" --content <ID>`）
+- 完整后处理：裁水印 → 洗元数据 → 上传飞书配图文件夹 → 写回内容表
+- key 存 `config/models/modelscope-qwen.provider.json`（已 gitignore）
+
+## NVIDIA FLUX.1-Kontext-dev 实测记录（2026-11-30，未通过）
 
 用户提供 key 实测了 NIM 预览接口，结论：**当前无法用于 C/D 路线**。
 
