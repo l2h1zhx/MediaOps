@@ -31,6 +31,7 @@
     "feishu:export": "node scripts/export-schema.mjs",
     "topic": "node --no-warnings scripts/topic.mjs",
     "card": "node --no-warnings scripts/card.mjs",
+    "card:set": "node --no-warnings scripts/card-set.mjs",
     "dashboard": "node --no-warnings scripts/dashboard.mjs",
     "dashboard:feishu": "node --no-warnings scripts/dashboard.mjs --feishu",
     "daily-report": "node --no-warnings scripts/daily-report.mjs",

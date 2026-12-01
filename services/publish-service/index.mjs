@@ -63,6 +63,46 @@ const PLATFORM_SECTION = {
   zsz: '知识站',
 };
 
+/**
+ * 封面文件名是麦田（发布助手）硬约定的：只扫这三个名字，少一个就当没有封面。
+ * 平台 → 用哪个比例；比例 → 文件名。
+ */
+const COVER_RATIO = {
+  xhs: '3x4',
+  douyin: '3x4',
+  bilibili: '4x3',
+  channels: '4x3',
+  youtube: '16x9',
+  instagram: '16x9',
+};
+const COVER_NAMES = {
+  '3x4': 'cover-3x4.png',
+  '4x3': 'cover-4x3.png',
+  '16x9': 'cover-16x9.jpg',
+};
+/** 宽高比目标值，用来判断封面比例是否对得上 */
+const COVER_TARGET = {
+  'cover-3x4.png': 3 / 4,
+  'cover-4x3.png': 4 / 3,
+  'cover-16x9.jpg': 16 / 9,
+};
+
+/**
+ * cover_file_token 可以存一套三比例：`3x4:路径, 4x3:路径, 16x9:路径`。
+ * 也可以还是老的单路径。命中比例前缀就返回那一条，否则返回 null。
+ * 注意别用冒号盲切 —— `local:` 前缀本身带冒号。
+ */
+function pickCoverRef(token, ratio) {
+  const s = String(token || '');
+  if (!/(^|,)\s*(3x4|4x3|16x9)\s*:/.test(s)) return null;
+  const map = {};
+  for (const part of s.split(',')) {
+    const m = /^\s*(3x4|4x3|16x9)\s*:\s*(.+)$/.exec(part);
+    if (m) map[m[1]] = m[2].trim();
+  }
+  return map[ratio] || null;
+}
+
 export class PublishService {
   // ---------- 查询 ----------
 
@@ -122,7 +162,8 @@ export class PublishService {
     // 2) 封面图：contents.cover_file_token 可能是 URL / data URL / token
     //    发布前需真实图，URL 先下载到本地；token 提示用户放图
     const coverRef = content.cover_file_token || '';
-    const coverInfo = await this._resolveCover(coverRef, dir);
+    const coverInfo = await this._resolveCover(coverRef, dir, platform);
+    if (coverInfo.ratioWarn) console.log('⚠️  ' + coverInfo.ratioWarn);
 
     // 3) 调 make-publish.mjs 生成 publish.json
     //    账号矩阵错峰：同组多平台按 stagger_minutes 顺延，避免同时操作触发风控
@@ -195,42 +236,88 @@ export class PublishService {
     return { path: p, pj };
   }
 
-  /** 封面引用 → 本地文件（data URL 直接落地；URL 下载；token 提示） */
-  async _resolveCover(coverRef, dir) {
+  /** 平台要用哪个比例的封面（麦田按这三个固定文件名扫，写错就是没封面且不报错） */
+  _coverNameFor(platform) {
+    const ratio = COVER_RATIO[platform] || '3x4';
+    return COVER_NAMES[ratio];
+  }
+
+  /**
+   * 封面引用 → 工程目录里的 cover-3x4.png / cover-4x3.png / cover-16x9.jpg。
+   * 文件名必须和麦田的扫描规则逐字一致，否则封面会被静默忽略。
+   * @param {string} coverRef local: / data:image / http(s)
+   * @param {string} dir 工程目录
+   * @param {string} platform 平台 id，决定用哪个比例的文件名
+   */
+  async _resolveCover(coverRef, dir, platform) {
     if (!coverRef) return { status: 'none', hint: 'contents.cover_file_token 为空，发布前需手动放封面图到 封面/ 目录' };
-    // local: 本地路径（裁掉水印后的图，发布服务与生图在同一台 Mac）
-    if (coverRef.startsWith('local:')) {
-      const src = coverRef.slice(6);
-      if (!fs.existsSync(src)) return { status: 'local_missing', hint: `本地封面不存在：${src}（重跑 npm run image -- --crop）` };
-      const ext = path.extname(src) || '.png';
-      const target = path.join(dir, '封面', `cover-cropped${ext}`);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(src, target);
-      return { status: 'local', path: target };
+
+    const want = COVER_RATIO[platform] || '3x4';
+    // 存了整套三比例时，直接取这个平台对应的那张，不需要任何裁切
+    const picked = pickCoverRef(coverRef, want);
+    if (picked) {
+      // 允许写裸路径，也允许写 local:/data:/http 前缀
+      coverRef = /^(local:|data:|https?:)/i.test(picked) ? picked : 'local:' + picked;
     }
-    // data URL：兼容旧的自包含图片
-    if (/^data:image\//i.test(coverRef)) {
+
+    const target = path.join(dir, '封面', this._coverNameFor(platform));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+
+    let src = null;
+    let buf = null;
+    if (coverRef.startsWith('local:')) {
+      src = coverRef.slice(6);
+      if (!fs.existsSync(src)) return { status: 'local_missing', hint: `本地封面不存在：${src}（重跑 npm run image -- --crop）` };
+    } else if (/^data:image\//i.test(coverRef)) {
       const m = String(coverRef).match(/^data:image\/(\w+);base64,(.+)$/s);
       if (!m) return { status: 'invalid_data_url', hint: 'data URL 格式不正确' };
-      const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
-      const target = path.join(dir, '封面', `cover-cropped.${ext}`);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, Buffer.from(m[2], 'base64'));
-      return { status: 'data_url', path: target };
-    }
-    if (/^https?:\/\//i.test(coverRef)) {
+      buf = Buffer.from(m[2], 'base64');
+    } else if (/^https?:\/\//i.test(coverRef)) {
       try {
         const res = await fetch(coverRef);
         if (!res.ok) return { status: 'fetch_failed', hint: `封面下载失败 HTTP ${res.status}` };
-        const buf = Buffer.from(await res.arrayBuffer());
-        const target = path.join(dir, '封面', 'cover-3x4.png');
-        fs.writeFileSync(target, buf);
-        return { status: 'downloaded', path: target };
+        buf = Buffer.from(await res.arrayBuffer());
       } catch (e) {
         return { status: 'fetch_failed', hint: `封面下载失败：${e.message}` };
       }
+    } else {
+      return { status: 'token', hint: 'cover_file_token 是飞书 token，需从飞书导出封面图放到 封面/ 目录' };
     }
-    return { status: 'token', hint: 'cover_file_token 是飞书 token，需从飞书导出封面图放到 封面/ 目录' };
+
+    const wantExt = path.extname(target).toLowerCase();
+    const srcExt = src ? path.extname(src).toLowerCase() : '.png';
+    if (srcExt === wantExt) {
+      if (src) fs.copyFileSync(src, target);
+      else fs.writeFileSync(target, buf);
+    } else {
+      // 后缀不一致（png 要当 16x9.jpg 用）→ sips 转一次，顺带洗掉元数据
+      const tmp = path.join(dir, '封面', '_cover-src' + srcExt);
+      if (src) fs.copyFileSync(src, tmp);
+      else fs.writeFileSync(tmp, buf);
+      try {
+        execFileSync('sips', ['-s', 'format', wantExt === '.jpg' ? 'jpeg' : 'png', tmp, '--out', target], { stdio: 'pipe' });
+      } catch (e) {
+        fs.copyFileSync(tmp, target);
+      }
+      try { fs.unlinkSync(tmp); } catch (e) { /* 临时文件删不掉不影响出图 */ }
+    }
+
+    // 比例不对不会报错，但平台会裁切或压扁，所以这里主动比一次
+    let ratioWarn = '';
+    try {
+      const info = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', target], { encoding: 'utf8' });
+      const w = Number((/pixelWidth:\s*(\d+)/.exec(info) || [])[1]);
+      const h = Number((/pixelHeight:\s*(\d+)/.exec(info) || [])[1]);
+      const want = COVER_TARGET[this._coverNameFor(platform)];
+      if (w && h && want) {
+        const got = w / h;
+        if (Math.abs(got - want) / want > 0.05) {
+          ratioWarn = `封面比例 ${w}x${h}（${got.toFixed(2)}）与 ${platform} 需要的 ${want.toFixed(2)} 不符，平台可能裁切`;
+        }
+      }
+    } catch (e) { /* 读不到尺寸就算了，不挡发布 */ }
+
+    return { status: src ? 'local' : (buf ? 'downloaded' : 'none'), path: target, name: path.basename(target), ratioWarn };
   }
 
   // ---------- 执行发布 ----------

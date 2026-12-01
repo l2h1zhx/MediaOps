@@ -9,6 +9,7 @@
  *   node scripts/edit.mjs --ref <图片路径> "提示词"      直接用本地图编辑
  *   node scripts/edit.mjs --content <内容ID> --ref <图> "提示词"  编辑并写回该内容
  *   node scripts/edit.mjs --content <内容ID> --ref <图> --auto    自动生成编辑提示词
+ *   node scripts/edit.mjs --content <内容ID> --ref <图> --replace 覆盖整套（默认追加为第 N 张）
  *
  * 典型场景：
  *   C 路线（真人出镜/产品）：--ref 真人照.jpg "保持人物，加标题文字XXX"
@@ -22,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createModelScopeEdit, ModelScopeEditClient } from '../adapters/image/modelscope-edit.mjs';
-import { list, update, loadConfig } from '../adapters/feishu/records.mjs';
+import { list, update, loadConfig, encDatetime } from '../adapters/feishu/records.mjs';
 import { lark } from '../adapters/feishu/client.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,7 +39,7 @@ function getClient() {
 }
 
 /** 图片 URL → 本地 → 裁水印 → 洗元数据 → 上传飞书 → 规范命名 */
-async function postProcess(url, nameHint, size) {
+async function postProcess(url, nameHint, size, seq) {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const tmpIn = path.join(CACHE_DIR, `edit-in-${Date.now()}.png`);
   const tmpCropped = path.join(CACHE_DIR, `edit-crop-${Date.now()}.png`);
@@ -79,7 +80,8 @@ async function postProcess(url, nameHint, size) {
   const d = new Date();
   const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   const safeHint = nameHint.replace(/[^\w\u4e00-\u9fa5-]/g, '-').slice(0, 40);
-  const name = `${safeHint}_edit_${date}.png`;
+  const part = String(seq || 1).padStart(2, '0');
+  const name = `${safeHint}_edit_${date}_${part}.png`;
   const folderToken = loadConfig().feishu?.assets_folder_token;
   const upArgs = ['drive', '+upload', '--file', uploadFrom, '--name', name];
   if (folderToken) upArgs.push('--folder-token', folderToken);
@@ -123,6 +125,17 @@ async function main() {
 
   const contentId = val('--content');
   const nameHint = contentId || path.basename(refPath, path.extname(refPath));
+
+  // 先取这条内容已有的整套图，决定这一张的序号；写回时追加，不覆盖前几张
+  let content = null;
+  let existing = [];
+  if (contentId) {
+    const rows0 = await list('contents', { filter: { conditions: [['content_id', 'is', contentId]] }, limit: 1 });
+    content = rows0[0] || null;
+    if (!content) console.log('   内容 ' + contentId + ' 不存在，本次不写回');
+    else existing = String(content.image_file_tokens || '').split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  const seq = has('--replace') ? 1 : existing.length + 1;
   // 生成时指定小红书竖版尺寸（ModelScope 也打「AI生成」角标，需裁掉底部）
   const platform = val('--platform') || 'xhs';
   // 生成比目标高 240px 的图（含底部水印区），后处理裁回目标
@@ -134,16 +147,21 @@ async function main() {
   console.log(`提交编辑任务（参考图：${path.basename(refPath)}，${platform} 生成${size}→裁${targetSizes[platform]}）...`);
   const result = await client.generate({ prompt, imageUrls: [dataUrl], size });
   console.log('✅ 编辑完成，后处理中...');
-  let { url, name } = await postProcess(result.url, nameHint, targetSizes[platform]);
+  let { url, name } = await postProcess(result.url, nameHint, targetSizes[platform], seq);
   console.log(`   文件名：${name}`);
   console.log(`   飞书链接：${url}`);
 
-  if (contentId) {
-    const rows = await list('contents', { filter: { conditions: [['content_id', 'is', contentId]] }, limit: 1 });
-    if (rows[0]) {
-      await update('contents', rows[0]._record_id, { cover_file_token: url, updated_at: new Date().toISOString() });
-      console.log(`   已写回内容 ${contentId} 的封面字段`);
-    } else console.log(`   ⚠️ 内容 ${contentId} 不存在，未写回`);
+  if (contentId && content) {
+    const set = has('--replace') ? [url] : existing.concat([url]);
+    const patch = { image_file_tokens: set.join(','), updated_at: encDatetime(new Date()) };
+    // 封面只认第 1 张；已有整套图时不再覆盖，除非显式 --force-cover
+    if (!existing.length || has('--force-cover')) patch.cover_file_token = url;
+    await update('contents', content._record_id, patch);
+    const tag = patch.cover_file_token ? '，并更新封面' : '，封面保持第 1 张';
+    console.log('   已写回内容 ' + contentId + '：整套 ' + set.length + ' 张' + tag);
+    for (let i = 0; i < set.length; i++) console.log('     ' + String(i + 1).padStart(2, '0') + ' ' + set[i]);
+  } else if (contentId) {
+    console.log('   内容 ' + contentId + ' 不存在，未写回');
   }
 }
 

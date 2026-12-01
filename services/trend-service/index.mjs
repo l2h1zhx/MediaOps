@@ -15,11 +15,12 @@
  *   summarizeTrends(limit)        给 trends 表里没有摘要的热点补摘要
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { list, get, update, create, upsertByKey, F, where, encSelect, encNumber, encDatetime, fmtDateTime } from '../../adapters/feishu/records.mjs';
+import { list, get, update, create, upsertByKey, batchCreate, batchUpdate, F, where, encSelect, encNumber, encDatetime, fmtDateTime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -38,6 +39,39 @@ const BUILTIN_LABELS = {
 
 /** Python 解释器（可被环境变量覆盖；缺省用系统 python3） */
 const PYTHON = process.env.MEDIAOPS_PYTHON || 'python3';
+
+/**
+ * 每个平台每轮最多写入多少条。
+ *
+ * 上游 6 个平台返回的都是「已按热度严格降序」的榜单（实测：微博/抖音/知乎/
+ * 百度/头条，降序违例数均为 0），所以取前 N 条 = 取该平台最热的 N 条，
+ * 不需要再排序、也不会漏掉爆款。第 15 名之后基本是长尾，进库只会稀释
+ * 有限的评估吞吐（topic-plan 每小时只能看 8 条）。
+ *
+ * 要全量就设成 0（不截断）。可用环境变量临时改，便于对比测试。
+ */
+const MAX_PER_PLATFORM = (() => {
+  const raw = process.env.MEDIAOPS_MAX_PER_PLATFORM;
+  const n = raw === undefined ? 15 : Number(raw);
+  // 0 或负数 = 不截断（全量）。注意不能用 `Number(x) || 15`，
+  // 那会把显式的 0 静默吞成 15，配了等于没配。
+  return Number.isFinite(n) && n > 0 ? n : Infinity;
+})();
+
+/** 飞书 +record-batch-create 单次上限 200 条（CLI 帮助原文），取上限 */
+const BATCH_SIZE = 200;
+
+/** sha256 前 24 位（与协议层 generate id 的规则一致，缺 id 时兜底用） */
+function hashKey(str) {
+  return crypto.createHash('sha256').update(String(str), 'utf8').digest('hex').slice(0, 24);
+}
+
+/** 把数组切成定长块 */
+function chunked(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
 
 export class TrendService {
   /**
@@ -112,8 +146,18 @@ export class TrendService {
 
         child.stdout.on('data', (d) => (out += d));
         child.stderr.on('data', (d) => (err += d));
-        child.on('close', (code) => {
+        child.on('close', (code, signal) => {
           clearTimeout(timer);
+          if (!out.trim()) {
+            // 走到了这里说明子进程没吐任何 stdout。这不叫「JSON 格式坏」，
+            // 是它压根没产出：要么被信号杀掉，要么自己 exit 非 0 报上游全挂。
+            // 早先一律翻成 bad_json，排查时被误导过很久。
+            const why = signal
+              ? `killed by ${signal}`
+              : `exit ${code} 且无输出（多半是上游全部不可达）`;
+            resolve({ ok: false, error: `no_output: ${why}`, stderr: err.slice(0, 300) });
+            return;
+          }
           try {
             const parsed = JSON.parse(out);
             // builtin 输出的是 v1 payload（无 ok 信封），包一层 worker 信封
@@ -185,19 +229,36 @@ export class TrendService {
    * @param {string} platformLabel 平台显示名（内置平台或自定义）
    */
   async _writeTrends(payload, sourceId, platformLabel) {
-    const items = payload?.items || [];
+    // 只取前 MAX_PER_PLATFORM 条：上游已按热度严格降序（6 平台实测零违例），
+    // 前 15 就是该平台最热 15 条，后面是长尾。
+    const items = (payload?.items || []).slice(0, MAX_PER_PLATFORM);
     if (!items.length) return { created: 0, updated: 0 };
 
     const fetchedAt = payload.fetched_at || new Date().toISOString();
-    let created = 0;
-    let updated = 0;
 
+    // 一次读回全表，在内存里按 dedup_key 建索引。
+    // 早先是每条 upsertByKey（先 list 再 update/create），232 条 = 464 次 API 往返，
+    // 实测直接跑不完被打断（exit 137）。这里把「232 次查」压成「1 次查」。
+    const existing = new Map();
+    const rows = await list('trends', { all: true });
+    for (const r of rows) {
+      const k = r.dedup_key;
+      if (k) existing.set(String(k), r._record_id);
+    }
+
+    const toCreate = [];
+    const toUpdate = [];
     for (const it of items) {
-      // dedup_key = 采集源 id + 条目 id（协议里已对 title/url 做过哈希）
-      const dedupKey = `${sourceId}::${it.id}`;
+      // 条目标识。正常情况协议层归一化时已给出 it.id（sha256 前 24 位）；
+      // 但采集器若漏了归一化，it.id 会是 undefined —— 此时所有条目会撞成
+      // 同一个 "undefined" 键，整平台只写进一条（实测踩过，且错误被误报成
+      // not_found，排查方向完全跑偏）。所以这里兜一层：没有 id 就用 URL/标题
+      // 现算指纹，宁可哈希重算，也不要静默塌成一条。
+      const itemId = String(it.id || hashKey(it.url || it.title || '')).slice(0, 24);
+      const dedupKey = `${sourceId}::${itemId}`;
       const heatVal = it.heat?.value ?? it.heat_score ?? it.score ?? null;
       const fields = {
-        trend_id: `t_${sourceId}_${it.id}`.replace(/[^\w-]/g, '_'),
+        trend_id: `t_${sourceId}_${itemId}`.replace(/[^\w-]/g, '_'),
         source_id: sourceId,
         platform: encSelect(platformLabel),
         keyword: it.keyword || '',
@@ -210,10 +271,16 @@ export class TrendService {
         dedup_key: dedupKey,
         trend_status: encSelect('新采集'),
       };
-      const r = await upsertByKey('trends', 'dedup_key', fields);
-      if (r.created) created++; else updated++;
+      const rid = existing.get(dedupKey);
+      if (rid) toUpdate.push({ record_id: rid, fields });
+      else toCreate.push(fields);
     }
-    return { created, updated };
+
+    // 飞书批量接口单次上限 500 条，分块走
+    for (const chunk of chunked(toCreate, BATCH_SIZE)) await batchCreate('trends', chunk);
+    for (const chunk of chunked(toUpdate, BATCH_SIZE)) await batchUpdate('trends', chunk);
+
+    return { created: toCreate.length, updated: toUpdate.length };
   }
 
   // ---------- 采集 ----------

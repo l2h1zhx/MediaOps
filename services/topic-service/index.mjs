@@ -54,10 +54,19 @@ export class TopicService {
     this.ai = opts.gateway || createGateway();
   }
 
-  /** 取未处理的热点（trend_status=新采集） */
+  /**
+   * 取未处理的热点（trend_status=新采集）。
+   *
+   * 按 heat_score 降序取 —— 早先是 list 不带 sort，拿的是表的物理顺序，
+   * 等于「谁先入库谁被评估」。但采集每轮都会写入几百条，排在后面的热点
+   * 永远轮不到（评估吞吐只有每小时 8 条），于是出现「明明有爆点热点，
+   * AI 却天天在评第 40 名的长尾」。改成按热度取，保证每小时这 8 个名额
+   * 落在当前最热的那批上。
+   */
   async getNewTrends(limit = 30) {
     return list('trends', {
       filter: where(F.eq('trend_status', encSelect('新采集'))),
+      sort: [{ field: 'heat_score', desc: true }],
       limit,
     });
   }
@@ -161,6 +170,15 @@ export class TopicService {
     const results = [];
     let created = 0, skipped = 0;
 
+    // 跨平台共现索引：同一话题若多个平台同时在榜，说明是全网级事件而非某平台
+    // 小众梗，破圈概率显著更高 —— 这是「流量潜力」维度该吃进去的信号。
+    // 只在内存里算，不改表结构：一次 list 拿回近期全量，按归一化标题聚类。
+    // 拿不到就降级成空索引（不影响评估，只是不加分）。
+    let cooccurIndex = new Map();
+    try {
+      cooccurIndex = await this._buildCooccurIndex();
+    } catch { /* 索引失败不阻断选题 */ }
+
     for (const trend of trends) {
       const title = String(trend.title || '');
       if (!title) { skipped++; continue; }
@@ -169,16 +187,23 @@ export class TopicService {
       const dup = exactHit ? { exact: true } : await this._closestTitle(title, existing.map((t) => String(t.topic_title || '')));
       if (exactHit) { skipped++; results.push({ trend: title, skipped: true, reason: '与已有选题精确撞车' }); continue; }
 
+      const hits = cooccurIndex.get(this._titleKey(title)) || [];
+      const crossHint = hits.length >= 2
+        ? `跨平台共现：同一话题同时出现在 ${hits.join('、')}（共 ${hits.length} 个平台）——这是全网级事件，流量潜力可往上打，但注意同质内容也更多，差异化要给足`
+        : '';
+
       const user = [
         `热点标题：${title}`,
         `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
         `热度：${trend.heat_score || ''}`,
         `摘要：${trend.summary || ''}`,
+        crossHint,
         style ? `账号定位：${style.brand_positioning || ''}\n目标人群：${style.target_audience || ''}\n语气：${style.tone || ''}` : '',
       ].filter(Boolean).join('\n');
 
       let parsed = null;
       let lastErr = '';
+      let emptyCount = 0;
       // NIM 偶发返回空字符串（内容安全/波动）；先用完整提示词，再降级到精简提示词重试
       const SIMPLE_SYSTEM = '输出一个 JSON：{"选题标题":"...","评分":{"流量潜力":n,"账号匹配":n,"差异化":n,"时效性":n,"变现潜力":n,"制作成本":n,"合规风险":n},"决策":"做|改方向|不做","理由":"..."}。各维度1-10分，只输出JSON。';
       const simpleUser = `热点：${title}`;
@@ -189,17 +214,33 @@ export class TopicService {
             'topic_analysis',
             useSimple ? SIMPLE_SYSTEM : EVAL_SYSTEM,
             useSimple ? simpleUser : user,
-            { max_tokens: useSimple ? 800 : 2000 }
+            // max_tokens 必须含「思考」开销：当前文本模型是 reasoning 模型，
+            // 实测单次 reasoning_tokens 就有 742-926。原来精简版给 800，
+            // 思考就吃光预算、正文被 finish=length 截断成空串，于是这里
+            // 4 次重试全部白跑（这正是 topic-plan 每条要 30-50 秒的真凶）。
+            // 精简版 2500 = 思考约 900 + 正文约 400，留足余量；完整版 4000。
+            { max_tokens: useSimple ? 2500 : 4000 }
           );
+          if (!String(raw || '').trim()) {
+            // 空正文不是「格式问题」，是模型把预算烧在思考上还没写正文就被截断。
+            // 这种情况重试同一个预算毫无意义，记下来让它显形。
+            emptyCount++;
+            lastErr = 'AI 返回空正文（多为 max_tokens 被思考耗尽），已跳过重试';
+            break;
+          }
           parsed = this._parseJson(raw);
         } catch (e) { lastErr = e.message; }
       }
       if (!parsed) {
-        results.push({ trend: title, error: lastErr || 'AI 未返回可解析结果' });
+        results.push({ trend: title, error: lastErr || 'AI 未返回可解析结果', empty: emptyCount });
         continue;
       }
 
       const scores = this._normalizeScores(parsed['评分'] || {});
+      // 跨平台共现加分：只在「流量潜力」这一维加，且封顶 10；
+      // 其余六维（尤其账号匹配/合规风险）不动，避免全网级八卦
+      // 因为「大家都热」而被误判成适合本账号的选题。
+      const cooccur = this._applyCooccurBoost(scores, hits);
       const total = this._weightedTotal(scores);
       const rawDecision = String(parsed['决策'] || '').trim();
       const decision = total >= DECISION_THRESHOLD.do ? '做'
@@ -231,6 +272,9 @@ export class TopicService {
           原决策: rawDecision,
           // 撞车检测（吸收 Beav）：语义疑似撞车时标注，不自动不发，给人决策
           撞车提醒: dup?.similar ? `疑似与「${dup.hit}」相似（${dup.score}），建议差异化角度或跳过` : '',
+          // 跨平台共现：命中时留下一行，方便复盘「加分有没有道理」。
+          // 空串表示该热点只有一个平台在榜，未加分。
+          共现加分: cooccur?.note || '',
         }, null, 0),
         target_audience: String(parsed['目标人群'] || ''),
         audience_pain: String(parsed['人群痛点'] || ''),
@@ -271,7 +315,7 @@ export class TopicService {
       `写作风格：${style.writing_style || ''}`,
     ].join('\n');
 
-    const raw = await this.ai.text('topic_analysis', MATRIX_SYSTEM, user, { max_tokens: 2000 });
+    const raw = await this.ai.text('topic_analysis', MATRIX_SYSTEM, user, { max_tokens: 4000 });
     const parsed = this._parseJson(raw);
     const matrix = Array.isArray(parsed['矩阵']) ? parsed['矩阵'] : [];
 
@@ -318,7 +362,7 @@ export class TopicService {
           'topic_analysis',
           attempt < 2 ? COMPETITOR_SYSTEM : SIMPLE,
           attempt < 2 ? user : `热点标题：${trendTitles.slice(0, 1200)}`,
-          { max_tokens: attempt < 2 ? 2500 : 1500 }
+          { max_tokens: attempt < 2 ? 4000 : 2800 }
         );
         parsed = this._parseJson(raw);
       } catch (e) { lastErr = e.message; }
@@ -414,6 +458,75 @@ export class TopicService {
       out[std] = Number.isFinite(v) ? Math.max(1, Math.min(10, Math.round(v))) : 5;
     }
     return out;
+  }
+
+  /**
+   * 标题归一化键：用于跨平台「同一件事」聚类。
+   * 去掉空白、标点、emoji 和常见修饰前缀，转小写。
+   * 不用向量、不调模型 —— 宁可漏合并，也不要错合并两条无关热点。
+   */
+  _titleKey(title) {
+    return String(title || '')
+      .replace(/[\s\u3000]+/g, '')
+      .replace(/[#【】\[\]（）()「」《》""''"'!！?？,，。.、:：;；|~～\-—+*&/\\]/g, '')
+      .toLowerCase();
+  }
+
+  /**
+   * 构建「跨平台共现」索引：归一化标题 → 出现在哪些平台。
+   *
+   * 只认「完全归一化后相同」的标题，不做模糊匹配 —— 模糊匹配会把
+   * 「小米汽车发布会」和「小米汽车降价」误判成同一件事semantic，
+   * 进而给出错误的流量加分。宁可保守。
+   *
+   * 平台数 >= 2 才有意义，1 个平台的不放进索引（省内存）。
+   */
+  async _buildCooccurIndex() {
+    const index = new Map();
+    // 只扫「新采集」和「已分析」两态：已忽略的老热点没必要参与共现
+    const rows = await list('trends', { all: true, limit: 2000 });
+    for (const r of rows) {
+      const key = this._titleKey(r.title);
+      if (!key) continue;
+      const st = Array.isArray(r.trend_status) ? r.trend_status[0] : r.trend_status;
+      if (st === '已忽略') continue;
+      const p = Array.isArray(r.platform) ? r.platform[0] : r.platform;
+      if (!p) continue;
+      if (!index.has(key)) index.set(key, new Set());
+      index.get(key).add(String(p));
+    }
+    const out = new Map();
+    for (const [k, set] of index) {
+      if (set.size >= 2) out.set(k, [...set].sort());
+    }
+    return out;
+  }
+
+  /**
+   * 共现加分：把「同话题在几个平台同时在榜」折算成流量潜力的增量。
+   *
+   * 口径（确定性规则，不依赖模型是否听话）：
+   *   2 个平台 → +0.5
+   *   3 个平台 → +1
+   *   4 个平台及以上 → +1.5
+   * 上限锁 10 分（评分量表本来就是 1-10）。
+   *
+   * @returns {{score:number, delta:number, platforms:string[], note:string}}
+   */
+  _applyCooccurBoost(scores, hits) {
+    const platforms = Array.isArray(hits) ? hits : [];
+    const n = platforms.length;
+    const delta = n >= 4 ? 1.5 : n === 3 ? 1 : n === 2 ? 0.5 : 0;
+    if (!delta) return { score: scores['流量潜力'], delta: 0, platforms, note: '' };
+    const before = Number(scores['流量潜力'] || 5);
+    const after = Math.min(10, Math.round((before + delta) * 10) / 10);
+    scores['流量潜力'] = after;
+    return {
+      score: after,
+      delta,
+      platforms,
+      note: `跨平台共现 +${delta}（${platforms.join('、')}，${before} → ${after}）`,
+    };
   }
 
   _weightedTotal(scores) {

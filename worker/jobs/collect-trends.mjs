@@ -12,7 +12,12 @@ import { TrendService, createTrendService } from '../../services/trend-service/i
 
 export default {
   name: 'collect-trends',
-  cron: '*/30 * * * *',
+  // 每天 08:00 采一轮（北京）。每天只采一次的理由：
+  // 评估吞吐是 8 条/小时 ≈ 192 条/天，而 6 平台 × 15 条 = 90 条/轮，
+  // 一天一轮刚好「采得完、看得完」，不再积压。原先 30 分钟一轮是
+  // 一天 48 轮 ≈ 4,300 条，其中 95% 永远排不到评估队列。
+  // 想更贴热点（比如追突发），把这里改成 '0 8,20 * * *' 或 '0 */6 * * *' 即可。
+  cron: '0 8 * * *',
   priority: 10,
   maxAttempts: 1,
 

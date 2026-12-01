@@ -117,16 +117,43 @@ ${tagSvg}
   /**
    * SVG → PNG（发布平台通常要位图）。
    * 用系统 Chrome headless，用户在自己终端执行不受沙箱限制。
+   * 窗口尺寸从 SVG 根节点自己的 width/height 读，不写死 —— 否则 16:9 和 1:1 会被裁/留白。
    * @param {string} svgPath
    * @param {string} [pngPath]
+   * @param {{w?:number,h?:number}} [opts] 强制覆盖尺寸（一般不用）
    */
-  toPng(svgPath, pngPath = svgPath.replace(/\.svg$/, '.png')) {
+  toPng(svgPath, pngPath = svgPath.replace(/\.svg$/, '.png'), opts = {}) {
     const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    let dims = null;
+    if (opts.w && opts.h) dims = { w: opts.w, h: opts.h };
+    if (!dims) {
+      const head = fs.readFileSync(svgPath, 'utf8').slice(0, 600);
+      const mw = /width="(\d+)"/.exec(head);
+      const mh = /height="(\d+)"/.exec(head);
+      if (mw && mh) dims = { w: Number(mw[1]), h: Number(mh[1]) };
+    }
+    if (!dims) throw new Error('toPng: 读不到 SVG 尺寸，请传 {w,h}');
+
+    // 直接打开 .svg 会被 Chrome 当成图片居中显示，带出背景和留白；
+    // 套一层零边距 HTML，视口多大图就多大，像素严格对齐。
+    const wrapPath = pngPath.replace(/\.png$/, '') + '.wrap.html';
+    const svgBody = fs.readFileSync(svgPath, 'utf8');
+    fs.writeFileSync(wrapPath, [
+      '<!doctype html><meta charset="utf-8">',
+      '<style>html,body{margin:0;padding:0;overflow:hidden;background:transparent}',
+      'svg{display:block;width:' + dims.w + 'px;height:' + dims.h + 'px}</style>',
+      svgBody,
+    ].join('\n'), 'utf8');
+
     execFileSync(chrome, [
       '--headless', '--disable-gpu', '--no-sandbox',
-      `--screenshot=${pngPath}`, '--window-size=1080,1440',
-      `file://${path.resolve(svgPath)}`,
+      '--hide-scrollbars', '--force-device-scale-factor=1',
+      '--default-background-color=00000000',
+      `--screenshot=${pngPath}`, `--window-size=${dims.w},${dims.h}`,
+      `file://${path.resolve(wrapPath)}`,
     ], { stdio: 'ignore', timeout: 60000 });
+
+    try { fs.unlinkSync(wrapPath); } catch (e) {}
     return pngPath;
   }
 

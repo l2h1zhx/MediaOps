@@ -15,26 +15,59 @@
  *   ]);
  */
 
-/** 内部 HTTP 请求（用全局 fetch，Node 18+ 自带，零依赖） */
-async function httpJson(url, { method = 'POST', headers = {}, body } = {}) {
-  const res = await fetch(url, { method, headers, body });
-  let data = null;
-  const raw = await res.text();
-  try {
-    data = raw ? JSON.parse(raw) : null;
-  } catch {
-    data = null;
+/**
+ * 内部 HTTP 请求（用全局 fetch，Node 18+ 自带，零依赖）
+ *
+ * timeoutMs 必须给：早先这里没有超时，上游一挂死，fetch 就一直挂着，
+ * 整条 worker 队列被一个请求堵住（实测 topic-plan 因此从「每小时」退化成
+ * 「几小时跑一次」，看起来像调度问题，其实是这里没有下界）。
+ */
+async function httpJson(url, { method = 'POST', headers = {}, body, timeoutMs = 0 } = {}) {
+  let signal;
+  let timer = null;
+  if (timeoutMs > 0) {
+    const ac = new AbortController();
+    signal = ac.signal;
+    timer = setTimeout(() => ac.abort(), timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
   }
-  if (!res.ok) {
+
+  let res;
+  try {
+    res = await fetch(url, { method, headers, body, signal });
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    // AbortController 触发时 Node 抛的是 AbortError，要让人看得出来是超时
+    const aborted = e?.name === 'AbortError' || e?.code === 'ABORT_ERR';
     const err = new Error(
-      `LLM HTTP ${res.status}: ${data?.error?.message || raw.slice(0, 300)}`
+      aborted ? `LLM 请求超时（${timeoutMs}ms 未响应）` : `LLM 请求失败：${e.message}`
     );
-    err.status = res.status;
-    err.body = data;
+    err.status = aborted ? 'timeout' : 'network';
     err.url = url;
     throw err;
   }
-  return data;
+
+  try {
+    let data = null;
+    const raw = await res.text();
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error(
+        `LLM HTTP ${res.status}: ${data?.error?.message || raw.slice(0, 300)}`
+      );
+      err.status = res.status;
+      err.body = data;
+      err.url = url;
+      throw err;
+    }
+    return data;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export class LlmError extends Error {
@@ -83,6 +116,9 @@ export class LlmClient {
     this.maxTokens = cfg.max_tokens ?? 4096;
     this.temperature = cfg.temperature ?? 0.7;
     this.mock = Boolean(cfg.api_key ? false : MOCK);
+    // 单次请求超时。默认 60 秒：NIM 实测正常 4-16 秒，60 秒足够判定「挂了」，
+    // 又不至于把偶发的慢请求误杀。
+    this.timeoutMs = cfg.timeout_ms ?? 60_000;
   }
 
   get chatUrl() {
@@ -109,18 +145,33 @@ export class LlmClient {
     }
 
     let data;
-    try {
-      data = await httpJson(this.chatUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch (e) {
-      throw new LlmError(e.message, { status: e.status, body: e.body, url: e.url });
+    const timeoutMs = overrides.timeout_ms ?? this.timeoutMs;
+    // 重试只在「网络层/超时/429/5xx」发生 —— 这类是瞬时故障，重试有意义。
+    // 4xx（key 错、参数错）重试只会白白多等一轮，直接抛。
+    const maxAttempts = Math.max(1, overrides.retries ?? 2);
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        data = await httpJson(this.chatUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify(payload),
+          timeoutMs,
+        });
+        break;
+      } catch (e) {
+        lastErr = new LlmError(e.message, { status: e.status, body: e.body, url: e.url });
+        const retriable = e.status === 'timeout' || e.status === 'network'
+          || e.status === 429 || (typeof e.status === 'number' && e.status >= 500);
+        if (!retriable || attempt === maxAttempts) break;
+        // 简单退避：1s、2s。不引第三方库，够用。
+        await new Promise((r) => setTimeout(r, attempt * 1000));
+      }
     }
+    if (!data) throw lastErr || new LlmError('LLM 未返回数据', { url: this.chatUrl });
 
     const choice = data?.choices?.[0];
     if (!choice) {

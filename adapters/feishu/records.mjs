@@ -224,7 +224,14 @@ export async function update(key, recordId, fields, opts = {}) {
  */
 export async function batchCreate(key, records) {
   if (!records?.length) return [];
-  const p = writeTmp(`batch-${Date.now()}.json`, { create_records: records.map(toLarkFields) });
+  // 注意：这里必须用箭头函数显式只传一个参数。
+  // records.map(toLarkFields) 会把 (元素, 索引, 数组) 三个参数都灌进回调，
+  // 而 toLarkFields 的第二个参数是 raw —— 于是第 0 条正常翻译字段名，
+  // 第 1 条起 raw=1/2/3... 全是 truthy，字段名不翻译，飞书报 not_found。
+  // 症状极具欺骗性：单条能写、多条必挂、更新接口却一切正常。
+  const p = writeTmp(`batch-${Date.now()}.json`, {
+    create_records: records.map((r) => toLarkFields(r)),
+  });
   const d = await lark([
     'base', '+record-batch-create',
     '--base-token', baseToken(),
