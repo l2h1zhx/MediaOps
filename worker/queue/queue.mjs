@@ -84,6 +84,9 @@ export class Queue {
         SET status = 'pending', attempts = 0, available_at = ?, last_error = NULL, updated_at = ?
         WHERE id = ?
       `),
+      // runs.task_id 是外键引用 tasks.id，直接删 tasks 会 FOREIGN KEY constraint failed。
+      // 先删该任务的执行历史（那是日志，不是资产），再删任务本体。
+      dropRuns: db.prepare('DELETE FROM runs WHERE task_id = ?'),
       drop: db.prepare('DELETE FROM tasks WHERE id = ?'),
     };
   }
@@ -217,6 +220,7 @@ export class Queue {
 
   /** 彻底删除一条队列记录 */
   drop(id) {
+    this.stmt.dropRuns.run(id);
     return this.stmt.drop.run(id).changes > 0;
   }
 }

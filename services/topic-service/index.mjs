@@ -27,6 +27,7 @@ const WEIGHTS = {
   变现潜力: 0.1, 制作成本: 0.15, 合规风险: 0.1,
 };
 
+const BUDGET_MSG = '\u672c\u8f6e\u8bc4\u4f30\u9884\u7b97\u5df2\u7528\u5b8c\uff1b\u5269\u4f59\u70ed\u70b9\u987a\u5ef6\u5230\u4e0b\u4e00\u8f6e';
 const EVAL_SYSTEM = `你是资深自媒体选题策划。对给定热点按七个维度打分（1-10分），输出严格 JSON：
 {
   "选题标题": "具体的选题标题（不是热点原文）",
@@ -38,7 +39,9 @@ const EVAL_SYSTEM = `你是资深自媒体选题策划。对给定热点按七�
   "决策": "做|改方向|不做",
   "理由": "一句话理由"
 }
-评分说明：制作成本分越高表示成本越低；合规风险分越高表示越安全。
+评分说明：制作成本分越高表示成本越低、越省事；合规风险分越高表示越安全。
+制作成本锚点：10=纯文字排版，本地零成本；7=一张 AI 底图加文字；5=需要真实素材截图并人工整理；2=多图精修加动效、逐张调。
+合规风险锚点：10=纯干货无敏感；7=有争议观点但可控；5=涉及品牌或平台负面；2=涉名人隐私、医疗法律断言、财经荐股。
 不要输出 JSON 之外的文字。`;
 
 const MATRIX_SYSTEM = `你是内容策略专家。基于账号定位和已有选题，生成「内容支柱 × 内容格式」选题矩阵。
@@ -55,13 +58,15 @@ export class TopicService {
   }
 
   /**
-   * 取未处理的热点（trend_status=新采集）。
+   * 取待评估热点。
    *
-   * 按 heat_score 降序取 —— 早先是 list 不带 sort，拿的是表的物理顺序，
-   * 等于「谁先入库谁被评估」。但采集每轮都会写入几百条，排在后面的热点
-   * 永远轮不到（评估吞吐只有每小时 8 条），于是出现「明明有爆点热点，
-   * AI 却天天在评第 40 名的长尾」。改成按热度取，保证每小时这 8 个名额
-   * 落在当前最热的那批上。
+   * 防重第一层（麦田式「库状态」护栏）：本库已经评估过的热点，一律不再送 AI。
+   * trends 表里有「已分析」「已忽略」两态，它们就是这一层的凭证 ——
+   * 不额外记状态、不查第二个表，直接用采集侧本来就有的字段。
+   *
+   * 为什么必须有这一层：原先只靠 topics 里比标题去重，而 AI 每次起的标题
+   * 都可能不一样，同一条热点改一个字就当成新选题，再烧一次 20 秒推理。
+   * 按热度降序则保证「一次评不完」时先评热门的，冷门的留在下一轮。
    */
   async getNewTrends(limit = 30) {
     return list('trends', {
@@ -158,7 +163,8 @@ export class TopicService {
    * @returns {Promise<object>} { evaluated, created, skipped, topics }
    */
   async evaluateTrends(opts = {}) {
-    const { limit = 20, accountId = '', minScore = 5, dryRun = false } = opts;
+    const { limit = 20, accountId = '', minScore = 5, dryRun = false, budgetMs = 480000 } = opts;
+    const startedAt = Date.now();
     const trends = await this.getNewTrends(limit);
     if (!trends.length) return { evaluated: 0, created: 0, skipped: 0, topics: [], note: '没有新采集的热点' };
 
@@ -170,16 +176,11 @@ export class TopicService {
     const results = [];
     let created = 0, skipped = 0;
 
-    // 跨平台共现索引：同一话题若多个平台同时在榜，说明是全网级事件而非某平台
-    // 小众梗，破圈概率显著更高 —— 这是「流量潜力」维度该吃进去的信号。
-    // 只在内存里算，不改表结构：一次 list 拿回近期全量，按归一化标题聚类。
-    // 拿不到就降级成空索引（不影响评估，只是不加分）。
-    let cooccurIndex = new Map();
-    try {
-      cooccurIndex = await this._buildCooccurIndex();
-    } catch { /* 索引失败不阻断选题 */ }
-
     for (const trend of trends) {
+      if (Date.now() - startedAt > budgetMs) {
+        results.push({ deferred: true, reason: BUDGET_MSG });
+        break;
+      }
       const title = String(trend.title || '');
       if (!title) { skipped++; continue; }
       // 撞车检测（吸收 Beav）：精确撞车直接跳过；语义疑似撞车标记进选题
@@ -187,17 +188,11 @@ export class TopicService {
       const dup = exactHit ? { exact: true } : await this._closestTitle(title, existing.map((t) => String(t.topic_title || '')));
       if (exactHit) { skipped++; results.push({ trend: title, skipped: true, reason: '与已有选题精确撞车' }); continue; }
 
-      const hits = cooccurIndex.get(this._titleKey(title)) || [];
-      const crossHint = hits.length >= 2
-        ? `跨平台共现：同一话题同时出现在 ${hits.join('、')}（共 ${hits.length} 个平台）——这是全网级事件，流量潜力可往上打，但注意同质内容也更多，差异化要给足`
-        : '';
-
       const user = [
         `热点标题：${title}`,
         `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
         `热度：${trend.heat_score || ''}`,
         `摘要：${trend.summary || ''}`,
-        crossHint,
         style ? `账号定位：${style.brand_positioning || ''}\n目标人群：${style.target_audience || ''}\n语气：${style.tone || ''}` : '',
       ].filter(Boolean).join('\n');
 
@@ -237,10 +232,6 @@ export class TopicService {
       }
 
       const scores = this._normalizeScores(parsed['评分'] || {});
-      // 跨平台共现加分：只在「流量潜力」这一维加，且封顶 10；
-      // 其余六维（尤其账号匹配/合规风险）不动，避免全网级八卦
-      // 因为「大家都热」而被误判成适合本账号的选题。
-      const cooccur = this._applyCooccurBoost(scores, hits);
       const total = this._weightedTotal(scores);
       const rawDecision = String(parsed['决策'] || '').trim();
       const decision = total >= DECISION_THRESHOLD.do ? '做'
@@ -272,9 +263,6 @@ export class TopicService {
           原决策: rawDecision,
           // 撞车检测（吸收 Beav）：语义疑似撞车时标注，不自动不发，给人决策
           撞车提醒: dup?.similar ? `疑似与「${dup.hit}」相似（${dup.score}），建议差异化角度或跳过` : '',
-          // 跨平台共现：命中时留下一行，方便复盘「加分有没有道理」。
-          // 空串表示该热点只有一个平台在榜，未加分。
-          共现加分: cooccur?.note || '',
         }, null, 0),
         target_audience: String(parsed['目标人群'] || ''),
         audience_pain: String(parsed['人群痛点'] || ''),
@@ -298,7 +286,7 @@ export class TopicService {
       results.push({ trend: title, topic_id: topicId, topic_title: topicTitle, total, decision, scores });
     }
 
-    return { evaluated: trends.length, created, skipped, topics: results };
+    return { evaluated: created + skipped, fetched: trends.length, created, skipped, topics: results };
   }
 
   /** 生成内容矩阵：支柱 × 格式 */
@@ -458,75 +446,6 @@ export class TopicService {
       out[std] = Number.isFinite(v) ? Math.max(1, Math.min(10, Math.round(v))) : 5;
     }
     return out;
-  }
-
-  /**
-   * 标题归一化键：用于跨平台「同一件事」聚类。
-   * 去掉空白、标点、emoji 和常见修饰前缀，转小写。
-   * 不用向量、不调模型 —— 宁可漏合并，也不要错合并两条无关热点。
-   */
-  _titleKey(title) {
-    return String(title || '')
-      .replace(/[\s\u3000]+/g, '')
-      .replace(/[#【】\[\]（）()「」《》""''"'!！?？,，。.、:：;；|~～\-—+*&/\\]/g, '')
-      .toLowerCase();
-  }
-
-  /**
-   * 构建「跨平台共现」索引：归一化标题 → 出现在哪些平台。
-   *
-   * 只认「完全归一化后相同」的标题，不做模糊匹配 —— 模糊匹配会把
-   * 「小米汽车发布会」和「小米汽车降价」误判成同一件事semantic，
-   * 进而给出错误的流量加分。宁可保守。
-   *
-   * 平台数 >= 2 才有意义，1 个平台的不放进索引（省内存）。
-   */
-  async _buildCooccurIndex() {
-    const index = new Map();
-    // 只扫「新采集」和「已分析」两态：已忽略的老热点没必要参与共现
-    const rows = await list('trends', { all: true, limit: 2000 });
-    for (const r of rows) {
-      const key = this._titleKey(r.title);
-      if (!key) continue;
-      const st = Array.isArray(r.trend_status) ? r.trend_status[0] : r.trend_status;
-      if (st === '已忽略') continue;
-      const p = Array.isArray(r.platform) ? r.platform[0] : r.platform;
-      if (!p) continue;
-      if (!index.has(key)) index.set(key, new Set());
-      index.get(key).add(String(p));
-    }
-    const out = new Map();
-    for (const [k, set] of index) {
-      if (set.size >= 2) out.set(k, [...set].sort());
-    }
-    return out;
-  }
-
-  /**
-   * 共现加分：把「同话题在几个平台同时在榜」折算成流量潜力的增量。
-   *
-   * 口径（确定性规则，不依赖模型是否听话）：
-   *   2 个平台 → +0.5
-   *   3 个平台 → +1
-   *   4 个平台及以上 → +1.5
-   * 上限锁 10 分（评分量表本来就是 1-10）。
-   *
-   * @returns {{score:number, delta:number, platforms:string[], note:string}}
-   */
-  _applyCooccurBoost(scores, hits) {
-    const platforms = Array.isArray(hits) ? hits : [];
-    const n = platforms.length;
-    const delta = n >= 4 ? 1.5 : n === 3 ? 1 : n === 2 ? 0.5 : 0;
-    if (!delta) return { score: scores['流量潜力'], delta: 0, platforms, note: '' };
-    const before = Number(scores['流量潜力'] || 5);
-    const after = Math.min(10, Math.round((before + delta) * 10) / 10);
-    scores['流量潜力'] = after;
-    return {
-      score: after,
-      delta,
-      platforms,
-      note: `跨平台共现 +${delta}（${platforms.join('、')}，${before} → ${after}）`,
-    };
   }
 
   _weightedTotal(scores) {
