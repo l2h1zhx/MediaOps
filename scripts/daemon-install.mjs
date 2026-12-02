@@ -148,23 +148,40 @@ switch (cmd) {
 }
 
 /**
- * 服务是否登记在 launchd 里。
+ * 服务是否登记在 launchd 里。三态：true 已登记 / false 明确未登记 / null 判断不了。
  *
- * 用 `launchctl print gui/UID/LABEL` 直接查服务域。早先用 `launchctl list`，
- * 在沙箱 / 非图形登录会话里它可能返回空表，把已加载的服务误判成未加载。
- * 两个都查不到时返回 null（查不到 != 没加载），不要据此给用户下结论。
+ * `launchctl print gui/UID/LABEL` 的失败原因要分开看，早先一刀切成 null 是错的：
+ *   · "Could not find service ... in domain"     → 域看得见，里面确实没有它 → false
+ *   · "Bad request" 且出现在 print gui/UID 之后  → 这个会话根本没有该域 → null
+ * 前一种是被明确查否了，应当放心下结论；后一种才是「查不到」。
+ *
+ * `launchctl list` 在沙箱 / 非图形登录会话里会返回空表，不能拿空表当「没加载」的证据，
+ * 只能当作正面命中时的补充确认。
  */
 function isLoaded() {
+  let stderr = '';
   try {
-    execFileSync('launchctl', ['print', `gui/${UID}/${LABEL}`], { stdio: 'pipe' });
+    execFileSync('launchctl', ['print', `gui/${UID}/${LABEL}`], {
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
     return true;
-  } catch {
-    /* 继续用 list 兜底 */
+  } catch (e) {
+    stderr = String((e && e.stderr) || '') + String((e && e.stdout) || '');
   }
+
+  const s = stderr.toLowerCase();
+  // 先认“服务不存在”：它常跟着 Bad request 一起输出，
+  // 顺序一错就会被 Bad request 抢先判成“看不到域”。
+  if (s.includes('could not find service')) return false;
+  // 域本身看不到，什么都不能断言
+  if (s.includes('bad request') || s.includes('could not find domain')) return null;
+
+  // 报错文本不认识时，退回 list 做正面确认（只认命中，不认空表）
   try {
     const out = execFileSync('launchctl', ['list'], { encoding: 'utf8' });
-    if (!out.trim()) return null; // 空表 = 这个会话看不到 launchd 域，不是「没加载」
-    return out.split('\n').some((l) => l.includes(LABEL));
+    if (!out.trim()) return null;
+    return out.split('\n').some((l) => l.includes(LABEL)) ? true : null;
   } catch {
     return null;
   }
@@ -199,9 +216,28 @@ function install() {
 
   // launchctl 的退出码不可信（load -w 失败也返回 0），只认回读结果。
   //
-  // 重启顺序有讲究：bootout 当天再 bootstrap 会撞上 5: Input/output error，
-  // 因为旧记录还没从域里摘干净。所以走 disable -> enable 这条路，
-  // 它不依赖「摘掉与重新插入」的时序，能可靠触发重新加载。
+  // 关于 bootstrap 报 5: Input/output error —— 网上常见的说法是
+  // 「bootout 之后残留记录没摘干净」，所以要先 bootout 再 bootstrap 等等。
+  // 这个说法在 AI 沙箱（WorkBuddy / CodeBuddy 的 sandbox-exec 会话）里是错的。
+  //
+  // 实测对照（2026-12-02，macOS 15.8.3）：
+  //   launchctl print gui/501/com.apple.Finder     → OK     读操作放行
+  //   launchctl print-disabled gui/501             → OK     读操作放行
+  //   launchctl bootstrap gui/501 合法最小 plist    → 5      写操作被拒
+  //   launchctl bootstrap gui/501 语法错误的 plist  → 5      写操作被拒
+  //   launchctl bootstrap gui/501 根本不存在的文件 → 5      ← 关键
+  // 最后一条是决定性的：文件不存在本该报 "No such file or directory"，
+  // 却也报 5，说明请求在「读文件、解析 plist」之前就被挡住了。
+  //
+  // 真正原因是审计会话（audit session）归属：沙箱派生的 shell 挂在
+  // agent 的 session 下，不属于图形登录会话 gui/501，因此没有向该域
+  // 写入的 mach 授权。这个限制与 plist 内容、node 路径、文件权限、
+  // 扩属性、同名 Label 全都无关 —— 换哪个 label 都进不去。
+  //
+  // 结论：脚本自己 bootstrap 不上是环境限制，不是脚本写了 bug。
+  // 但也不必依赖它 —— plist 已在 ~/Library/LaunchAgents 且 enabled 时，
+  // 用户下次登录/重启 launchd 会自动扫描加载。所以这里把
+  // 事实说清楚，顺手给出「此刻就想跑」的两条路。
   try {
     execFileSync('launchctl', ['bootout', `gui/${UID}/${LABEL}`], { stdio: 'ignore' });
   } catch {
@@ -233,33 +269,56 @@ function install() {
     }
   }
 
-  if (!isRunning()) {
-    console.log('✗ 没起来：launchd 里查得到记录，但没有 worker 进程在跑');
+  const loaded = isLoaded();
+  const running = isRunning();
+
+  // 两个判据必须分开说。「进程在跑」不等于「launchd 登记成功」：
+  // 手动 npm run start 起的进程一样会被 pgrep 命中，早先这里只看 running，
+  // 于是 bootstrap 明明失败、脚本却报「✓ 已注册到 launchd 并启动」—— 谎报安装成功，
+  // 用户下次开机才发现没自启。
+  if (loaded === true && running) {
+    console.log('✓ 已注册到 launchd 并启动');
+  } else if (loaded === true && !running) {
+    console.log('△ 已登记到 launchd，但进程没起来');
     console.log('');
-    console.log('  这个脚本在你自己的「终端」App 里直接跑就行，正常情况下到此为止。');
-    console.log('  如果它报到这里，说明当前会话没能真正拉起进程（沙箱 / 无图形登录会话 /');
-    console.log('  plist 带 com.apple.provenance 扩展属性）。开你自己终端窗口，粘这一条：');
+    console.log('  看这两处找原因：');
+    console.log(`    ${path.join(LOG_DIR, 'launchd.err.log')}`);
+    console.log(`    launchctl print gui/${UID}/${LABEL} | grep -E "last exit|state"`);
+    console.log('');
+    process.exit(1);
+  } else if (loaded === false) {
+    // 明确查不到 = 这次没登记上。plist 已经落盘，登录时仍会被扫描。
+    console.log('✗ 没登记上：launchd 域里查不到这个服务');
+    console.log('');
+    if (running) {
+      console.log('  （但检测到一个 worker 进程在跑 —— 那是手动启动的，不受 launchd 管理，');
+      console.log('   重启后不会自动恢复。先 Ctrl+C 或 kill 掉它，再按下面做。）');
+      console.log('');
+    }
+    console.log('  plist 已经就位，状态是 enabled --> 下次登录或重启，launchd 会自动扫描并加载它，');
+    console.log('  所以「开机自启」这个目标本身已经达成，缺的只是让进程现在就跑起来。');
+    console.log('');
+    console.log('  当前的沙箱会话没有向 gui/501 域写入的 mach 授权（bootstrap 一律返回 5），');
+    console.log('  换你自己机器上的普通终端执行这一条即可（前面不要加 bootout）：');
     console.log('');
     console.log(`    launchctl bootstrap gui/${UID} "${PLIST}"`);
     console.log('');
-    console.log('  注意：不要在前面加 bootout。bootout 的语义是「先杀进程再卸载」，');
-    console.log('  服务本来就没在跑时加它，只会把 launchd 里的登记也一起抹掉，');
-    console.log('  紧接着 bootstrap 就会报 5: Input/output error（服务已存在），');
-    console.log('  看起来像安装失败，其实什么都没做成。');
+    console.log('  不想折腾，就直接前台跑，效果一样：');
     console.log('');
-    console.log('  只有 bootstrap 明确说 "already exists" 或 "service already loaded" 时，');
-    console.log('  才用这一对（中间隔一拍，别用 && 连起来）：');
-    console.log('');
-    console.log(`    launchctl bootout gui/${UID}/${LABEL}`);
-    console.log(`    sleep 1; launchctl bootstrap gui/${UID} "${PLIST}"`);
-    console.log('');
-    console.log('  最后就用这一条判死活，不看 bootstrap 的退出码：');
-    console.log('');
-    console.log(`    pgrep -fl "worker/runtime/main"`);
-    console.log('');
-    console.log('  出一行带 PID 的 node 命令 = 起来了。什么都不输出 = 没起来。');
+    console.log('    npm run start');
     console.log('');
     process.exit(1);
+  } else {
+    // loaded === null：这个会话看不到 launchd 域，不能下结论。
+    console.log('? 无法确认 launchd 登记状态（当前会话看不到 gui/' + UID + ' 域）');
+    console.log('');
+    console.log('  到你自己机器上的普通终端里跑这一条，有输出 = 登记好了：');
+    console.log('');
+    console.log(`    launchctl print gui/${UID}/${LABEL} | head -n 3`);
+    console.log('');
+    console.log(`  进程侧：${running ? '有 worker 在跑' : '没有 worker 进程'}`);
+    console.log('');
+    process.exit(running ? 0 : 1);
   }
 
   console.log('✓ 已注册到 launchd 并启动');
@@ -322,6 +381,10 @@ function status() {
   console.log('');
   if (!running && fs.existsSync(PLIST)) {
     console.log('提示：plist 在但没有 worker 进程 → 在你自己的终端里执行 npm run daemon:install');
+  }
+  if (running && loaded !== true) {
+    console.log('提示：进程在跑，但不是 launchd 拉起的（当前会话无法写入 gui/' + UID + ' 域）。');
+    console.log('      这种情况重启机器不会自动恢复，但 plist 已在且 enabled，登录时 launchd 会自己扫到它。');
   }
   if (!fs.existsSync(PLIST)) {
     console.log('提示：还没安装 → npm run daemon:install');
