@@ -106,7 +106,13 @@ async function main() {
   });
 
   logger.info('调度表', {
-    jobs: scheduler.describe().map((j) => ({ name: j.name, desc: j.desc, enabled: j.enabled })),
+    jobs: scheduler.describe().map((j) => ({
+      name: j.name,
+      desc: j.desc,
+      enabled: j.enabled,
+      nextAt: j.nextAt,
+      catchUp: j.catchUp || undefined,
+    })),
   });
 
   if (FORCE) {
