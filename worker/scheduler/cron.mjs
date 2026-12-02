@@ -161,6 +161,15 @@ function matchDay(c, d) {
 export function describeCron(expr) {
   const c = compileCron(expr);
   const pad = (s) => String(s).padStart(2, '0');
+  const hm = () => `${pad([...c.hour][0])}:${pad([...c.minute][0])}`;
+  const single = c.minute.size === 1 && c.hour.size === 1;
+  if (single && c.dowRestricted && !c.domRestricted && c.dow.size === 1) {
+    // 0 3 * * 0 -> 每周日 03:00
+    return `每周${['日', '一', '二', '三', '四', '五', '六'][[...c.dow][0]]} ${hm()}`;
+  }
+  if (single && c.domRestricted && !c.dowRestricted && c.dom.size === 1) {
+    return `每月 ${[...c.dom][0]} 日 ${hm()}`;
+  }
   if (c.minute.size === 1 && !c.domRestricted && !c.dowRestricted && c.hour.size < 24) {
     // 单分钟 + 若干整点：一天 08:00 说成「每天 08:00」，一天 08:00/20:00 说成「每天 08:00、20:00」
     const at = [...c.hour].sort((a, b) => a - b).map((h) => `${pad(h)}:${pad([...c.minute][0])}`);
