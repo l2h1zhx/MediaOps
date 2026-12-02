@@ -113,10 +113,15 @@ export class Scheduler {
             ? nextRun(entry.cron, lastAt)
             : new Date(lastAt.getTime() + entry.everySeconds * 1000);
           // 只有「断档明显超过自己的周期」才算漏，才值得补。
-          // 否则每 5 分钟的 health-check 一重启看到几十秒前刚跑过，
-          // 也会被当成漏跑补一次 —— 那不是补偿，是噪音。
+          // 门槛量的是【上次触发到现在】的空白，不是【错过的点有多旧】——
+          // 两个数差一个周期：0 8,20 一天两次（周期=12h），
+          // 12-01 20:00 跑过、12-02 08:00 漏了、12:13 才重启，
+          // 空白 16h > 周期 12h → chick 该补（那个点确实没跑）；
+          // 若只看「错过的点(08:00)距现在 4h」，反而判成不该补，漏跑就被吃掉了。
+          // 反过来 health-check */5 空白几十秒 < 周期 5min → 不补，
+          // 不会一重启就补一次噪音。
           const period = entry.cron ? cronPeriodMs(entry.cron) : entry.everySeconds * 1000;
-          const gap = Date.now() - missed.getTime();
+          const gap = Date.now() - lastAt.getTime();
           if (missed < entry.nextAt && gap >= period) {
             entry.nextAt = missed;
             entry.catchUp = true;
