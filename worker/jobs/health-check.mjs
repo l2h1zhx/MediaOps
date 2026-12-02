@@ -43,9 +43,17 @@ export default {
     if (unreadable.length) problems.push(`不可读的表：${unreadable.join(', ')}`);
 
     // 3. 队列
+    // dead 任务只报告，不计入 problems。
+    //
+    // 原来这里 push 进 problems 然后抛错，结果是告警器自己变成了故障源：
+    // 只要历史上有 1 条 dead 永远不清，health-check 每 5 分钟就会失败一次、
+    // 自己也进 dead，dead 数 +1，下一轮必然再失败 —— 精确的自我放大循环，
+    // 一晚上能从 1 条滚到十几条，把「真的出事了」的告警彻底淹没。
+    // dead 的处置走人工通道（npm run dead / npm run retry），不该反过来
+    // 让定时自检来承担，所以这里只记日志。
     const stats = queue.stats();
     if ((stats.dead || 0) > 0) {
-      problems.push(`有 ${stats.dead} 个任务进入 dead 状态，需人工处理（npm run dead 查看，npm run retry <id> 重试）`);
+      log.warn(`有 ${stats.dead} 个任务进入 dead 状态，需人工处理（npm run dead 查看，npm run retry <id> 重试）`);
     }
     if ((stats.pending || 0) > 50) {
       log.warn(`待执行任务堆积 ${stats.pending} 个`);

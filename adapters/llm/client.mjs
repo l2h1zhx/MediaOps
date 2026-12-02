@@ -16,73 +16,40 @@
  */
 
 /**
- * 内部 HTTP 请求（用全局 fetch，Node 18+ 自带，零依赖）
+ * 内部 HTTP 请求（走 adapters/net/request.mjs 的 node:https，不用全局 fetch）
  *
- * timeoutMs 必须给：早先这里没有超时，上游一挂死，fetch 就一直挂着，
+ * timeoutMs 必须给：早先这里没有超时，上游一挂死，请求就一直挂着，
  * 整条 worker 队列被一个请求堵住（实测 topic-plan 因此从「每小时」退化成
  * 「几小时跑一次」，看起来像调度问题，其实是这里没有下界）。
+ *
+ * 为什么不用 fetch：本机 Clash 是 fake-IP 模式，域名会解析成 198.18.x
+ * 这种公网不存在的假地址，undici 不认代理层、又硬编码 10 秒建连超时，
+ * 表现就是「随机卡 10 秒、十条坏四条」。request.mjs 自己解析真实 IP
+ * 并复用连接池，实测 10/10 通过。细节见那个文件的头部注释。
  */
-async function httpJson(url, { method = 'POST', headers = {}, body, timeoutMs = 0 } = {}) {
-  let signal;
-  let timer = null;
-  if (timeoutMs > 0) {
-    const ac = new AbortController();
-    signal = ac.signal;
-    timer = setTimeout(() => ac.abort(), timeoutMs);
-    if (typeof timer.unref === 'function') timer.unref();
-  }
+import { requestJson } from '../net/request.mjs';
 
-  let res;
+async function httpJson(
+  url,
+  { method = 'POST', headers = {}, body, timeoutMs = 0, connectTimeoutMs = 8_000 } = {}
+) {
   try {
-    res = await fetch(url, { method, headers, body, signal });
+    return await requestJson(url, { method, headers, body, timeoutMs, connectTimeoutMs });
   } catch (e) {
-    if (timer) clearTimeout(timer);
-    // AbortController 触发时 Node 抛的是 AbortError，要让人看得出来是超时
-    const aborted = e?.name === 'AbortError' || e?.code === 'ABORT_ERR';
-    // undici 把真实的网络故障藏在 cause 里（ECONNRESET / ETIMEDOUT /
-    // UND_ERR_CONNECT_TIMEOUT / ENOTFOUND ...），只报 "fetch failed" 等于没报。
-    // 本机踩过：message 永远是 fetch failed，但 cause 有 10 秒建连超时的 code，
-    // 靠它才分清是「代理链路抖动」还是「服务器 4xx 参数错」，所以一并带上。
-    const cause = e?.cause;
-    const causeCode = cause?.code || cause?.errno || '';
-    const causeMsg = cause ? `（cause=${causeCode || cause.message || String(cause)}）` : '';
-    const err = new Error(
-      aborted
+    const err = new LlmError(
+      e.status === 'timeout'
         ? `LLM 请求超时（${timeoutMs}ms 未响应）`
-        : `LLM 请求失败：${e.message}${causeMsg}`
+        : `LLM 请求失败：${e.message}`,
+      { status: e.status, body: e.body, url: e.url || url }
     );
-    err.status = aborted ? 'timeout' : 'network';
-    err.url = url;
-    // 网络类失败应该换一次连接就重试（10s 建连超时是这条链路上的偶发抖动，
-    // 重试常常一次就通）；参数类失败（4xx）重试毫无意义。原来的重试判定只看
-    // status === 'network'，而这里 status 一直是 'network'，所以两类混在一起，
-    // 靠这个字段才能把「值得重试」和「别浪费额度」分开。
-    err.retriable = true;
+    // 能不能重试由底层判定，别在这里再猜一遍：网络层/超时/429/5xx 可重试，
+    // 4xx（key 错、参数错）重试只会白烧额度。
+    err.retriable = Boolean(e.retriable);
+    if (e.code) err.code = e.code;
     throw err;
   }
-
-  try {
-    let data = null;
-    const raw = await res.text();
-    try {
-      data = raw ? JSON.parse(raw) : null;
-    } catch {
-      data = null;
-    }
-    if (!res.ok) {
-      const err = new Error(
-        `LLM HTTP ${res.status}: ${data?.error?.message || raw.slice(0, 300)}`
-      );
-      err.status = res.status;
-      err.body = data;
-      err.url = url;
-      throw err;
-    }
-    return data;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
+
 
 export class LlmError extends Error {
   constructor(message, { status, body, url } = {}) {
@@ -184,11 +151,13 @@ export class LlmClient {
     const timeoutMs = overrides.timeout_ms ?? this.timeoutMs;
     // 重试只在「网络层/超时/429/5xx」发生 —— 这类是瞬时故障，重试有意义。
     // 4xx（key 错、参数错）重试只会白白多等一轮，直接抛。
-    // 默认 3 不是保守起见：本机 DNS 把域名解到代理的 fake-IP，undici 到那台
-    // 代理的连接会有约 10 秒的 TCP 建连超时抖动（实测 10 条里坏 4 条，
-    // 坏的全落在 10.5 秒）。retries=2 时 10 条坏 4 条，retries=3 时 10 条全成。
-    // 这一条是纯环境补丁，换到线路正常的机器上把 3 调回 2 即可。
-    const maxAttempts = Math.max(1, overrides.retries ?? 3);
+    //
+    // 默认 2（即最多 3 次机会）。原来给 3 是权宜：那时请求走全局 fetch，
+    // 会被本机 Clash 的 fake-IP 骗到假地址上，10 条有 4 条静静卡满 undici
+    // 硬编码的 10 秒建连超时，只能靠多试几次碰运气。现在 httpJson 改走
+    // adapters/net/request.mjs（自己解析真实 IP + 连接池），实测 10/10 一次过，
+    // 这个值退回正常网络的量级：真的抖了才重试，不再拿它兜 DNS 的锅。
+    const maxAttempts = Math.max(1, overrides.retries ?? 2);
     let lastErr = null;
     // 已经因为「上游不认 thinking 参数」摘过一次就不再摘，避免死循环
     let stripped = false;
@@ -221,10 +190,13 @@ export class LlmClient {
           continue;
         }
         lastErr = new LlmError(e.message, { status: e.status, body: e.body, url: e.url });
-        const retriable = e.status === 'timeout' || e.status === 'network'
-          || e.status === 429 || (typeof e.status === 'number' && e.status >= 500);
+        // 能不能重试以底层判定为准：网络层/超时/429/5xx 才 retriable。
+        // 原来这里自己拼一遍 status 列表，和底层对不上时就会“该重的没重、不该重的重了”。
+        const retriable = e.retriable === true
+          || e.status === 'timeout'
+          || e.status === 429
+          || (typeof e.status === 'number' && e.status >= 500);
         if (!retriable || attempt === maxAttempts) break;
-        // 简单退避：1s、2s。不引第三方库，够用。
         await new Promise((r) => setTimeout(r, attempt * 1000));
       }
     }

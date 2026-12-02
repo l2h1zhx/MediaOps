@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { list, update, F, where, encDatetime } from '../../adapters/feishu/records.mjs';
+import { downloadBuffer } from '../../adapters/net/request.mjs';
 import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 
@@ -103,9 +104,9 @@ export class ImageService {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const ext = path.extname(new URL(url).pathname).match(/\.(png|jpe?g|webp|gif)$/i)?.[0] || '.png';
     const target = path.join(CACHE_DIR, `${name}${ext}`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}: ${url}`);
-    const buf = Buffer.from(await res.arrayBuffer());
+    // 用统一下载层而不是裸 fetch：本机 Clash 是 fake-IP 模式，裸 fetch 会
+    // 拿到 198.18.x 假地址然后静静卡满 10 秒建连超时（图床还常带 302 跳 CDN）。
+    const buf = await downloadBuffer(url, { timeoutMs: 60_000 });
     fs.writeFileSync(target, buf);
     return target;
   }
@@ -137,9 +138,8 @@ export class ImageService {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const tmpIn = path.join(CACHE_DIR, `crop-in-${Date.now()}.png`);
     const tmpOut = path.join(CACHE_DIR, `crop-out-${Date.now()}.png`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}`);
-    fs.writeFileSync(tmpIn, Buffer.from(await res.arrayBuffer()));
+    const buf = await downloadBuffer(url, { timeoutMs: 120_000 });
+    fs.writeFileSync(tmpIn, buf);
 
     // 3. sips 从顶部裁：保留上方 target 高度，底部含水印的部分被裁掉
     try {

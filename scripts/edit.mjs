@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createModelScopeEdit, ModelScopeEditClient } from '../adapters/image/modelscope-edit.mjs';
 import { list, update, loadConfig, encDatetime } from '../adapters/feishu/records.mjs';
+import { downloadBuffer } from '../adapters/net/request.mjs';
 import { lark } from '../adapters/feishu/client.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,10 +46,9 @@ async function postProcess(url, nameHint, size, seq) {
   const tmpCropped = path.join(CACHE_DIR, `edit-crop-${Date.now()}.png`);
   const tmpWashed = path.join(CACHE_DIR, `edit-washed-${Date.now()}.png`);
 
-  // 下载
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`下载结果图失败 HTTP ${res.status}`);
-  fs.writeFileSync(tmpIn, Buffer.from(await res.arrayBuffer()));
+  // 下载（走统一下载层：ModelScope 的图 URL 也会 302，裸 fetch 在本机 fake-IP 下会静默卡 10 秒）
+  const buf = await downloadBuffer(url, { timeoutMs: 120_000 });
+  fs.writeFileSync(tmpIn, buf);
 
   // 裁掉底部「AI生成」角标：先生成比目标高 240px 的图，再裁回目标尺寸
   const [tw, th] = size.split('x').map(Number);
