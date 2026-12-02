@@ -20,11 +20,22 @@ export class Scheduler {
    * @param {import('../queue/queue.mjs').Queue} opts.queue
    * @param {(msg:string, extra?:object)=>void} [opts.log]
    */
-  constructor({ queue, log }) {
+  constructor({ queue, log, state }) {
     this.queue = queue;
     this.log = log || (() => {});
     this.jobs = new Map();
     this.timers = new Map(); // name -> { nextAt: Date, cron?: compiled, everySeconds?: number }
+    /**
+     * 跨重启记性（可选）：{ get(name), set(name, iso) }。
+     * 传了它，断电 / 关机 / 进程被杀期间错过的那个点会在启动后立刻补跑一次；
+     * 不传就退回旧行为：从启动时刻往后算，断档期不补。
+     */
+    this.state = state || null;
+    /**
+     * 补跑上限（7 天）：笔记本合盖放一周这种事不该触发补跑 ——
+     * 补的是「重启」，不是「补完整个历史」。
+     */
+    this.maxCatchUpMs = 7 * 24 * 3600 * 1000;
   }
 
   /**
@@ -68,6 +79,23 @@ export class Scheduler {
       // 首次触发：cron 算下一个点；间隔类立刻排一个（延迟 0 用 now + 少许）
       entry.nextAt =
         entry.cron ? nextRun(entry.cron) : new Date(Date.now() + entry.everySeconds * 1000);
+
+      // 补跑：如果抽屉里记着「上次触发的时间点」，从那儿往后推一格。
+      // 推出来的点比现在早 → 说明这中间进程没在（关机 / 被杀 / 崩溃），
+      // 就把 nextAt 定在那儿，第一个 tick 立刻补一次，不补第二次。
+      const last = this.state?.get(job.name);
+      if (last) {
+        const lastAt = new Date(last);
+        if (!Number.isNaN(lastAt.getTime()) && Date.now() - lastAt.getTime() < this.maxCatchUpMs) {
+          const missed = entry.cron
+            ? nextRun(entry.cron, lastAt)
+            : new Date(lastAt.getTime() + entry.everySeconds * 1000);
+          if (missed < entry.nextAt) {
+            entry.nextAt = missed;
+            entry.catchUp = true;
+          }
+        }
+      }
     }
     return this;
   }
@@ -80,6 +108,8 @@ export class Scheduler {
       enabled: t.enabled,
       nextAt: t.nextAt ? t.nextAt.toISOString() : null,
       inSeconds: t.nextAt ? Math.round((t.nextAt - Date.now()) / 1000) : null,
+      /** true = 断档期错过的点，启动后会立刻补一次 */
+      catchUp: Boolean(t.catchUp),
     }));
   }
 
@@ -103,6 +133,17 @@ export class Scheduler {
       if (!t.enabled || !t.nextAt) continue;
       if (t.nextAt > now) continue;
 
+      // 断档补跑：这次触发的是「早已过去的点」，说明进程刚被拉起来补账。
+      // 补跑不静默发生 —— 日志里要能看出「这一次是被补出来的」，
+      // 否则事后排查会误以为定时器当时正常工作。
+      if (t.catchUp) {
+        const lateMin = Math.round((now - t.nextAt) / 60000);
+        this.log(`补跑 ${name}：计划点 ${t.nextAt.toISOString()}，晚 ${lateMin} 分钟`, {
+          level: 'warn',
+        });
+        t.catchUp = false;
+      }
+
       const job = this.jobs.get(name);
       const slot = t.nextAt.toISOString(); // 用计划时间做时间片，保证幂等
       const key = `${name}:${slot}`;
@@ -124,7 +165,14 @@ export class Scheduler {
         this.log(`入队失败 ${name}: ${e.message}`, { level: 'error' });
       }
 
-      // 推进 nextAt，跳过已经错过的点（进程睡眠后不补跑历史）
+      // 记下「这个计划点已经处理过」。下次进程起来时，register() 会从这里往后推一格：
+      // 推出来的点仍在未来 → 说明断档期没错过东西，正常排队；
+      // 推出来的点已经过去 → 说明这中间没跑，当场补一次。
+      // 度量：补一次就够了，不补历史洪流——采集 6 个平台只为了拿到现在的热榜，
+      // 把三天前的热榜也补一遍只会把队列塞死。
+      this.state?.set(name, slot);
+
+      // 推进 nextAt 到未来：同一个 tick 内不重复轮转，但下次启动会回头看断档。
       if (t.cron) {
         let next = nextRun(t.cron, t.nextAt);
         while (next <= now) next = nextRun(t.cron, next);

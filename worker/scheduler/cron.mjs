@@ -161,8 +161,10 @@ function matchDay(c, d) {
 export function describeCron(expr) {
   const c = compileCron(expr);
   const pad = (s) => String(s).padStart(2, '0');
-  if (c.minute.size === 1 && c.hour.size === 1 && !c.domRestricted && !c.dowRestricted) {
-    return `每天 ${pad([...c.hour][0])}:${pad([...c.minute][0])}`;
+  if (c.minute.size === 1 && !c.domRestricted && !c.dowRestricted && c.hour.size < 24) {
+    // 单分钟 + 若干整点：一天 08:00 说成「每天 08:00」，一天 08:00/20:00 说成「每天 08:00、20:00」
+    const at = [...c.hour].sort((a, b) => a - b).map((h) => `${pad(h)}:${pad([...c.minute][0])}`);
+    return at.length === 1 ? `每天 ${at[0]}` : `每天 ${at.join('、')}`;
   }
   if (c.minute.size === 1 && c.hour.size === 24 && !c.domRestricted && !c.dowRestricted) {
     return `每小时第 ${pad([...c.minute][0])} 分`;

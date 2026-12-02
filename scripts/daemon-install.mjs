@@ -147,13 +147,26 @@ switch (cmd) {
     process.exit(1);
 }
 
-/** 服务是否登记在 launchd 里（注意：登记了不代表进程还活着） */
+/**
+ * 服务是否登记在 launchd 里。
+ *
+ * 用 `launchctl print gui/UID/LABEL` 直接查服务域。早先用 `launchctl list`，
+ * 在沙箱 / 非图形登录会话里它可能返回空表，把已加载的服务误判成未加载。
+ * 两个都查不到时返回 null（查不到 != 没加载），不要据此给用户下结论。
+ */
 function isLoaded() {
   try {
+    execFileSync('launchctl', ['print', `gui/${UID}/${LABEL}`], { stdio: 'pipe' });
+    return true;
+  } catch {
+    /* 继续用 list 兜底 */
+  }
+  try {
     const out = execFileSync('launchctl', ['list'], { encoding: 'utf8' });
+    if (!out.trim()) return null; // 空表 = 这个会话看不到 launchd 域，不是「没加载」
     return out.split('\n').some((l) => l.includes(LABEL));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -289,21 +302,14 @@ function status() {
   console.log(`Label   ${LABEL}`);
   console.log(`Plist   ${PLIST}  ${fs.existsSync(PLIST) ? '（存在）' : '（不存在）'}`);
 
-  let loaded = false;
-  try {
-    const out = execFileSync('launchctl', ['list'], { encoding: 'utf8' });
-    const line = out.split('\n').find((l) => l.includes(LABEL));
-    if (line) {
-      loaded = true;
-      const [pid, exitCode, label] = line.trim().split(/\s+/);
-      console.log(`状态    已加载`);
-      console.log(`PID     ${pid === '-' ? '未运行' : pid}`);
-      console.log(`上次退出码  ${exitCode}`);
-    }
-  } catch {
-    /* launchctl 不可用 */
-  }
-  if (!loaded) console.log('状态    未加载');
+  const loaded = isLoaded();
+  const running = isRunning();
+  // loaded 可能是 null：当前会话看不到 launchd 域（沙箱/无图形登录），
+  // 这是「查不到」，不是「没加载」。只有 true/false 才敢下结论。
+  const stateText =
+    loaded === true ? '已登记到 launchd' : loaded === null ? '查不到（当前会话看不到 launchd 域）' : '未登记到 launchd';
+  console.log(`状态    ${stateText}`);
+  console.log(`进程    ${running ? '在跑（pgrep 命中）' : '没有 worker 进程'}`);
 
   const outLog = path.join(LOG_DIR, 'launchd.out.log');
   const errLog = path.join(LOG_DIR, 'launchd.err.log');
@@ -314,8 +320,8 @@ function status() {
     }
   }
   console.log('');
-  if (!loaded && fs.existsSync(PLIST)) {
-    console.log('提示：plist 在但没加载 → 重新执行 npm run daemon:install');
+  if (!running && fs.existsSync(PLIST)) {
+    console.log('提示：plist 在但没有 worker 进程 → 在你自己的终端里执行 npm run daemon:install');
   }
   if (!fs.existsSync(PLIST)) {
     console.log('提示：还没安装 → npm run daemon:install');

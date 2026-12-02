@@ -35,6 +35,7 @@ import { openDb } from '../queue/db.mjs';
 import { Queue } from '../queue/queue.mjs';
 import { Consumer } from '../queue/consumer.mjs';
 import { Scheduler } from '../scheduler/scheduler.mjs';
+import { createStateStore } from '../scheduler/state.mjs';
 import { jobMap } from '../jobs/index.mjs';
 import { initLogger, logger } from './logger.mjs';
 import { acquireLock } from './lock.mjs';
@@ -89,7 +90,11 @@ async function main() {
 
   // 4. 调度器 + 消费者
   const jobs = jobMap();
-  const scheduler = new Scheduler({ queue, log: (m, o) => logger.log(m, o) });
+  const scheduler = new Scheduler({
+    queue,
+    log: (m, o) => logger.log(m, o),
+    state: createStateStore(db),
+  });
   for (const job of jobs.values()) scheduler.register(job);
 
   const consumer = new Consumer({
