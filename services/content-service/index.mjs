@@ -141,7 +141,10 @@ export class ContentService {
 
     // 生成正文（文本）
     const text = await this.ai.text('content_generate', sys, user, {
-      max_tokens: 3000,
+      // 2500：关思考后一条正文 800-1500 token（见 adapters/llm/client.mjs 的注释），
+      // 2500 覆盖最长平台也够。原来 3000 里那 500 是给思考链的，现在不用了。
+      max_tokens: 2500,
+      thinking: false,
     });
 
     const final = {
@@ -196,7 +199,10 @@ export class ContentService {
       updated_at: encDatetime(now),
     };
 
-    const body = await this.ai.text('platform_rewrite', sys, user, { max_tokens: 2500 });
+    const body = await this.ai.text('platform_rewrite', sys, user, {
+      max_tokens: 1800,
+      thinking: false,
+    });
 
     // 平台标题 + 正文 + 话题标签
     const lines = body.split('\n').filter(Boolean);

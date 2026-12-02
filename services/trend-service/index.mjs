@@ -45,16 +45,16 @@ const PYTHON = process.env.MEDIAOPS_PYTHON || 'python3';
  *
  * 上游 6 个平台返回的都是「已按热度严格降序」的榜单（实测：微博/抖音/知乎/
  * 百度/头条，降序违例数均为 0），所以取前 N 条 = 取该平台最热的 N 条，
- * 不需要再排序、也不会漏掉爆款。第 15 名之后基本是长尾，进库只会稀释
- * 有限的评估吞吐（topic-plan 每小时只能看 8 条）。
+ * 不需要再排序、也不会漏掉爆款。第 10 名之后基本是长尾，进库只会稀释
+ * 有限的评估吞吐（topic-plan 每轮实际只能评 14~18 条）。
  *
  * 要全量就设成 0（不截断）。可用环境变量临时改，便于对比测试。
  */
 const MAX_PER_PLATFORM = (() => {
   const raw = process.env.MEDIAOPS_MAX_PER_PLATFORM;
-  const n = raw === undefined ? 15 : Number(raw);
-  // 0 或负数 = 不截断（全量）。注意不能用 `Number(x) || 15`，
-  // 那会把显式的 0 静默吞成 15，配了等于没配。
+  const n = raw === undefined ? 10 : Number(raw);
+  // 0 或负数 = 不截断（全量）。注意不能用 `Number(x) || 10`，
+  // 那会把显式的 0 静默吞成 10，配了等于没配。
   return Number.isFinite(n) && n > 0 ? n : Infinity;
 })();
 

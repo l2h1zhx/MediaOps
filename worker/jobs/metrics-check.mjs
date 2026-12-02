@@ -10,7 +10,7 @@ import { createMetricsService } from '../../services/metrics-service/index.mjs';
 
 export default {
   name: 'metrics-check',
-  cron: '0 9 * * *', // 每天 09:00（北京）
+  cron: '15 10 * * *',
   priority: 20,
   maxAttempts: 1,
 

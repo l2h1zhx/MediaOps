@@ -145,6 +145,9 @@ function expandProvider(prov) {
       // 保留各 kind 专属参数
       max_tokens: p.max_tokens ?? base.max_tokens,
       temperature: p.temperature ?? base.temperature,
+      // 思考开关：不写 = 客户端默认关（见 adapters/llm/client.mjs）。
+      // 想给某个 provider 全局开回思考，在它的 text 段写 "thinking": true 即可。
+      thinking: p.thinking,
       size: p.size ?? base.size,
       // 多平台尺寸表（如 xhs=3:4 / douyin=9:16），供生图 CLI 按平台选用
       sizes: p.sizes || {},

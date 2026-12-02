@@ -209,19 +209,21 @@ export class TopicService {
             'topic_analysis',
             useSimple ? SIMPLE_SYSTEM : EVAL_SYSTEM,
             useSimple ? simpleUser : user,
-            // max_tokens 必须含「思考」开销：当前文本模型是 reasoning 模型，
-            // 实测单次 reasoning_tokens 就有 742-926。原来精简版给 800，
-            // 思考就吃光预算、正文被 finish=length 截断成空串，于是这里
-            // 4 次重试全部白跑（这正是 topic-plan 每条要 30-50 秒的真凶）。
-            // 精简版 2500 = 思考约 900 + 正文约 400，留足余量；完整版 4000。
-            { max_tokens: useSimple ? 2500 : 4000 }
+            // max_tokens 含「思考」开销，但现在思考默认是关的（见 adapters/llm/client.mjs）：
+            // 实测同一条打分 9.4s -> 1.6s、1333 token -> 40 token，
+            // 且不再出现"思考吃完预算、正文被 finish=length 截断成空串"。
+            // 关思考后正文只需 200 左右，给 1200 已是四倍余量；
+            // 原来那个 4000 是老模型思考链 1300 token 时的补丁，现在纯属白留。
+            // thinking:true 可临时开回思考（复盘分析这类要推理的任务再用）。
+            { max_tokens: 1200, thinking: false }
           );
           if (!String(raw || '').trim()) {
-            // 空正文不是「格式问题」，是模型把预算烧在思考上还没写正文就被截断。
-            // 这种情况重试同一个预算毫无意义，记下来让它显形。
+            // 空正文在关思考后不该出现。真出现了说明不是预算问题，
+            // 而是上游内容安全拦截或短时故障 —— 重试同一提示词没有意义，
+            // 但换个"精简版"提示词还有救，所以这里只记数、不 break。
             emptyCount++;
-            lastErr = 'AI 返回空正文（多为 max_tokens 被思考耗尽），已跳过重试';
-            break;
+            lastErr = 'AI 返回空正文';
+            continue;
           }
           parsed = this._parseJson(raw);
         } catch (e) { lastErr = e.message; }
@@ -286,7 +288,11 @@ export class TopicService {
       results.push({ trend: title, topic_id: topicId, topic_title: topicTitle, total, decision, scores });
     }
 
-    return { evaluated: created + skipped, fetched: trends.length, created, skipped, topics: results };
+    // evaluated 数的是「AI 真的评过」的条数，不能用 created + skipped：
+    // 那两个都只在 !dryRun 时自增，dry-run 跑一遍会报「已评 0」，
+    // 而实际每条都稳稳出分了 —— 这个 0 曾让我误判成关思考把流程弄断。
+    const evaluated = results.filter((r) => !r.error && !r.deferred).length;
+    return { evaluated, fetched: trends.length, created, skipped, topics: results };
   }
 
   /** 生成内容矩阵：支柱 × 格式 */
@@ -303,7 +309,17 @@ export class TopicService {
       `写作风格：${style.writing_style || ''}`,
     ].join('\n');
 
-    const raw = await this.ai.text('topic_analysis', MATRIX_SYSTEM, user, { max_tokens: 4000 });
+    // 关思考：矩阵是「按给定定位生成 20 条选题」的结构化输出，不需要推理链。
+    // 20 条条目正文约 1200 token，给 2000 已是近两倍余量
+    // （原先 4000 里有一半额度是留给思考链吃的）。
+    const raw = await this.ai.text('topic_analysis', MATRIX_SYSTEM, user, {
+      max_tokens: 2000,
+      thinking: false,
+      // 20 条选题是一条长输出，客户端默认 60s 超时对它偏紧：
+      // 实测在本机代理链路上刚好卡在 60s 被掐（reasoning 关掉后仍在
+      // 生成 1200+ token 正文）。给 180s，超时值本身不影响正常耗时。
+      timeout_ms: 180_000,
+    });
     const parsed = this._parseJson(raw);
     const matrix = Array.isArray(parsed['矩阵']) ? parsed['矩阵'] : [];
 
@@ -350,7 +366,10 @@ export class TopicService {
           'topic_analysis',
           attempt < 2 ? COMPETITOR_SYSTEM : SIMPLE,
           attempt < 2 ? user : `热点标题：${trendTitles.slice(0, 1200)}`,
-          { max_tokens: attempt < 2 ? 4000 : 2800 }
+          // 竞品分析是这几处里唯一真需要一点推理的（要从标题里归纳规律），
+          // 但归纳 5-10 条标题也只值 1200 token，不是 4000。
+          // 仍关思考：这个任务的产出是「观察到的模式」，不是「解法」。
+          { max_tokens: attempt < 2 ? 1800 : 1200, thinking: false }
         );
         parsed = this._parseJson(raw);
       } catch (e) { lastErr = e.message; }
@@ -405,16 +424,52 @@ export class TopicService {
 
   _parseJson(raw) {
     const text = String(raw || '').trim();
-    // 找第一个 { 到最后一个 }（容忍前后有解释文字）
+    // 不能用「第一个 { 到最后一个 }」切片：模型经常在 JSON 后面再补一段
+    // 解释、或者吐两个对象、或者被 max_tokens 截断后带出半个新对象，
+    // 那样切出来的整段是非法 JSON（报错长得像 "position 881 after JSON"，
+    // 误导人去怀疑 token 不够，其实第一个对象是完好的）。
+    // 改为从第一个 { 起做花括号配平（跳过字符串里的括号和转义），
+    // 取到第一个完整对象就停，后面的东西一律不管。
     const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
-    if (start < 0 || end <= start) throw new Error('AI 输出没有 JSON');
-    const json = text.slice(start, end + 1);
-    try { return JSON.parse(json); }
-    catch (e) {
-      try { return JSON.parse(json.replace(/,\s*([}\]])/g, '$1')); }
-      catch { throw new Error('AI 输出 JSON 解析失败：' + e.message); }
+    if (start < 0) throw new Error('AI 输出没有 JSON');
+
+    const candidates = [];
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) { candidates.push(text.slice(start, i + 1)); break; }
+      }
     }
+    // 配平失败（多半是 max_tokens 截断）：退回「到最后一个 }」，
+    // 至少给下面那个去尾逗号的兜底一次机会。
+    if (!candidates.length) {
+      const end = text.lastIndexOf('}');
+      if (end <= start) throw new Error('AI 输出 JSON 不完整');
+      candidates.push(text.slice(start, end + 1));
+    }
+
+    let lastErr = null;
+    for (const json of candidates) {
+      try { return JSON.parse(json); }
+      catch (e) {
+        lastErr = e;
+        try { return JSON.parse(json.replace(/,\s*([}\]])/g, '$1')); }
+        catch { /* 继续下一个候选 */ }
+      }
+    }
+    throw new Error('AI 输出 JSON 解析失败：' + (lastErr?.message || '未知'));
   }
 
   /** 同义字段名 → 标准七维（模型经常不按提示词原名输出） */
