@@ -14,6 +14,28 @@
 
 import { compileCron, nextRun, describeCron } from './cron.mjs';
 
+/**
+ * cron 的周期长度（毫秒）—— 相邻两个触发点的间隔。
+ *
+ * 只用来判断「断档是不是真的漏跑了一轮」：
+ * 差了几十秒的 health-check 重启不算漏，差了一整天的 collect-trends 才算漏。
+ * 对于非等间隔的表达式（如 0 8,20 * * *）取第一个间隔，
+ * 8:00→20:00 是 12 小时，用它做门槛偏宽，但宁可少补一次也不要在
+ * 一天真正只该跑两轮的任务上补出四轮。
+ */
+function cronPeriodMs(c) {
+  // 周期 = 一天 / 每天响几次。
+  // 对 '0 8,20 * * *'：1 分钟×2 小时 = 2 次 → 12 小时；
+  // 对 '*/5 * * * *'：12×24 = 288 次 → 5 分钟。
+  // 日/周 被限定时不去算真实周期，一律当一天，
+  // 宁可少补一次也不要在周任务上补出乱子。
+  if (c.domRestricted || c.dowRestricted) return 24 * 3600 * 1000;
+  const perDay = c.minute.size * c.hour.size;
+  if (!perDay) return 24 * 3600 * 1000;
+  return Math.round((24 * 3600 * 1000) / perDay);
+}
+
+
 export class Scheduler {
   /**
    * @param {object} opts
@@ -90,7 +112,12 @@ export class Scheduler {
           const missed = entry.cron
             ? nextRun(entry.cron, lastAt)
             : new Date(lastAt.getTime() + entry.everySeconds * 1000);
-          if (missed < entry.nextAt) {
+          // 只有「断档明显超过自己的周期」才算漏，才值得补。
+          // 否则每 5 分钟的 health-check 一重启看到几十秒前刚跑过，
+          // 也会被当成漏跑补一次 —— 那不是补偿，是噪音。
+          const period = entry.cron ? cronPeriodMs(entry.cron) : entry.everySeconds * 1000;
+          const gap = Date.now() - missed.getTime();
+          if (missed < entry.nextAt && gap >= period) {
             entry.nextAt = missed;
             entry.catchUp = true;
           }
