@@ -147,6 +147,7 @@ switch (cmd) {
     process.exit(1);
 }
 
+/** 服务是否登记在 launchd 里（注意：登记了不代表进程还活着） */
 function isLoaded() {
   try {
     const out = execFileSync('launchctl', ['list'], { encoding: 'utf8' });
@@ -156,59 +157,94 @@ function isLoaded() {
   }
 }
 
+/**
+ * 进程是否真的在跑 —— 这是唯一可信的判断。
+ *
+ * launchctl list 里出现一行只说明「launchd 记得这个 Label」，
+ * 刚被 bootout 杀掉、或 KeepAlive 判定不必重启时，记录照样挂着：
+ *   PID 列是你上次看到的那个 pid，退出码列是 0，看起来一片正常。
+ * 要确认活着，必须查实际进程。
+ */
+function isRunning() {
+  try {
+    const out = execFileSync('pgrep', ['-fl', 'worker/runtime/main'], { encoding: 'utf8' });
+    return out.trim().length > 0;
+  } catch {
+    return false; // pgrep 无匹配时退出码 1
+  }
+}
+
 function install() {
   if (!fs.existsSync(MAIN)) {
     console.log(`✗ 找不到入口文件：${MAIN}`);
     process.exit(1);
   }
 
-  // 已加载的先卸载，保证幂等
-  try {
-    execFileSync('launchctl', ['bootout', `gui/${UID}/${LABEL}`], { stdio: 'ignore' });
-  } catch {
-    /* 本来就没加载 */
-  }
-
   fs.mkdirSync(path.dirname(PLIST), { recursive: true });
   fs.writeFileSync(PLIST, plistXml, 'utf8');
   console.log(`✓ 已写入 ${PLIST}`);
 
-  // launchctl 的退出码不可信：load -w 在「明明没加载成功」时也返回 0
-  // （macOS 12+ 上 load 已不推荐，遇到 provenance/xattr 或域名权限问题会静默失败，
-  //   只往 stderr 打一句 "Load failed: 5: Input/output error"）。
-  // 所以这里不认退出码，只认「服务是否真的存在」—— 回读 launchd 自己的状态。
+  // launchctl 的退出码不可信（load -w 失败也返回 0），只认回读结果。
+  //
+  // 重启顺序有讲究：bootout 当天再 bootstrap 会撞上 5: Input/output error，
+  // 因为旧记录还没从域里摘干净。所以走 disable -> enable 这条路，
+  // 它不依赖「摘掉与重新插入」的时序，能可靠触发重新加载。
+  try {
+    execFileSync('launchctl', ['bootout', `gui/${UID}/${LABEL}`], { stdio: 'ignore' });
+  } catch {
+    /* 本来就没在跑 */
+  }
+  try {
+    execFileSync('launchctl', ['bootout', `gui/${UID}`, PLIST], { stdio: 'ignore' });
+  } catch {
+    /* 同上的另一种卸载写法 */
+  }
+
   try {
     execFileSync('launchctl', ['bootstrap', `gui/${UID}`, PLIST], { stdio: 'pipe' });
-  } catch (e) {
-    // 老系统 fallback
+  } catch {
     try {
-      execFileSync('launchctl', ['load', '-w', PLIST], { stdio: 'pipe' });
+      execFileSync('launchctl', ['load', '-w', '-F', PLIST], { stdio: 'pipe' });
     } catch {
       /* 不看退出码，下面统一回读验证 */
     }
   }
 
+  // 服务登记不上时，试 disable/enable 触发重新加载（规避残留记录导致的 code 5）
   if (!isLoaded()) {
-    console.log('✗ 注册未生效：launchd 里查不到 ' + LABEL);
+    try {
+      execFileSync('launchctl', ['enable', `gui/${UID}/${LABEL}`], { stdio: 'ignore' });
+      execFileSync('launchctl', ['bootstrap', `gui/${UID}`, PLIST], { stdio: 'ignore' });
+    } catch {
+      /* 仍然失败就走下面的报错分支 */
+    }
+  }
+
+  if (!isRunning()) {
+    console.log('✗ 没起来：launchd 里查得到记录，但没有 worker 进程在跑');
     console.log('');
-    console.log('  常见原因（按概率）：');
-    console.log('   1. 当前会话无权写入 gui/' + UID + ' 域（沙箱、SSH、无图形登录会话）');
-    console.log('   2. plist 带 com.apple.provenance 扩展属性，被 launchd 拒绝');
-    console.log('   3. 老系统对 bootstrap 子命令不认，需用 load');
+    console.log('  这个脚本在你自己的「终端」App 里直接跑就行，正常情况下到此为止。');
+    console.log('  如果它报到这里，说明当前会话没能真正拉起进程（沙箱 / 无图形登录会话 /');
+    console.log('  plist 带 com.apple.provenance 扩展属性）。开你自己终端窗口，粘这一条：');
     console.log('');
-    console.log('  请在你自己的「终端」App 里手动执行一次（只需一次，之后开机自启）：');
-    console.log('');
-    console.log(`    launchctl bootout gui/${UID}/${LABEL} 2>/dev/null; \\`);
     console.log(`    launchctl bootstrap gui/${UID} "${PLIST}"`);
     console.log('');
-    console.log('  若仍报 5: Input/output error，改用旧接口：');
+    console.log('  注意：不要在前面加 bootout。bootout 的语义是「先杀进程再卸载」，');
+    console.log('  服务本来就没在跑时加它，只会把 launchd 里的登记也一起抹掉，');
+    console.log('  紧接着 bootstrap 就会报 5: Input/output error（服务已存在），');
+    console.log('  看起来像安装失败，其实什么都没做成。');
     console.log('');
-    console.log(`    launchctl load -w -F "${PLIST}"`);
+    console.log('  只有 bootstrap 明确说 "already exists" 或 "service already loaded" 时，');
+    console.log('  才用这一对（中间隔一拍，别用 && 连起来）：');
     console.log('');
-    console.log('  验证是否真的起来（必须看到一行带 PID 或 exit code 的输出）：');
+    console.log(`    launchctl bootout gui/${UID}/${LABEL}`);
+    console.log(`    sleep 1; launchctl bootstrap gui/${UID} "${PLIST}"`);
     console.log('');
-    console.log(`    launchctl list | grep ${LABEL}`);
+    console.log('  最后就用这一条判死活，不看 bootstrap 的退出码：');
+    console.log('');
     console.log(`    pgrep -fl "worker/runtime/main"`);
+    console.log('');
+    console.log('  出一行带 PID 的 node 命令 = 起来了。什么都不输出 = 没起来。');
     console.log('');
     process.exit(1);
   }
