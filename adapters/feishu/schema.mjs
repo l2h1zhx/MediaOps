@@ -79,15 +79,56 @@ export const CALENDAR_STATUS = [
   '失败',
 ];
 
-/** 采集配置可选平台 */
+/**
+ * 采集配置可选平台
+ *
+ * 注意：这张表存的是**英文 key**，不是中文。
+ * 原因：trend-service 用它区分内置采集器（BUILTIN_IDS 判定的也是英文 id），
+ * 写进热点库时才经 platformCN() 转成中文。
+ * 所以这里必须保持英文，且要覆盖系统支持的全部来源类型。
+ */
 export const SOURCE_PLATFORM_OPTIONS = [
+  // 社交/内容平台（内置采集器）
   'weibo',
   'douyin',
   'zhihu',
   'bilibili',
   'baidu',
   'toutiao',
+  'x',
+  'youtube',
+  'xiaohongshu',
+  'wechat',
+  'instagram',
+  'threads',
+  // 资讯类（RSS / API 自建源，统一显示为「知识站」）
+  'hackernews',
+  'reddit',
+  'rss',
   'custom',
+];
+
+/**
+ * 热点库可选平台（中文）
+ *
+ * 与 PLATFORM_OPTIONS 不同：热点库多了资讯来源聚合的「知识站」，
+ * 且存的就是中文（采集时经 platformCN 转好再写）。
+ */
+export const TREND_PLATFORM_OPTIONS = [
+  '微博',
+  '抖音',
+  '知乎',
+  'B站',
+  '百度',
+  '头条',
+  '小红书',
+  '视频号',
+  '公众号',
+  'YouTube',
+  'X',
+  'Instagram',
+  'Threads',
+  '知识站',
 ];
 
 /**
@@ -117,7 +158,6 @@ export const TABLES = {
       { name: 'target_audience', type: T.TEXT, core: false },
       { name: 'content_pillars', type: T.SELECT, multiple: true, core: false },
       { name: 'style_id', type: T.TEXT, core: false },
-      { name: 'owner', type: T.USER, core: false },
       { name: 'publish_frequency', type: T.TEXT, core: false },
       { name: 'status', type: T.SELECT, options: ['启用', '停用'], core: true },
     ],
@@ -173,7 +213,7 @@ export const TABLES = {
     fields: [
       { name: 'trend_id', type: T.TEXT, core: true },
       { name: 'source_id', type: T.TEXT, core: true },
-      { name: 'platform', type: T.SELECT, options: SOURCE_PLATFORM_OPTIONS, core: true },
+      { name: 'platform', type: T.SELECT, options: TREND_PLATFORM_OPTIONS, core: true },
       { name: 'keyword', type: T.TEXT, core: false },
       { name: 'title', type: T.TEXT, core: true },
       { name: 'url', type: T.TEXT, style: 'url', core: true },
@@ -181,8 +221,6 @@ export const TABLES = {
       { name: 'collected_at', type: T.DATETIME, core: true },
       { name: 'heat_score', type: T.NUMBER, core: true },
       { name: 'summary', type: T.TEXT, core: false },
-      { name: 'content_category', type: T.SELECT, core: false },
-      { name: 'related_accounts', type: T.SELECT, multiple: true, core: false },
       { name: 'dedup_key', type: T.TEXT, core: true },
       { name: 'trend_status', type: T.SELECT, options: ['新采集', '已分析', '已采用', '已忽略'], core: true },
     ],
@@ -204,7 +242,6 @@ export const TABLES = {
       { name: 'account_fit_score', type: T.NUMBER, core: false },
       { name: 'risk_score', type: T.NUMBER, core: false },
       { name: 'priority', type: T.SELECT, options: ['高', '中', '低'], core: true },
-      { name: 'owner', type: T.USER, core: false },
       { name: 'decision', type: T.SELECT, options: ['待决策', '通过', '放弃'], core: true },
       { name: 'status', type: T.SELECT, options: ['待拍板', '待确认', '已通过', '已放弃', '创作中', '已完成'], core: true },
       { name: 'created_at', type: T.DATETIME, core: true },
@@ -219,7 +256,6 @@ export const TABLES = {
       { name: 'topic_id', type: T.TEXT, core: false },
       { name: 'account_id', type: T.TEXT, core: true },
       { name: 'content_title', type: T.TEXT, core: true },
-      { name: 'master_doc_url', type: T.TEXT, style: 'url', core: false },
       { name: 'content_type', type: T.SELECT, options: ['母版', '平台版本'], core: true },
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: false },
       { name: 'platform_title', type: T.TEXT, core: true },
@@ -232,7 +268,6 @@ export const TABLES = {
       { name: 'model_name', type: T.TEXT, core: false },
       { name: 'prompt_version', type: T.TEXT, core: false },
       { name: 'review_status', type: T.SELECT, options: ['待审核', '通过', '退回'], core: true },
-      { name: 'approved_by', type: T.USER, core: false },
       { name: 'created_at', type: T.DATETIME, core: true },
       { name: 'updated_at', type: T.DATETIME, core: false },
     ],
@@ -249,19 +284,12 @@ export const TABLES = {
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
       { name: 'task_title', type: T.TEXT, core: true },
       { name: 'task_type', type: T.SELECT, options: ['选题', '写文案', '制作图片', '审核', '发布', '复盘'], core: true },
-      { name: 'owner', type: T.USER, core: false },
       { name: 'priority', type: T.SELECT, options: ['高', '中', '低'], core: true },
       { name: 'start_at', type: T.DATETIME, core: false },
       { name: 'due_at', type: T.DATETIME, core: true },
       { name: 'scheduled_at', type: T.DATETIME, core: true },
       { name: 'actual_published_at', type: T.DATETIME, core: false },
       { name: 'status', type: T.SELECT, options: CALENDAR_STATUS, core: true },
-      { name: 'checklist', type: T.TEXT, core: false },
-      { name: 'reviewer', type: T.USER, core: false },
-      { name: 'approved_at', type: T.DATETIME, core: false },
-      { name: 'publisher', type: T.USER, core: false },
-      { name: 'publish_task_id', type: T.TEXT, core: true },
-      { name: 'error_message', type: T.TEXT, core: false },
       { name: 'idempotency_key', type: T.TEXT, core: true },
     ],
   },
@@ -279,11 +307,9 @@ export const TABLES = {
       { name: 'post_url', type: T.TEXT, style: 'url', core: true },
       { name: 'publish_status', type: T.SELECT, options: ['准备中', '等待人工确认', '已发布', '失败'], core: true },
       { name: 'prepared_at', type: T.DATETIME, core: false },
-      { name: 'manual_confirmed_by', type: T.USER, core: false },
       { name: 'published_at', type: T.DATETIME, core: false },
       { name: 'last_sync_at', type: T.DATETIME, core: false },
       { name: 'error_message', type: T.TEXT, core: false },
-      { name: 'retry_count', type: T.NUMBER, core: false },
     ],
   },
 
@@ -307,10 +333,9 @@ export const TABLES = {
       { name: 'collected_at', type: T.DATETIME, core: true },
       { name: 'data_source', type: T.SELECT, options: ['官方API', '浏览器读取', '人工补录'], core: false },
       { name: 'data_quality', type: T.SELECT, options: ['完整', '部分', '估算'], core: false },
+      // 上游指标（B站投币/弹幕、YouTube 等）统一塞进这一个 JSON 字段保留，
+      // 不丢原始数据。metrics-service:142 有实际写入分支，不能删。
       { name: 'day1_snapshot', type: T.TEXT, core: false },
-      { name: 'day3_snapshot', type: T.TEXT, core: false },
-      { name: 'day7_snapshot', type: T.TEXT, core: false },
-      { name: 'day30_snapshot', type: T.TEXT, core: false },
     ],
   },
 
@@ -330,7 +355,6 @@ export const TABLES = {
       { name: 'topic_insights', type: T.TEXT, core: false },
       { name: 'style_insights', type: T.TEXT, core: false },
       { name: 'next_actions', type: T.TEXT, core: true },
-      { name: 'reviewer', type: T.USER, core: false },
       { name: 'reviewed_at', type: T.DATETIME, core: true },
     ],
   },
@@ -384,17 +408,17 @@ export function toLarkField(def) {
  * kanban 视图需要指定分组字段。
  */
 export const VIEWS = {
+  // 日历只留 3 个：一个全量表 + 两个真分组看板。
+  // 原先还有 月度/本周日历、今日待办、我的任务、待审核内容、等待人工发布、
+  // 已发布内容、延期任务 共 8 个，实测全部 filter=null、条数等于全表 ——
+  // 名字各异、内容相同的空壳，数据一多就全变「什么都显示」。
+  // 需要按状态看，用「按平台看板」切分组字段即可，不用另建视图。
   content_calendar: [
-    { name: '月度发布日历', type: 'calendar', calendarField: 'scheduled_at' },
-    { name: '本周发布日历', type: 'calendar', calendarField: 'scheduled_at' },
-    { name: '今日待办', type: 'grid' },
-    { name: '我的任务', type: 'grid' },
-    { name: '待审核内容', type: 'grid' },
-    { name: '等待人工发布', type: 'grid' },
-    { name: '已发布内容', type: 'grid' },
-    { name: '延期任务', type: 'grid' },
     { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-    { name: '按账号看板', type: 'kanban', groupField: 'account_id' },
+    // 看板只能按**单选**字段分组；账号编号是纯文本，飞书直接拒（code 800010526）。
+    // 所以这里按优先级分，不要写 groupField: 'account_id'。
+    { name: '按优先级看板', type: 'kanban', groupField: 'priority' },
+    { name: '按状态看板', type: 'kanban', groupField: 'status' },
   ],
   topics: [
     { name: '按优先级看板', type: 'kanban', groupField: 'priority' },

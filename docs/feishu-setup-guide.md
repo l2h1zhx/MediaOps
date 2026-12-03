@@ -201,8 +201,6 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 | `collected_at` | 日期 | 采集时间 |
 | `heat_score` | 数字 | 热度评分 |
 | `summary` | 文本 | AI 摘要 |
-| `content_category` | 单选 | 内容分类 |
-| `related_accounts` | 多选 | 关联账号 ID |
 | `dedup_key` | 文本 | 去重键 |
 | `trend_status` | 单选 | 选项：`新采集`、`已分析`、`已采用`、`已忽略` |
 
@@ -280,9 +278,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 | `scheduled_at` | 日期 | **计划发布时间（日历视图用这个字段）** |
 | `actual_published_at` | 日期 | 实际发布时间 |
 | `status` | 单选 | 选项见下方 |
-| `checklist` | 文本 | 检查清单 |
 | `reviewer` | 人员 | 审核人 |
-| `approved_at` | 日期 | 审核通过时间 |
 | `publisher` | 人员 | 发布执行人 |
 | `publish_task_id` | 文本 | 发布任务 ID |
 | `error_message` | 文本 | 错误信息 |
@@ -323,11 +319,9 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 | `post_url` | 超链接 | 作品链接 |
 | `publish_status` | 单选 | 选项：`准备中`、`等待人工确认`、`已发布`、`失败` |
 | `prepared_at` | 日期 | 填写完成时间 |
-| `manual_confirmed_by` | 人员 | 人工确认人 |
 | `published_at` | 日期 | 发布时间 |
 | `last_sync_at` | 日期 | 最后同步时间 |
 | `error_message` | 文本 | 错误信息 |
-| `retry_count` | 数字 | 重试次数 |
 
 > 同一内容发 3 个平台 = 3 条记录。
 

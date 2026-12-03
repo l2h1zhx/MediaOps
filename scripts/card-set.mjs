@@ -17,6 +17,7 @@ import { list, where, F, update, encDatetime } from '../adapters/feishu/records.
 import { plan, summarize } from '../services/card/plan.mjs';
 import { renderSet, refsOf, CARD_DIR } from '../services/card/set.mjs';
 import { SIZES, THEMES } from '../services/card/index.mjs';
+import { toPng } from '../services/card/png.mjs';
 
 const args = process.argv.slice(2);
 const id = args[0];
@@ -100,14 +101,12 @@ async function main() {
   console.log('\n落盘 ' + result.files.length + ' 张 → ' + result.outDir);
 
   if (has('--png')) {
-    const { createTemplateService } = await import('../services/template-service.mjs');
-    const svc = createTemplateService();
     const pngDir = path.join(result.outDir, 'png');
     fs.mkdirSync(pngDir, { recursive: true });
     for (const f of result.files) {
       const png = path.join(pngDir, path.basename(f).replace(/\.svg$/, '.png'));
       try {
-        svc.toPng(f, png);
+        toPng(f, png);
         console.log('  png ' + path.basename(png));
       } catch (e) {
         console.log('  png 失败 ' + path.basename(png) + '：' + e.message.split('\n')[0]);
@@ -119,13 +118,11 @@ async function main() {
   let coverSet = null;
   if (has('--covers')) {
     const { renderCovers } = await import('../services/card/set.mjs');
-    const { createTemplateService } = await import('../services/template-service.mjs');
-    const svc = createTemplateService();
     coverSet = renderCovers(input, { theme, contentId: slug, outDir });
     console.log('\n三比例封面 -> ' + coverSet.dir);
     for (const c of coverSet.covers) {
       const tmpPng = path.join(coverSet.dir, '_tmp-' + c.ratio + '.png');
-      svc.toPng(c.svgPath, tmpPng, { w: c.w, h: c.h });
+      toPng(c.svgPath, tmpPng, { w: c.w, h: c.h });
       if (/\.jpg$/i.test(c.name)) {
         execFileSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '92', tmpPng, '--out', c.pngPath], { stdio: 'pipe' });
         fs.unlinkSync(tmpPng);

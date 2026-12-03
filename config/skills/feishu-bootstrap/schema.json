@@ -3,9 +3,9 @@
   "version": 1,
   "stats": {
     "tables": 10,
-    "fields": 160,
-    "required_fields": 73,
-    "views": 20,
+    "fields": 141,
+    "required_fields": 72,
+    "views": 13,
     "dashboards": 4,
     "dashboard_blocks": 13
   },
@@ -57,16 +57,16 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "xhs",
-            "douyin",
-            "bilibili",
-            "channels",
-            "wechat-mp",
-            "youtube",
-            "x",
-            "instagram",
-            "threads",
-            "zsz"
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -110,13 +110,6 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
-        },
-        {
-          "name": "owner",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
         },
         {
           "name": "publish_frequency",
@@ -322,6 +315,15 @@
             "bilibili",
             "baidu",
             "toutiao",
+            "x",
+            "youtube",
+            "xiaohongshu",
+            "wechat",
+            "instagram",
+            "threads",
+            "hackernews",
+            "reddit",
+            "rss",
             "custom"
           ]
         },
@@ -406,13 +408,20 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "weibo",
-            "douyin",
-            "zhihu",
-            "bilibili",
-            "baidu",
-            "toutiao",
-            "custom"
+            "微博",
+            "抖音",
+            "知乎",
+            "B站",
+            "百度",
+            "头条",
+            "小红书",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -463,20 +472,6 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
-        },
-        {
-          "name": "content_category",
-          "type": "select:single",
-          "required": false,
-          "lark_cli": "select",
-          "open_api": 3
-        },
-        {
-          "name": "related_accounts",
-          "type": "select:multi",
-          "required": false,
-          "lark_cli": "select",
-          "open_api": 4
         },
         {
           "name": "dedup_key",
@@ -595,13 +590,6 @@
           ]
         },
         {
-          "name": "owner",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
           "name": "decision",
           "type": "select:single",
           "required": true,
@@ -620,7 +608,7 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "待分析",
+            "待拍板",
             "待确认",
             "已通过",
             "已放弃",
@@ -671,13 +659,6 @@
           "open_api": 1
         },
         {
-          "name": "master_doc_url",
-          "type": "text:url",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 15
-        },
-        {
           "name": "content_type",
           "type": "select:single",
           "required": true,
@@ -695,16 +676,16 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "xhs",
-            "douyin",
-            "bilibili",
-            "channels",
-            "wechat-mp",
-            "youtube",
-            "x",
-            "instagram",
-            "threads",
-            "zsz"
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -783,13 +764,6 @@
           ]
         },
         {
-          "name": "approved_by",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
           "name": "created_at",
           "type": "datetime",
           "required": true,
@@ -845,16 +819,16 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "xhs",
-            "douyin",
-            "bilibili",
-            "channels",
-            "wechat-mp",
-            "youtube",
-            "x",
-            "instagram",
-            "threads",
-            "zsz"
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -878,13 +852,6 @@
             "发布",
             "复盘"
           ]
-        },
-        {
-          "name": "owner",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
         },
         {
           "name": "priority",
@@ -949,48 +916,6 @@
           ]
         },
         {
-          "name": "checklist",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "reviewer",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
-          "name": "approved_at",
-          "type": "datetime",
-          "required": false,
-          "lark_cli": "datetime",
-          "open_api": 5
-        },
-        {
-          "name": "publisher",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
-          "name": "publish_task_id",
-          "type": "text",
-          "required": true,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "error_message",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
           "name": "idempotency_key",
           "type": "text",
           "required": true,
@@ -1039,16 +964,16 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "xhs",
-            "douyin",
-            "bilibili",
-            "channels",
-            "wechat-mp",
-            "youtube",
-            "x",
-            "instagram",
-            "threads",
-            "zsz"
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -1086,13 +1011,6 @@
           "open_api": 5
         },
         {
-          "name": "manual_confirmed_by",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
           "name": "published_at",
           "type": "datetime",
           "required": false,
@@ -1112,13 +1030,6 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
-        },
-        {
-          "name": "retry_count",
-          "type": "number",
-          "required": false,
-          "lark_cli": "number",
-          "open_api": 2
         }
       ]
     },
@@ -1155,16 +1066,16 @@
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "xhs",
-            "douyin",
-            "bilibili",
-            "channels",
-            "wechat-mp",
-            "youtube",
-            "x",
-            "instagram",
-            "threads",
-            "zsz"
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
           ]
         },
         {
@@ -1268,27 +1179,6 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
-        },
-        {
-          "name": "day3_snapshot",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "day7_snapshot",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "day30_snapshot",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
         }
       ]
     },
@@ -1329,7 +1219,8 @@
             "D3",
             "D7",
             "D30",
-            "周报"
+            "周报",
+            "日报"
           ]
         },
         {
@@ -1389,13 +1280,6 @@
           "open_api": 1
         },
         {
-          "name": "reviewer",
-          "type": "user",
-          "required": false,
-          "lark_cli": "user",
-          "open_api": 11
-        },
-        {
           "name": "reviewed_at",
           "type": "datetime",
           "required": true,
@@ -1410,48 +1294,19 @@
       "table": "content_calendar",
       "views": [
         {
-          "name": "月度发布日历",
-          "type": "calendar",
-          "calendar_field": "scheduled_at"
-        },
-        {
-          "name": "本周发布日历",
-          "type": "calendar",
-          "calendar_field": "scheduled_at"
-        },
-        {
-          "name": "今日待办",
-          "type": "grid"
-        },
-        {
-          "name": "我的任务",
-          "type": "grid"
-        },
-        {
-          "name": "待审核内容",
-          "type": "grid"
-        },
-        {
-          "name": "等待人工发布",
-          "type": "grid"
-        },
-        {
-          "name": "已发布内容",
-          "type": "grid"
-        },
-        {
-          "name": "延期任务",
-          "type": "grid"
-        },
-        {
           "name": "按平台看板",
           "type": "kanban",
           "group_by_field": "platform"
         },
         {
-          "name": "按账号看板",
+          "name": "按优先级看板",
           "type": "kanban",
-          "group_by_field": "account_id"
+          "group_by_field": "priority"
+        },
+        {
+          "name": "按状态看板",
+          "type": "kanban",
+          "group_by_field": "status"
         }
       ]
     },
