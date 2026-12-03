@@ -136,8 +136,15 @@ export class TrendService {
         item.script = '__builtin__';
         item.default = ['weibo', 'douyin', 'zhihu'].includes(id);
       } else {
-        item.type = String(Array.isArray(r.source_type) ? r.source_type[0] : r.source_type || 'python');
-        if (script && script !== '__builtin__') item.script = script;
+        item.type = String(Array.isArray(r.source_type) ? r.source_type[0] : r.source_type || 'rss');
+        // rss/http 源：采集器路径这一列存的是**源地址**（RSS feed / API URL），
+        // 要映射到 url 而不是 script。之前只赋给 script，导致从表里加 RSS 源
+        // 必然报「缺少 url」—— 表能配，配了跑不起来。
+        if (item.type === 'rss' || item.type === 'http') {
+          if (script && script !== '__builtin__') item.url = script;
+        } else if (script && script !== '__builtin__') {
+          item.script = script;
+        }
         item.default = false;
       }
       out.push(item);
