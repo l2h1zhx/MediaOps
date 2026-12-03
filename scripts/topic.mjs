@@ -25,7 +25,8 @@ async function main() {
       dryRun: has('--dry-run'),
       limit: Number(val('--limit') || 20),
       accountId: val('--account') || '',
-      minScore: Number(val('--min-score') || 5),
+      // 默认 7，与服务层 evaluateTrends 的默认值保持一致（只有「做」档才落选题）
+      minScore: Number(val('--min-score') || 7),
     };
     console.log(`评估热点${opts.dryRun ? '（预览）' : ''}...`);
     const r = await ts.evaluateTrends(opts);

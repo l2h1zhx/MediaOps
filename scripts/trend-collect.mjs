@@ -27,7 +27,7 @@ async function main() {
   const ts = createTrendService();
 
   if (listOnly) {
-    const { sources } = ts.readSourcesConfig();
+    const { sources } = await ts.readSourcesConfig();
     console.log('可用来源（enabled）:');
     for (const s of sources) {
       console.log(`  - ${s.id}（${s.label}）${s.script === '__builtin__' ? ' [内置]' : ''}`);

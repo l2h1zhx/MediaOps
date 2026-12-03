@@ -31,7 +31,7 @@ export default {
 
     let sources;
     try {
-      sources = ts.readSourcesConfig().sources;
+      sources = (await ts.readSourcesConfig()).sources;
     } catch (e) {
       log.warn(`热点源配置不可用：${e.message}`);
       return { collected: 0, config_error: e.message };

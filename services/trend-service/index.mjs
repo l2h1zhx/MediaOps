@@ -84,20 +84,105 @@ export class TrendService {
   // ---------- 配置 ----------
 
   /** 读取 config/trend-sources.json；没有就报引导 */
-  readSourcesConfig() {
+  /**
+   * 从飞书「采集数据源」表读启用状态。
+   *
+   * 设计取舍：表是**覆盖层**，不是唯一来源。
+   *   - 表里有记录  → 以表为准：勾了「是否启用」的才采，刷新间隔取表里的值
+   *   - 表里没记录  → 退回 JSON（首次部署、或用户把表清空了）
+   *   - 表读不到    → 也退回 JSON，且不抛错（飞书挂了不该连采集一起停）
+   *
+   * 为什么保留 JSON 兜底而不是「删表只读表」：表在云端，飞书授权过期、
+   * 网络抖动都会让读取失败。采集是每 2 小时一轮的常驻任务，不能因为它挂掉。
+   *
+   * 返回 null 表示「表不可用，请走 JSON」；返回数组表示「表说了算」。
+   * @returns {Promise<Array|null>}
+   */
+  async readSourcesFromTable() {
+    let rows;
+    try {
+      rows = await list('sources', { all: true });
+    } catch (e) {
+      // 读不到不是错误，是「没配置」；调用方会退回 JSON
+      return { rows: null, error: e.message };
+    }
+    if (!rows.length) return { rows: null, error: '' };
+
+    const out = [];
+    for (const r of rows) {
+      const id = String(r.source_id || '').trim();
+      if (!id) continue;
+      // 飞书 checkbox 读回是 true/false；历史数据可能是 1/0 或缺失
+      const rawEnabled = r.enabled;
+      const enabled = rawEnabled === true || rawEnabled === 1 || rawEnabled === 'true';
+      // refresh_interval 为分钟还是秒：表里存的是秒（600），与 JSON 的 refresh_seconds 对齐
+      const refresh = Number(r.refresh_interval) || 0;
+      const platform = Array.isArray(r.platform) ? r.platform[0] : r.platform;
+      const script = String(r.collector_path || '').trim();
+      const name = String(r.source_name || '').trim();
+
+      const item = {
+        id,
+        label: name || BUILTIN_LABELS[id] || id,
+        enabled,
+        platform: platform || id,
+        _fromTable: true,
+      };
+      if (refresh > 0) item.refresh_seconds = refresh;
+
+      if (BUILTIN_IDS.has(id)) {
+        // 内置平台：执行方式固定走 builtin.py，表里的 collector_path 只作展示
+        item.type = 'python';
+        item.script = '__builtin__';
+        item.default = ['weibo', 'douyin', 'zhihu'].includes(id);
+      } else {
+        item.type = String(Array.isArray(r.source_type) ? r.source_type[0] : r.source_type || 'python');
+        if (script && script !== '__builtin__') item.script = script;
+        item.default = false;
+      }
+      out.push(item);
+    }
+    return { rows: out, error: '' };
+  }
+
+  /**
+   * 读取采集源配置。**优先飞书表，退回 JSON 文件。**
+   *
+   * 顺序：
+   *   1. 读「采集数据源」表 —— 有记录就以表为准（人在飞书里勾选/取消即生效）
+   *   2. 表为空或读不到 → 退回 config/trend-sources.json
+   *
+   * 为什么这么排：表是给人用的控制台，改它应该立即影响采集；JSON 是
+   * 部署时的默认值。表在云端，飞书授权过期/网络抖动时读不到，那种情况
+   * 下必须还能靠 JSON 跑起来，否则一次授权过期就让采集全线停摆。
+   *
+   * @returns {Promise<{doc:object, sources:Array, from:string}>}
+   */
+  async readSourcesConfig() {
     if (!fs.existsSync(SOURCES_CONFIG)) {
       throw new Error(
         `缺少 ${path.relative(ROOT, SOURCES_CONFIG)}。先：cp config/trend-sources.example.json config/trend-sources.json`
       );
     }
     const doc = JSON.parse(fs.readFileSync(SOURCES_CONFIG, 'utf8'));
-    const custom = (doc.sources || []).filter((s) => s.enabled !== false);
-    const sources = [];
+
     // 环境变量可临时跳过内置平台（本地调试/上游不可达时用），不改配置文件
     const skipBuiltin = process.env.MEDIAOPS_SKIP_BUILTIN === '1';
+
+    // ---- 1. 优先读表 ----
+    const table = await this.readSourcesFromTable();
+    if (table.rows && table.rows.length) {
+      const enabled = table.rows.filter((s) => s.enabled !== false);
+      // 表里全被取消勾选也是「表说了算」——那就是用户想让采集停，不该退回 JSON
+      return { doc, sources: enabled, from: 'table', tableError: table.error };
+    }
+
+    // ---- 2. 退回 JSON ----
+    const custom = (doc.sources || []).filter((s) => s.enabled !== false);
+    const sources = [];
     // include_builtin（默认 true）时合并 6 个内置平台（微博/抖音/知乎/B站/百度/头条）
     if (doc.include_builtin !== false && !skipBuiltin) {
-      for (const id of ['weibo', 'douyin', 'zhihu', 'bilibili', 'baidu', 'toutiao']) {
+      for (const id of BUILTIN_IDS) {
         // 用户配置里显式 enabled=false 的内置平台跳过
         const override = custom.find((s) => s.id === id);
         if (override && override.enabled === false) continue;
@@ -116,7 +201,7 @@ export class TrendService {
       if (BUILTIN_IDS.has(s.id)) continue; // 内置已在上面
       sources.push(s);
     }
-    return { doc, sources };
+    return { doc, sources, from: 'json', tableError: table.error };
   }
 
   // ---------- 调 Python worker ----------
@@ -295,7 +380,7 @@ export class TrendService {
    */
   async collectAll(opts = {}) {
     const { withSummary = false, concurrency = 4 } = opts;
-    const { sources } = this.readSourcesConfig();
+    const { sources } = await this.readSourcesConfig();
     if (!sources.length) return { collected: [], total_created: 0, total_updated: 0, errors: [] };
 
     const results = [];
@@ -340,7 +425,7 @@ export class TrendService {
    * @param {string} sourceId
    */
   async collectSource(sourceId) {
-    const { sources } = this.readSourcesConfig();
+    const { sources } = await this.readSourcesConfig();
     const src = sources.find((s) => s.id === sourceId);
     if (!src) throw new Error(`数据源不存在：${sourceId}`);
 

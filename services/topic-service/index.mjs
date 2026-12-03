@@ -163,7 +163,11 @@ export class TopicService {
    * @returns {Promise<object>} { evaluated, created, skipped, topics }
    */
   async evaluateTrends(opts = {}) {
-    const { limit = 20, accountId = '', minScore = 5, dryRun = false, budgetMs = 480000 } = opts;
+    // minScore 默认 7：与 DECISION_THRESHOLD.do 对齐，只有「做」档进选题库。
+    // 原来是 5，等于把「改方向」（5-7 分）也全放进来了 —— 实测 394 条选题里
+    // 262 条是 5-7 分的「改方向」，选题库被稀释成流水账，人工挑不出重点。
+    // 现在：>=7 进选题库（待决策），<7 热点标「已忽略」、不落选题。
+    const { limit = 20, accountId = '', minScore = 7, dryRun = false, budgetMs = 480000 } = opts;
     const startedAt = Date.now();
     const trends = await this.getNewTrends(limit);
     if (!trends.length) return { evaluated: 0, created: 0, skipped: 0, topics: [], note: '没有新采集的热点' };
