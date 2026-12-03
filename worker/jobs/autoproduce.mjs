@@ -25,8 +25,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { list, update, encSelect } from '../../adapters/feishu/records.mjs';
+import { list, update, create, encSelect, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createContentService } from '../../services/content-service/index.mjs';
+import { platformCN } from '../../adapters/feishu/labels.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const STATE_FILE = path.join(ROOT, 'local', 'autoproduce-state.json');
@@ -54,6 +55,88 @@ function readState() {
 function writeState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+}
+
+/**
+ * 今天的某个时刻（本地时区）。排期默认值用：AI 初稿当天晚上发，
+ * 给人留出白天审稿改稿的时间。
+ */
+function scheduleAt(hour, minute) {
+  const d = new Date();
+  d.setHours(hour, minute, 0, 0);
+  return d;
+}
+
+/**
+ * 给已生产好的内容建发布日历任务。
+ *
+ * 为什么必须有这一步：内容生产完只写进「内容资产库」，而 publish-check 扫的是
+ * 「发布日历」。两边不搭桥的话，发布日历永远 0 条、publish-check 每轮都是
+ * 「没有到期待发布任务」，最后一个环节形同虚设。
+ *
+ * 幂等：用「内容编号 + 平台」拼幂等键，同一份内容重复跑不会建出两条任务。
+ * 状态给「待审核」而不是「待发布」—— AI 初稿不该直接进发布队列，
+ * 人要看过、改过、点过审核，才轮到 publish-check 去准备。
+ *
+ * @returns {Promise<number>} 新建任务数
+ */
+async function scheduleCalendar(versions, master, topic, log) {
+  if (!versions.length) return 0;
+
+  let existingKeys = new Set();
+  try {
+    const rows = await list('content_calendar', { all: true });
+    existingKeys = new Set(rows.map((r) => String(r.idempotency_key || '')).filter(Boolean));
+  } catch (e) {
+    log.warn(`读发布日历失败，本轮跳过建任务（避免重复建）：${e.message}`);
+    return 0;
+  }
+
+  let created = 0;
+  for (const v of versions) {
+    // generatePlatformVersion 返回 { recordId, created, content }，
+    // content_id / platform / platform_title 都在 content 里，不在顶层
+    const c = v.content || v;
+    const contentId = c.content_id;
+    const platformKey = Array.isArray(c.platform) ? c.platform[0] : c.platform;
+    if (!contentId || !platformKey) continue;
+
+    const idem = `cal_${contentId}`;
+    if (existingKeys.has(idem)) continue;
+
+    const fields = {
+      task_id: idem,
+      idempotency_key: idem,
+      task_type: encSelect('发布'),
+      task_title: String(c.platform_title || c.content_title || topic.topic_title || '').slice(0, 100),
+      topic_id: topic.topic_id || '',
+      content_id: contentId,
+      account_id: c.account_id || topic.account_id || '',
+      // platform 从内容记录读回来已经是中文（写入时过了 platformCN），
+      // 这里再转一次是幂等的：platformCN('小红书') 查不到 key 就原样返回
+      platform: encSelect(platformCN(platformKey)),
+      status: encSelect('待审核'),
+      priority: encSelect(
+        Array.isArray(topic.priority) ? topic.priority[0] : topic.priority || '中'
+      ),
+      // 注意：日历表**没有 created_at 字段**（只有 开始时间/截止时间/定时时间/
+      // 实际发布时间/审核通过时间）。早先在这里传 created_at 直接报 not_found，
+      // 因为 +record-create 对未知字段是整条拒绝，不是忽略。要加就加开始时间。
+      start_at: encDatetime(new Date()),
+      // 截止/定时：schema 里这两个是 core=true（必填）。给一个可用的默认排期 ——
+      // 生产完当天 20:00 发。人可以在日历里改；不给默认值建记录会被服务端拒。
+      due_at: encDatetime(scheduleAt(20, 0)),
+      scheduled_at: encDatetime(scheduleAt(20, 0)),
+    };
+
+    try {
+      await create('content_calendar', fields);
+      created++;
+    } catch (e) {
+      log.warn(`建发布任务失败 ${idem}：${e.message}`);
+    }
+  }
+  return created;
 }
 
 export default {
@@ -110,9 +193,15 @@ export default {
         await update('topics', t._record_id, { status: encSelect('已完成') });
         delete state[tid];
         produced++;
+
+        // 内容生产完 ≠ 流程结束。原来断在这一步：发布日历永远是空的，
+        // publish-check 每小时扫一遍也扫不到任何东西，等于发布环节根本没接上。
+        // 这里给每个平台版本建一条「待发布」任务，publish-check 才有时可扫。
+        const scheduled = await scheduleCalendar(versions, r.master, t, log);
+
         log.info(
           `自动生产完成 ${tid}：母版=${r.master ? r.master.content_id || 'ok' : '无'} ` +
-            `平台版本=${versions.length}`
+            `平台版本=${versions.length} 建发布任务=${scheduled}`
         );
       } catch (e) {
         failed++;

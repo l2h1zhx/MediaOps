@@ -169,7 +169,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 ---
 
-## 表 3：`sources`（采集数据源）
+## 表 3：`sources`（采集配置）
 
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
