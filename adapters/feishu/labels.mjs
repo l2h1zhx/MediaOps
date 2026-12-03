@@ -27,6 +27,17 @@ export const PLATFORM_CN = {
   zhihu: '知乎',
   baidu: '百度',
   toutiao: '头条',
+  // 「采集配置」表里平台列存的是英文 key，和上面 xhs 那套写法不一致
+  // （xhs vs xiaohongshu、wechat-mp vs wechat），两边都要能翻，
+  // 否则 RSS 源采集出来的平台会写成英文，看板又裂成两列。
+  xiaohongshu: '小红书',
+  wechat: '公众号',
+  // 资讯站类来源统一归到「知识站」：热点库平台选项里已有这个中文值，
+  // 不必为每个 RSS 源新增一个空选项（用户明确反对看板出现零数据的列）。
+  // 具体哪一家在 trends 的 source_id / 来源字段里区分。
+  hackernews: '知识站',
+  reddit: '知识站',
+  rss: '知识站',
 };
 
 /** 中文显示名 → 平台 key（反向） */

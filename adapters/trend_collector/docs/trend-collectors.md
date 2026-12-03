@@ -108,6 +108,7 @@ python -X utf8 examples/trends/http_service.py --port 8766
 - URL 仅允许 HTTP(S)，不能包含 `user:password@host`。鉴权使用 `headers`，凭据建议保存在 `.env` 或环境变量，通过 `${NAME}` 引用。
 - HTTP 3xx 重定向视为失败，不会跟随跳转或把鉴权头转发到其他地址；配置最终服务地址。
 - 支持内网和 localhost；默认绕过 localhost 代理。请求遵循 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，没有对应代理时使用 `MEDIAOPS_PROXY`。HTTP 源也可通过自己的 `env` 设置覆盖代理变量。
+- **MediaOps 调度器调用时**：worker 进程不带代理变量，`services/trend-service` 会自动读系统代理（macOS `scutil --proxy`，即 Clash 里开的那个端口）填进这里的 `environment`。所以采集能不能出国取决于**系统代理是否开着**，不是取决于服务自己的配置。
 - 本地示例可用 `DEMO_TREND_TOKEN` 开启 Bearer 鉴权；随后配置 `Authorization: Bearer ${DEMO_TREND_TOKEN}`。示例仅用于开发验证，生产服务的部署与访问控制由服务维护者负责。
 
 ### 直接订阅 RSS / Atom

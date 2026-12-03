@@ -22,6 +22,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { list, get, update, create, upsertByKey, batchCreate, batchUpdate, F, where, encSelect, encNumber, encDatetime, fmtDateTime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
+import { collectorProxyEnv } from '../../adapters/net/system-proxy.mjs';
+import { platformCN } from '../../adapters/feishu/labels.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -216,15 +218,18 @@ export class TrendService {
   /**
    * 调 Python worker 采集一个来源。
    * @param {object} sourceConfig 来源配置行（含 id/label/type/url/script/...）
-   * @param {string} builtinScript builtin.py 路径（内置平台用）
+   * @param {Record<string,string>} [proxyEnv] 采集子进程的代理变量（见 adapters/net/system-proxy.mjs）
    */
-  _collectViaWorker(sourceConfig) {
+  _collectViaWorker(sourceConfig, proxyEnv = {}) {
     // 内置平台：直接 python -m core.builtin <sourceId>（模块方式，绕开脚本相对 import）
     if (sourceConfig.script === '__builtin__') {
       return new Promise((resolve) => {
         const child = spawn(PYTHON, ['-X', 'utf8', '-m', BUILTIN_MODULE, sourceConfig.id], {
           cwd: TREND_COLLECTOR_DIR,
           stdio: ['pipe', 'pipe', 'pipe'],
+          // 内置平台走国内公开接口，不需要节点；但代理变量照样下发 ——
+          // no_proxy 里已经排除了内网，多发无害，少发才会出现「本机能通、worker 不通」
+          env: { ...process.env, ...proxyEnv },
         });
         let out = '';
         let err = '';
@@ -277,11 +282,15 @@ export class TrendService {
           python: sourceConfig.python || PYTHON,
           args: sourceConfig.args || [],
           url: sourceConfig.url || '',
+          // 来源级 env 覆盖（表里给某个源单独配代理时用）；最终以它为准
           env: sourceConfig.env || {},
           memory_mb: 256,
         },
       },
-      environment: {},
+      // 关键：把系统代理下发给 Python 子进程。
+      // 早先这里是 {}，导致 worker 里所有境外 RSS 都是直连 —— 本机 curl 通、
+      // 采集却全超时，看起来像「源坏了」，其实是子进程根本没有代理变量。
+      environment: proxyEnv,
     };
 
     return new Promise((resolve) => {
@@ -444,12 +453,19 @@ export class TrendService {
       src.args = [sourceId];
     }
 
-    const raw = await this._collectViaWorker(src);
+    // 系统代理每轮取一次（内部有 30 秒缓存）：境外 RSS 必须过节点才通。
+    // 内置平台（微博等）在国内，no_proxy 已排除内网，下发代理不影响它们。
+    const proxyEnv = await collectorProxyEnv();
+    const raw = await this._collectViaWorker(src, proxyEnv);
     if (!raw.ok) {
       throw new Error(`采集失败（${sourceId}）：${raw.error}${raw.stderr ? ' — ' + raw.stderr : ''}`);
     }
 
-    const platformLabel = isBuiltin ? src.label : src.label || src.id;
+    // 写进热点库「平台」列的值必须是**平台**，不是「来源名称」。
+    // 表里「来源名称」是给人看的（如 "Hacker News 首页"），「平台」才是看板的分组键。
+    // 早先用 src.label 当平台，同平台加两个源（YouTube 两个频道）就会在看板上
+    // 裂成两列各自为零散数据 —— 和之前中英文双份是同一类错。
+    const platformLabel = platformCN(src.platform || src.id) || src.label || src.id;
     const { created, updated } = await this._writeTrends(raw.payload, sourceId, platformLabel);
     return { created, updated, items: raw.payload?.items?.length || 0 };
   }
