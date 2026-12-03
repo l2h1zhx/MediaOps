@@ -11,7 +11,16 @@ import { TABLE_KEYS } from '../../adapters/feishu/schema.mjs';
 
 export default {
   name: 'health-check',
-  cron: '*/5 * * * *',
+  // 每小时一次，不再每 5 分钟。
+  //
+  // 原来 5 分钟一轮、每轮读 10 张表：单轮均 17.4 秒（最坏 149 秒），
+  // 一天 288 轮 ≈ 84 分钟纯开销，全都是为了一张「表还在不在」的确认。
+  // 飞书授权过期是 7 天一次的事件、表被删是零次事件，5 分钟查一遍
+  // 毫无收益，只是把 Mac 的时间花在 ping 飞书上。
+  //
+  // 真正需要秒级发现的故障（任务失败、队列堆积）由各自 job 的失败日志
+  // 和 worker-ctl 承担，不靠这个自检。这里退回「每小时体检」的定位。
+  cron: '17 * * * *',
   priority: 10,
   maxAttempts: 1,
 
@@ -31,8 +40,13 @@ export default {
     const missing = TABLE_KEYS.filter((k) => !tables[k]);
     if (missing.length) problems.push(`config.json 缺 table_id：${missing.join(', ')}`);
 
+    // 只探 3 张：一张核心业务表（topics）、一张空表可能存在的表（sources）、
+    // 一张高频写的表（trends）。10 张全读没有必要 —— table_id 缺失已经由上面
+    // 的 missing 检查覆盖，而「表存在但读不到」几乎只可能是授权/权限问题，
+    // 授权挂了第一张就会报。用 3 次往返换掉 10 次，单轮从 17 秒降到 5 秒左右。
+    const PROBE = ['topics', 'sources', 'trends'];
     const unreadable = [];
-    for (const key of TABLE_KEYS) {
+    for (const key of PROBE) {
       if (!tables[key]) continue;
       try {
         await list(key, { limit: 1 });

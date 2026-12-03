@@ -223,6 +223,32 @@ export class Queue {
     this.stmt.dropRuns.run(id);
     return this.stmt.drop.run(id).changes > 0;
   }
+
+  /**
+   * 清理过期的已完成任务。
+   *
+   * 为什么需要：done 状态的任务永不清理 —— 每次调度都插一行，一天 1488 行，
+   * 一个月 4.5 万行。实测跑了几天已经 1846 条 done / 1849 条 runs，
+   * queue.db 涨到 1MB、WAL 1.3MB。这些是执行日志不是业务资产，
+   * 留 7 天足够排查「昨天那个任务到底跑没跑」，再往前没有任何用途。
+   *
+   * 只删 done 和 failed。pending / running 一律不动 —— running 可能正在跑，
+   * failed 要留给 retry 命令重试。
+   *
+   * @param {number} keepDays 保留天数，默认 7
+   * @returns {{tasks:number, runs:number}} 实际删除条数
+   */
+  prune(keepDays = 7) {
+    const cutoff = new Date(Date.now() - keepDays * 86400 * 1000).toISOString();
+    // 先删 runs（外键指向 tasks），再删 tasks，顺序不能反
+    const runs = this.db
+      .prepare(`DELETE FROM runs WHERE task_id IN (SELECT id FROM tasks WHERE status = 'done' AND updated_at < ?)`)
+      .run(cutoff).changes;
+    const tasks = this.db
+      .prepare(`DELETE FROM tasks WHERE status = 'done' AND updated_at < ?`)
+      .run(cutoff).changes;
+    return { tasks, runs };
+  }
 }
 
 function safeParse(s) {

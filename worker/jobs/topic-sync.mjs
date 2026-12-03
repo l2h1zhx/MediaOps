@@ -15,7 +15,7 @@
  *         decision 还是 待决策 的（人还没拍板，不动）。
  */
 
-import { list, update, encSelect } from '../../adapters/feishu/records.mjs';
+import { list, update, encSelect, F, where } from '../../adapters/feishu/records.mjs';
 
 /** 哪些 status 允许被 decision 覆盖 */
 const OVERWRITABLE = ['待拍板', '待确认'];
@@ -35,7 +35,18 @@ export default {
 
   async run(ctx) {
     const { log } = ctx;
-    const topics = await list('topics', { limit: 500 });
+    // 只捞「决策已拍板但状态没跟上」的那些，不再全表 500 条。
+    //
+    // 表里 155 条待拍板里绝大多数 decision 还是「待决策」，它们每轮都会
+    // 拉回来、遍历、判定、丢弃 —— 一天 288 轮 × 500 条全是白读。
+    // 服务端按 decision ∈ {通过, 放弃} 筛，返回的就是真正要处理的十几条。
+    // 用 != 待决策 而不是 or(通过, 放弃)：records.mjs 的 F 只提供 eq/ne/has，
+    // 没有 or 组合子。!= 待决策 正好覆盖「已拍板」两种值，空值记录也会被捞回来，
+    // 但它们 want 为 undefined 直接 continue，无害。
+    const topics = await list('topics', {
+      filter: where(F.ne('decision', encSelect('待决策'))),
+      all: true,
+    });
 
     const changed = [];
     const skipped = [];

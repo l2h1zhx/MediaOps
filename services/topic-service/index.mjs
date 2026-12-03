@@ -170,7 +170,7 @@ export class TopicService {
     const { limit = 20, accountId = '', minScore = 7, dryRun = false, budgetMs = 480000 } = opts;
     const startedAt = Date.now();
     const trends = await this.getNewTrends(limit);
-    if (!trends.length) return { evaluated: 0, created: 0, skipped: 0, topics: [], note: '没有新采集的热点' };
+    if (!trends.length) return { evaluated: 0, fetched: 0, created: 0, skipped: 0, topics: [], note: '没有新采集的热点' };
 
     const styles = await this.getStyles();
     const style = accountId ? styles.find((s) => s.account_id === accountId) : styles[0];
