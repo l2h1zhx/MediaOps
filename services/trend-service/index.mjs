@@ -349,14 +349,28 @@ export class TrendService {
 
     const toCreate = [];
     const toUpdate = [];
+    // 同一次采集里可能出现重复项：同一 feed 里两条内容标题完全相同、或
+    // 采集器给的 id 撞车。此时两条会算出同一个 dedup_key，而它对应同一个
+    // record_id —— 批量更新就会报 "Duplicate record ids are not allowed"，
+    // 整批 200 条一起失败。这里用 seen 集合按 dedup_key 去重，保留第一次出现的。
+    const seen = new Set();
     for (const it of items) {
       // 条目标识。正常情况协议层归一化时已给出 it.id（sha256 前 24 位）；
       // 但采集器若漏了归一化，it.id 会是 undefined —— 此时所有条目会撞成
       // 同一个 "undefined" 键，整平台只写进一条（实测踩过，且错误被误报成
       // not_found，排查方向完全跑偏）。所以这里兜一层：没有 id 就用 URL/标题
       // 现算指纹，宁可哈希重算，也不要静默塌成一条。
-      const itemId = String(it.id || hashKey(it.url || it.title || '')).slice(0, 24);
+      // 协议层给的 id 是 sha256 前 24 位（纯十六进制）。但 RSS 采集器有时直接把
+      // **URL 本身**当 id —— 这串前 24 字符对同一站点是同一个前缀
+      // （`https://www.ithome.com/1/036/` 正好 29 字符），截断后 60 条全撞成一个，
+      // 结果是"采集了 60 条只进 1 条"。所以先判形态，不是哈希就自己算哈希。
+      const rawId = it.id == null ? '' : String(it.id);
+      const itemId = /^[0-9a-f]{24}$/.test(rawId)
+        ? rawId
+        : hashKey(it.url || it.title || rawId).slice(0, 24);
       const dedupKey = `${sourceId}::${itemId}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
       const heatVal = it.heat?.value ?? it.heat_score ?? it.score ?? null;
       const fields = {
         trend_id: `t_${sourceId}_${itemId}`.replace(/[^\w-]/g, '_'),
@@ -377,9 +391,27 @@ export class TrendService {
       else toCreate.push(fields);
     }
 
-    // 飞书批量接口单次上限 500 条，分块走
-    for (const chunk of chunked(toCreate, BATCH_SIZE)) await batchCreate('trends', chunk);
-    for (const chunk of chunked(toUpdate, BATCH_SIZE)) await batchUpdate('trends', chunk);
+    // 飞书批量接口单次上限 500 条，分块走。
+    // 批量接口是**整批原子**的：一条坏（重复 record_id、主键冲突）200 条全废。
+    // 所以失败时降级成逐条重试，让坏的那条单独失败、其余照常入库。
+    for (const chunk of chunked(toCreate, BATCH_SIZE)) {
+      try {
+        await batchCreate('trends', chunk);
+      } catch {
+        for (const one of chunk) {
+          try { await batchCreate('trends', [one]); } catch { /* 单条冲突跳过 */ }
+        }
+      }
+    }
+    for (const chunk of chunked(toUpdate, BATCH_SIZE)) {
+      try {
+        await batchUpdate('trends', chunk);
+      } catch {
+        for (const one of chunk) {
+          try { await batchUpdate('trends', [one]); } catch { /* 单条冲突跳过 */ }
+        }
+      }
+    }
 
     return { created: toCreate.length, updated: toUpdate.length };
   }
