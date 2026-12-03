@@ -79,7 +79,7 @@ export const CALENDAR_STATUS = [
   '失败',
 ];
 
-/** 采集数据源可选平台 */
+/** 采集配置可选平台 */
 export const SOURCE_PLATFORM_OPTIONS = [
   'weibo',
   'douyin',
@@ -150,7 +150,7 @@ export const TABLES = {
   },
 
   sources: {
-    cn: '采集数据源',
+    cn: '采集配置',
     primary: 'source_id',
     fields: [
       { name: 'source_id', type: T.TEXT, core: true },
@@ -206,7 +206,7 @@ export const TABLES = {
       { name: 'priority', type: T.SELECT, options: ['高', '中', '低'], core: true },
       { name: 'owner', type: T.USER, core: false },
       { name: 'decision', type: T.SELECT, options: ['待决策', '通过', '放弃'], core: true },
-      { name: 'status', type: T.SELECT, options: ['待分析', '待确认', '已通过', '已放弃', '创作中', '已完成'], core: true },
+      { name: 'status', type: T.SELECT, options: ['待拍板', '待确认', '已通过', '已放弃', '创作中', '已完成'], core: true },
       { name: 'created_at', type: T.DATETIME, core: true },
     ],
   },

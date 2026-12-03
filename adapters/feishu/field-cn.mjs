@@ -13,7 +13,7 @@
 export const TABLE_CN = {
   accounts: '账号管理',
   account_styles: '账号风格库',
-  sources: '采集数据源',
+  sources: '采集配置',
   trends: '热点库',
   topics: '选题库',
   contents: '内容资产库',
@@ -71,7 +71,7 @@ const EXACT = {
   color_palette: '配色方案', cover_style: '封面风格', image_prompt_template: '图片提示词模板',
   preferred_words: '偏好用词', forbidden_words: '禁用词', compliance_rules: '合规规则',
   reference_content: '参考内容', prompt_version: '提示词版本',
-  // 采集数据源
+  // 采集配置
   source_id: '来源编号', source_name: '来源名称', source_type: '来源类型',
   keywords: '关键词', collector_path: '采集器路径', enabled: '是否启用',
   refresh_interval: '刷新间隔', last_collected_at: '最近采集时间', last_status: '最近状态',

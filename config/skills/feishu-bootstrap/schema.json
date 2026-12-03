@@ -280,7 +280,7 @@
     },
     {
       "key": "sources",
-      "name_cn": "采集数据源",
+      "name_cn": "采集配置",
       "primary_field": "source_id",
       "fields": [
         {

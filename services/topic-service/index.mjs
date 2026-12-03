@@ -92,7 +92,7 @@ export class TopicService {
    *
    * @param {object} opts
    *   { title?: string  只检查单个标题
-   *     topics?: array  只检查给定选题数组（默认检查全部 topics 表里的待分析选题）
+   *     topics?: array  只检查给定选题数组（默认检查全部 topics 表里的待拍板选题）
    *     threshold?: number  相似度阈值 0-1，默认 0.5
    *     limit?: number }
    * @returns {Promise<object>} { checked, exact, similar, safe }
@@ -278,7 +278,7 @@ export class TopicService {
         risk_score: encNumber(scores['合规风险'] || 0),
         priority: encSelect(total >= 8 ? '高' : total >= 6 ? '中' : '低'),
         decision: encSelect('待决策'),   // AI 只建议，人工确认
-        status: encSelect('待分析'),
+        status: encSelect('待拍板'),
         created_at: encDatetime(new Date()),
       };
 
@@ -338,7 +338,7 @@ export class TopicService {
           topic_angle: JSON.stringify({ 支柱: item['支柱'], 格式: item['格式'], 蓝海程度: item['蓝海程度'], 理由: item['理由'], 来源: '内容矩阵' }),
           priority: encSelect(item['蓝海程度'] === '高' ? '高' : '中'),
           decision: encSelect('待决策'),
-          status: encSelect('待分析'),
+          status: encSelect('待拍板'),
           created_at: encDatetime(new Date()),
         });
       }
@@ -391,7 +391,7 @@ export class TopicService {
         topic_title: `竞品与缺口分析（${new Date().toLocaleDateString('zh-CN')}）`,
         topic_angle: JSON.stringify(parsed),
         decision: encSelect('待决策'),
-        status: encSelect('待分析'),
+        status: encSelect('待拍板'),
         priority: encSelect('中'),
         created_at: encDatetime(new Date()),
       });
