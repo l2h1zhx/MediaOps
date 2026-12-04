@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TABLES, TABLE_KEYS, VIEWS, DASHBOARDS } from '../adapters/feishu/schema.mjs';
+import { fieldCN } from '../adapters/feishu/field-cn.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGV = process.argv.slice(2);
@@ -93,7 +94,26 @@ function build() {
       name: v.name,
       type: v.type,
       ...(v.calendarField ? { calendar_field: v.calendarField } : {}),
+      // 日历/gantt 的起止区间。不写这个，calendar 视图建出来是空的时间轴
+      ...(v.timebar
+        ? {
+            timebar: {
+              start: fieldCN(v.timebar.start),
+              end: fieldCN(v.timebar.end),
+              title: fieldCN(v.timebar.title),
+            },
+          }
+        : {}),
       ...(v.groupField ? { group_by_field: v.groupField } : {}),
+      // 视图筛选（字段名转中文，值保持原样 —— 值是选项中文名，不能翻）
+      ...(v.filter
+        ? {
+            filter: {
+              logic: v.filter.logic || 'and',
+              conditions: v.filter.conditions.map(([f, op, val]) => [fieldCN(f), op, val]),
+            },
+          }
+        : {}),
     })),
   }));
 

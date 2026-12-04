@@ -419,8 +419,30 @@ async function main() {
       );
       if (r && r.ok === false) {
         warn(`视图「${vd.name}」创建失败：${(r.error?.message || '').slice(0, 80)}`);
-      } else {
-        createdViews++;
+        continue;
+      }
+      createdViews++;
+
+      // calendar / gantt 必须补 timebar，否则建出来是空时间轴。
+      // 注意：+view-create 不支持直接带 timebar，必须建完再 set。
+      if (vd.timebar) {
+        const vid = r?.data?.views?.[0]?.id || r?.views?.[0]?.id;
+        if (!vid) {
+          warn(`视图「${vd.name}」拿不到 view_id，timebar 未设置`);
+        } else {
+          const tp = writeTmp(`timebar-${key}-${vd.name}.json`, {
+            start_time: fieldCN(vd.timebar.start),
+            end_time: fieldCN(vd.timebar.end),
+            title: fieldCN(vd.timebar.title),
+          });
+          const tr = await lark(
+            ['base', '+view-set-timebar', '--base-token', baseToken, '--table-id', tid, '--view-id', vid, '--json', `@${tp}`],
+            { allowFail: true }
+          );
+          if (tr && tr.ok === false) {
+            warn(`视图「${vd.name}」timebar 设置失败：${(tr.error?.message || '').slice(0, 80)}`);
+          }
+        }
       }
     }
   }

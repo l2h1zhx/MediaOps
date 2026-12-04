@@ -408,12 +408,37 @@ export function toLarkField(def) {
  * kanban 视图需要指定分组字段。
  */
 export const VIEWS = {
-  // 日历只留 3 个：一个全量表 + 两个真分组看板。
-  // 原先还有 月度/本周日历、今日待办、我的任务、待审核内容、等待人工发布、
-  // 已发布内容、延期任务 共 8 个，实测全部 filter=null、条数等于全表 ——
-  // 名字各异、内容相同的空壳，数据一多就全变「什么都显示」。
-  // 需要按状态看，用「按平台看板」切分组字段即可，不用另建视图。
+  // 发布日历共 6 个视图：1 全量表 + 3 分组看板 + 2 日历。
+  //
+  // ⚠ 日历视图的 filter 天然是 null —— 它靠 timebar（起止日期）在时间轴上摆记录，
+  //   不是靠筛选记录集合。**不能用 filter 是否为 null 判断它是不是空壳**
+  //   （这里踩过：把两个日历当空壳删了，实际它们是发布排期的主力视图）。
+  //
+  // 原「今日待办 / 我的任务 / 待审核内容 / 等待人工发布 / 已发布内容 / 延期任务」
+  // 6 个 grid 视图确实是空壳（filter=null 且无 timebar，条数等于全表），已删。
   content_calendar: [
+    // 月度排期：按「开始时间 → 截止时间」看整月的任务负载
+    {
+      name: '月度发布日历',
+      type: 'calendar',
+      timebar: { start: 'start_at', end: 'due_at', title: 'task_title' },
+    },
+    // 本周排期：按「开始时间 → 定时时间」看这周要发什么、几点发。
+    // 筛掉已发布/已完成/失败的，它只回答「接下来要发什么」——
+    // 否则和月度日历看到的完全一样，两个视图就没有分工意义了。
+    {
+      name: '本周发布日历',
+      type: 'calendar',
+      timebar: { start: 'start_at', end: 'scheduled_at', title: 'task_title' },
+      filter: {
+        logic: 'and',
+        conditions: [
+          ['status', 'isNot', '已发布'],
+          ['status', 'isNot', '已完成'],
+          ['status', 'isNot', '失败'],
+        ],
+      },
+    },
     { name: '按平台看板', type: 'kanban', groupField: 'platform' },
     // 看板只能按**单选**字段分组；账号编号是纯文本，飞书直接拒（code 800010526）。
     // 所以这里按优先级分，不要写 groupField: 'account_id'。
