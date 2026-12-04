@@ -18,7 +18,11 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const listOnly = args.includes('--list');
 const dryRun = args.includes('--dry-run');
 const dueAll = args.includes('--due');
-const taskId = args.find((a) => !a.startsWith('-'));
+const force = args.includes('--force');
+const only = opt('--only');
+// --only 的值不是 task_id：先把它从候选里剔除，否则 `--only xhs <task_id>` 会认错任务
+const VALUE_FLAGS = new Set(['--only']);
+const taskId = args.find((a, i) => !a.startsWith('-') && !VALUE_FLAGS.has(args[i - 1]));
 
 async function main() {
   const ps = createPublishService();
@@ -54,9 +58,10 @@ async function main() {
     const id = task.task_id || task._record_id;
     console.log(`\n=== 任务 ${id}（${task.platform}）===`);
     try {
-      const result = await ps.publishTask(task, { dryRun });
+      const result = await ps.publishTask(task, { dryRun, force, only });
       console.log('结果:', JSON.stringify(result, null, 2));
-      if (!dryRun) {
+      // skipped 不是一次发布：不要写回，否则把「等待人工确认」刷成「准备中」
+      if (!dryRun && result.stage !== 'skipped') {
         const synced = await ps.syncResult(task, result);
         console.log('已写回飞书:', synced.publishId, '| 状态:', synced.publish_status);
       }

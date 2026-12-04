@@ -88,7 +88,6 @@ const EXACT = {
   content_id: '内容编号', content_title: '内容标题',
   content_type: '内容类型', platform_title: '平台标题', platform_body: '平台正文',
   hashtags: '话题标签', cover_file_token: '封面文件标识', image_file_tokens: '图片文件标识',
-  preview_images: '配图附件',
   version: '版本', model_provider: '模型提供方', model_name: '模型名称',
   review_status: '审核状态',
   // 发布日历

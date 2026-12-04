@@ -52,24 +52,6 @@ export function renderSet(input, opts) {
   var files = [];
   if (!opts.dryRun) fs.mkdirSync(outDir, { recursive: true });
 
-  // 同一套图重渲染时页数可能变少（比如 4 张变 3 张），旧图不清会在目录里留下
-  // 已不存在的页码，后面按目录扫配图就会多传一张废图。所以先删同 contentId 的旧 SVG/PNG。
-  if (!opts.dryRun) {
-    var prefix = fileNameFor(contentId, sizeKey, themeKey, day, 0).replace(/_0*\d+\.[a-z]+$/i, '');
-    try {
-      fs.readdirSync(outDir).forEach(function (f) {
-        if (f.indexOf(prefix) === 0 && /\.(svg|png)$/i.test(f)) fs.unlinkSync(path.join(outDir, f));
-      });
-      var pdir = path.join(outDir, 'png');
-      if (fs.existsSync(pdir)) {
-        var pp = path.basename(prefix);
-        fs.readdirSync(pdir).forEach(function (f) {
-          if (f.indexOf(pp) === 0 && /\.png$/i.test(f)) fs.unlinkSync(path.join(pdir, f));
-        });
-      }
-    } catch { /* 清不掉不影响出图，最坏多一张由调用方兜 */ }
-  }
-
   var pages = [];
   for (var i = 0; i < planned.pages.length; i++) {
     var page = planned.pages[i];
@@ -79,6 +61,30 @@ export function renderSet(input, opts) {
     if (!opts.dryRun) fs.writeFileSync(full, svg, 'utf8');
     pages.push({ page: page, svg: svg, file: full, name: name });
     files.push(full);
+  }
+
+  // 同一套图重渲染时页数可能变少（4 张 → 3 张），多余页码要清掉，
+  // 否则后面按目录扫配图会多传废图。
+  // ⚠️ 必须**渲染完之后**再清，不能清在渲染前 —— 清在前会把自己刚写的也删掉，
+  // 目录直接变空（踩过一次，png 全没了）。
+  if (!opts.dryRun) {
+    var prefix = fileNameFor(contentId, sizeKey, themeKey, day, 0).replace(/_0*\d+\.[a-z]+$/i, '');
+    var keep = {};
+    files.forEach(function (f) { keep[path.basename(f)] = 1; });
+    var pp = path.basename(prefix);
+    try {
+      fs.readdirSync(outDir).forEach(function (f) {
+        if (f.indexOf(prefix) === 0 && /\.(svg|png)$/i.test(f) && !keep[f]) fs.unlinkSync(path.join(outDir, f));
+      });
+      var pdir = path.join(outDir, 'png');
+      if (fs.existsSync(pdir)) {
+        fs.readdirSync(pdir).forEach(function (f) {
+          // PNG 比 SVG 多一层 png/ 目录，按同名匹配保留
+          var svgName = f.replace(/\.png$/i, '.svg');
+          if (f.indexOf(pp) === 0 && /\.png$/i.test(f) && !keep[svgName]) fs.unlinkSync(path.join(pdir, f));
+        });
+      }
+    } catch { /* 清不掉不影响出图 */ }
   }
 
   return { pages: pages, files: files, plan: planned, summary: summarize(planned), outDir: outDir };
@@ -123,24 +129,50 @@ export function renderCovers(input, opts) {
 /**
  * 一整套的引用：封面单字段只放第 1 张，多图字段放全部（含封面）。
  * 平台侧按顺序读多图字段；封面字段是为首页/卡片流单独取的。
+ *
+ * ⚠️ 存的是**飞书云盘链接**，不是本地路径（这是既定规则，别改成 local:）：
+ *   - 图统一放云空间「MediaOps 配图」文件夹（config.feishu.assets_folder_token）
+ *   - 表格里存链接 → 点开就能预览/下载，团队所有人都看得到
+ *   - 放本地路径只有本机能看，别人一律打不开
+ *   - 发布时 publish-service._resolveCover 走 http 分支把图拉回工程目录
+ *
+ * 这里只算「本地待上传的 PNG 路径」，真正上传由 uploadRefs() 做。
+ * 保持同步函数签名是为了不破坏既有调用方。
  */
-export function refsOf(result) {
+export function localPngOf(result) {
   var all = result.files;
-  // ⚠️ 必须写 `local:` 前缀，否则 publish-service 的 _resolveCover 认不出来，
-  // 会落到最后的 else 分支误判成「是飞书 token，需手动导出封面」，
-  // 于是发布停在「找不到编辑封面」。
-  // 优先用 PNG（平台要的是位图，SVG 传上去部分平台不认）。
-  var toRef = function (p) {
+  var toPng = function (p) {
     if (!p) return '';
     var png = p.replace(/\.svg$/i, '.png');
-    var pngFull = path.join(path.dirname(p), 'png', path.basename(png));
-    var use = fs.existsSync(pngFull) ? pngFull : (fs.existsSync(png) ? png : p);
-    return 'local:' + use;
+    var inPng = path.join(path.dirname(p), 'png', path.basename(png));
+    if (fs.existsSync(inPng)) return inPng;
+    if (fs.existsSync(png)) return png;
+    return p;
   };
-  return {
-    cover: toRef(all[0]),
-    images: all.map(toRef).join(','),
-  };
+  var pngs = all.map(toPng).filter(Boolean);
+  return { cover: pngs[0] || '', images: pngs };
+}
+
+/**
+ * 把一套图上传到飞书「MediaOps 配图」并设成组织内可读，返回可写进表的链接。
+ * 与 image-service 的上传口径保持一致（同一文件夹、同一权限、同样清本地临时文件）。
+ *
+ * @returns {{cover:string, images:string[], urls:string[]}}
+ */
+export async function uploadRefs(result, opts = {}) {
+  var { cover, images } = localPngOf(result);
+  if (!images.length) return { cover: '', images: [], urls: [] };
+
+  var { uploadImageToFeishu } = await import('./preview.mjs');
+  var urls = [];
+  for (var i = 0; i < images.length; i++) {
+    var idx = String(i + 1).padStart(2, '0');
+    var base = path.basename(images[i]).replace(/\.png$/i, '');
+    // 命名规则：内容ID_平台_尺寸_日期.png，这里在原名后加页码，保证排序稳定
+    var r = await uploadImageToFeishu(images[i], { suffix: '_' + idx, deleteLocal: opts.deleteLocal !== false });
+    urls.push(r.url);
+  }
+  return { cover: urls[0] || '', images: urls, urls: urls, raw: images };
 }
 
 export { plan, summarize, renderPage, SIZES, THEMES };

@@ -263,10 +263,6 @@ export const TABLES = {
       { name: 'hashtags', type: T.SELECT, multiple: true, core: false },
       { name: 'cover_file_token', type: T.TEXT, core: false },
       { name: 'image_file_tokens', type: T.TEXT, core: false },
-      // 配图附件：纯展示字段，发布链路不读。
-      // 作用是人能在多维表格里直接看成图、下载，不用去本机翻 local/cards/。
-      // 与 cover_file_token / image_file_tokens（图源引用，给发布用的）分工不同，别合并。
-      { name: 'preview_images', type: T.ATTACHMENT, core: false },
       { name: 'version', type: T.NUMBER, core: true },
       { name: 'model_provider', type: T.TEXT, core: false },
       { name: 'model_name', type: T.TEXT, core: false },

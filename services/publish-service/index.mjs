@@ -29,6 +29,10 @@ import { platformCN, platformKey } from '../../adapters/feishu/labels.mjs';
 import { loadMatrix, staggeredAt, stepFor } from './stagger.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// lark-cli 路径：飞书云盘图片下载要走 OAuth 身份，不能裸 fetch
+const LARK = process.env.LARK_CLI
+  || '/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli';
 const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
 
 const HUB = path.join(ROOT, 'adapters', 'publisher', 'core', 'hub.mjs');
@@ -188,6 +192,7 @@ export class PublishService {
 
     return {
       dir, publishJson, md, coverInfo, makeOut, makeError,
+      contentId: task.content_id,
       // schedule.changed = 错峰真的改动了时间（调用方据此决定要不要回写日历）
       schedule: sched.at
         ? { at: sched.at, shifted: sched.shifted, step: sched.step, changed: sched.shifted > 0 }
@@ -238,11 +243,43 @@ export class PublishService {
     const title = content.platform_title || content.content_title || '';
     const body = content.platform_body || '';
     const tags = (content.hashtags || []).map(String);
+
+    // ⚠️ 兜底绝不能覆盖已存在的 publish.json。
+    // 踩过的坑：make-publish 只因「定时不足 2 小时」校验失败（退出码非 0），
+    // 这份残缺 fallback 就把内容正确的 publish.json 覆盖掉了
+    //（丢掉 version / video / covers），于是下一次发布报
+    // 「不认识的 version：undefined / 缺少 video」，看着像代码坏了，其实是被自己踩了。
+    const p = path.join(dir, 'publish.json');
+    if (fs.existsSync(p)) {
+      try {
+        const old = JSON.parse(fs.readFileSync(p, 'utf8'));
+        if (old && old.version === 1 && old.video) {
+          return { path: p, pj: old, kept: true };
+        }
+      } catch { /* 坏的才重写 */ }
+    }
+
+    // 工程目录里如果已经有成片，兜底也要带上 video，否则插件一定拒收
+    let video = null;
+    for (const n of ['成片.mp4', 'video.mp4']) {
+      if (fs.existsSync(path.join(dir, n))) { video = n; break; }
+    }
+    // 封面同理：扫 封面/ 目录按平台比例取名
+    const covers = {};
+    const coverDir = path.join(dir, '封面');
+    const want = this._coverNameFor(platform);
+    if (fs.existsSync(path.join(coverDir, want))) {
+      covers[COVER_RATIO[platform] || '3x4'] = '封面/' + want;
+    }
+
     const pj = {
+      version: 1,
       id: content.content_id,
       episode: 0,
       name: title,
       dir,
+      ...(video ? { video } : {}),
+      ...(Object.keys(covers).length ? { covers } : {}),
       schedule: schedule || null,
       platforms: {},
     };
@@ -263,7 +300,6 @@ export class PublishService {
     } else if (platform === 'zsz') {
       pj.platforms.zsz = { covers: [], title, content: body };
     }
-    const p = path.join(dir, 'publish.json');
     fs.writeFileSync(p, JSON.stringify(pj, null, 2) + '\n', 'utf8');
     return { path: p, pj };
   }
@@ -352,8 +388,118 @@ export class PublishService {
     return { status: src ? 'local' : (buf ? 'downloaded' : 'none'), path: target, name: path.basename(target), ratioWarn };
   }
 
-  // ---------- 执行发布 ----------
+  /**
+   * 小红书图文通道。有图就返回结果对象；没图返回 null 让调用方回落视频通道。
+   *
+   * 图片从 contents.image_file_tokens 取（飞书云盘链接，逗号分隔），
+   * 缺链接时退回 cover_file_token 单张。
+   *
+   * @param {object} prepared prepareProject 的返回
+   * @param {object} opts { dryRun }
+   * @returns {Promise<object|null>}
+   */
+  async _tryPublishXhsImage(prepared, opts = {}) {
+    const dir = prepared.dir;
+    const pj = prepared.publishJson || {};
+    const xhs = pj.platforms?.xhs;
+    if (!xhs) return null;
 
+    // 拼图源清单：多用图字段，没有就用封面
+    const content = await this.getContent(prepared.contentId).catch(() => null);
+    const tokens = String(
+      (content && (content.image_file_tokens || content.cover_file_token))
+      || '' 
+    ).split(',').map((s) => s.trim()).filter(Boolean);
+    if (!tokens.length) {
+      // 没有图 —— 小红书本来就只能发图或视频，交给视频通道
+      return null;
+    }
+
+    // 下载图片到工程目录 配图/
+    const imgDir = path.join(dir, '配图');
+    fs.mkdirSync(imgDir, { recursive: true });
+    const images = [];
+    for (const [ix, ref] of tokens.entries()) {
+      const out = path.join(imgDir, `img_${String(ix + 1).padStart(2, '0')}.png`);
+      if (fs.existsSync(out) && fs.statSync(out).size > 0) { images.push(out); continue; }
+      if (/^https?:\/\//i.test(ref)) {
+        const tokMatch = ref.match(/\/file\/([A-Za-z0-9]+)/);
+        // 飞书云盘链接必须走 lark-cli 下载（需要 OAuth 身份），不能裸 fetch
+        if (tokMatch) {
+          try {
+            execFileSync(LARK, ['drive', '+download', '--file-token', tokMatch[1], '--output', out, '--overwrite'], { stdio: 'pipe' });
+          } catch (e) { /* 下面统一判空 */ }
+        } else {
+          try {
+            const res = await fetch(ref);
+            if (res.ok) fs.writeFileSync(out, Buffer.from(await res.arrayBuffer()));
+          } catch (e) { /* 下面统一判空 */ }
+        }
+      } else if (ref.startsWith('local:')) {
+        const src = ref.slice(6);
+        if (fs.existsSync(src)) fs.copyFileSync(src, out);
+      } else {
+        try {
+          execFileSync(LARK, ['drive', '+download', '--file-token', ref, '--output', out, '--overwrite'], { stdio: 'pipe' });
+        } catch (e) { /* 下面统一判空 */ }
+      }
+      if (fs.existsSync(out) && fs.statSync(out).size > 0) images.push(out);
+    }
+
+    if (!images.length) {
+      return {
+        taskId: pj.id, stage: 'blocked', dir,
+        reason: `小红书图文需要图片，但一张都没下下来（image_file_tokens=${tokens.length} 条）`,
+      };
+    }
+
+    if (opts.dryRun) {
+      return {
+        taskId: pj.id, stage: 'ready', dryRun: true, dir,
+        channel: 'xhs-image', images: images.length,
+        note: '图文通道校验完成（图片已就位），未碰 Chrome',
+      };
+    }
+
+    const { publishXhsImage } = await import('./xhs-image.mjs');
+    const scheduleAt = prepared.schedule?.at || null;
+    console.log(`[publish] 走小红书图文通道：${images.length} 张图`);
+
+    let r;
+    try {
+      r = await publishXhsImage({
+        images,
+        title: xhs.title || '',
+        body: xhs.body || '',
+        topics: xhs.topics || [],
+        // 注意：scheduleAt 是本地时间语义的 Date，fmtDateTime 直接出「2026-12-04 23:05」。
+        // 绝不能走 toISOString() —— 那会按 UTC 序列化，本地 23:05 变成 15:05，少 8 小时。
+        schedule: scheduleAt ? fmtDateTime(scheduleAt) : '',
+        log: (m) => console.log('  [图文]', m),
+      });
+    } catch (e) {
+      return {
+        taskId: pj.id, stage: 'failed', dir, channel: 'xhs-image',
+        error: String(e.message || e).slice(0, 800),
+        note: '图文通道出错',
+      };
+    }
+
+    return {
+      taskId: pj.id,
+      stage: r.stage === 'awaiting_user' ? 'awaiting_user' : r.ok ? 'prepared' : 'failed',
+      dir, channel: 'xhs-image',
+      images: images.length,
+      tabId: r.tabId,
+      hubOut: (r.logs || []).join('\n').slice(0, 2000),
+      error: r.error,
+      note: r.stage === 'awaiting_user'
+        ? '图文已填好（标题/正文/话题/定时），等待人工点发布（不自动确认）'
+        : undefined,
+    };
+  }
+
+  // ---------- 执行发布 ----------
   /**
    * 执行发布。
    * @param {object} task 日历任务
@@ -405,6 +551,15 @@ export class PublishService {
       };
     }
 
+    // 载体分流：小红书图文走独立通道。
+    // 插件的 xhs 适配器只有视频通道（url 硬编码 target=video，fillForm 只注入 ctx.video），
+    // 图文的正确页面是 target=image —— 走视频页会得到「检测到视频文件无视频流信息」
+    // → 「找不到编辑封面」。所以目标是 xhs 时先试图文通道，没图才回落视频。
+    if (!opts.only || opts.only === 'xhs') {
+      const routed = await this._tryPublishXhsImage(prepared, opts);
+      if (routed) return routed;
+    }
+
     // 真实发布前置检查：视频平台必须有成片，否则 hub 校验必失败且易误发空内容。
     // 不自动造黑屏假视频——那是欺骗用户和平台，明确告知缺什么让用户补。
     const videoPlatforms = ['douyin', 'bilibili', 'channels', 'xhs'];
@@ -420,6 +575,22 @@ export class PublishService {
         };
       }
     }
+
+    // 前置保险：清掉目标平台的残留标签页。
+    // 插件适配器不会重置页面状态 —— 上次失败的页面（如小红书停在「上传失败」error 态）
+    // 会让「编辑封面」按钮永远不出现，发布卡在「找不到编辑封面」。
+    // 插件会自动升级覆盖，改不了它，所以在我们这侧兜住。
+    let cleanNote = '';
+    try {
+      const { closeStaleTabs } = await import('./clean-tabs.mjs');
+      const c = await closeStaleTabs(targetPlatforms);
+      if (c.closed.length) cleanNote = `已清 ${c.closed.length} 个残留标签`;
+      else if (!c.ok) cleanNote = c.reason || '';
+    } catch (e) {
+      // 清理失败不阻断发布：最坏情况是退回「找不到编辑封面」，也要让它跑出真实报错
+      cleanNote = `清理标签出错（忽略）：${e.message}`;
+    }
+    if (cleanNote) console.log(`[publish] ${cleanNote}`);
 
     // 真实发布：调 hub run
     const args = [HUB, 'run', prepared.dir];
@@ -444,6 +615,7 @@ export class PublishService {
     const stage = awaiting ? 'awaiting_user' : hasPublished ? 'published' : 'prepared';
     return {
       taskId, stage, dir: prepared.dir, hubOut: out.slice(0, 2000),
+      cleanNote: cleanNote || undefined,
       note: awaiting ? '浏览器已填好表单，等待人工点发布（write_uncertain：不自动确认）' : undefined,
     };
   }

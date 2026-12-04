@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { list, where, F, update, encDatetime } from '../adapters/feishu/records.mjs';
 import { plan, summarize } from '../services/card/plan.mjs';
-import { renderSet, refsOf, CARD_DIR } from '../services/card/set.mjs';
+import { renderSet, localPngOf, CARD_DIR } from '../services/card/set.mjs';
 import { SIZES, THEMES } from '../services/card/index.mjs';
 import { toPng } from '../services/card/png.mjs';
 
@@ -142,32 +142,48 @@ async function main() {
     if (!content._record_id) {
       console.log('离线模式没有 _record_id，跳过 --write（只出图不写回）');
     } else {
-      const refs = refsOf(result);
-      const patch = { image_file_tokens: refs.images, updated_at: encDatetime(new Date()) };
-      if (coverSet) {
-        patch.cover_file_token = coverSet.covers.map((c) => c.ratio + ':local:' + c.pngPath).join(',');
-        console.log('已写回：image_file_tokens ' + result.files.length + ' 张；cover_file_token 含三比例（3x4/4x3/16x9）');
-      } else {
-        patch.cover_file_token = refs.cover;
-        console.log('已写回：image_file_tokens ' + result.files.length + ' 张；cover_file_token = 第 1 张');
-      }
-      await update('contents', content._record_id, patch);
+      // 既定规则：图上传到云空间「MediaOps 配图」，表里存**飞书链接**（点开可预览/下载，团队可见）。
+      // 不写本地路径 —— 本地路径只有本机打得开，同事看不到也下不了。
+      const { uploadSet } = await import('../services/card/preview.mjs');
+      const local = localPngOf(result);
+      const patch = { updated_at: encDatetime(new Date()) };
+      let up = { urls: [] };
 
-      // 顺手把 PNG 传成飞书附件，人能在多维表格里直接看图和下载。
-      // 这是**纯展示**用途：发布链路只读 cover_file_token / image_file_tokens，
-      // 不读这个附件字段，所以两者不会打架。
-      if (has('--png')) {
+      if (local.images.length) {
         try {
-          const { uploadPreview } = await import('../services/card/preview.mjs');
-          const n = await uploadPreview(content._record_id, path.join(result.outDir, 'png'));
-          console.log('配图附件：已上传 ' + n + ' 张到飞书（可在表格里直接预览）');
+          up = await uploadSet(local.images);
+          patch.image_file_tokens = up.urls.join(',');
+          patch.cover_file_token = up.urls[0] || '';
+          console.log('已上传云空间「MediaOps 配图」' + up.urls.length + ' 张（组织内可读）');
+          console.log('  cover_file_token = 第 1 张 ' + up.urls[0]);
         } catch (e) {
-          console.log('配图附件上传失败（不影响发布）：' + e.message.split('\n')[0]);
+          console.log('上传飞书失败：' + e.message.split('\n')[0]);
+          console.log('  回退为本地引用（仅本机可用，团队看不到）');
+          patch.image_file_tokens = local.images.join(',');
+          patch.cover_file_token = local.cover;
         }
       }
+
+      if (coverSet) {
+        // 三比例封面同样是上传拿链接，顺序固定 3x4 / 4x3 / 16x9
+        const covLocal = coverSet.covers.map((c) => c.pngPath).filter((p) => fs.existsSync(p));
+        if (covLocal.length) {
+          try {
+            const cu = await uploadSet(covLocal);
+            patch.cover_file_token = coverSet.covers
+              .map((c, i) => c.ratio + ':' + (cu.urls[i] || '')).filter((s) => !s.endsWith(':')).join(',');
+            console.log('已上传三比例封面：' + cu.urls.length + ' 张');
+          } catch (e) {
+            console.log('三比例封面上传失败：' + e.message.split('\n')[0]);
+            patch.cover_file_token = coverSet.covers.map((c) => c.ratio + ':local:' + c.pngPath).join(',');
+          }
+        }
+      }
+
+      await update('contents', content._record_id, patch);
     }
   } else {
-    console.log('未写回（加 --write 才写 cover_file_token / image_file_tokens）');
+    console.log('未写回（加 --write 才会上传飞书并写 cover_file_token / image_file_tokens）');
   }
 
   if (has('--open')) {
