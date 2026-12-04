@@ -5,7 +5,7 @@
 完成后你会得到：
 
 - 一个多维表格 Base「MediaOps 内容运营中心」
-- 10 张业务表、160 个字段、20 个视图、4 屏仪表盘
+- 10 张业务表、141 个字段、14 个视图、4 屏仪表盘
 - 自动填好的 `config/config.json`
 
 ---
@@ -98,8 +98,8 @@ node scripts/setup-feishu.mjs
 |------|--------|
 | 1 | 检查 `lark-cli` 与授权状态 |
 | 2 | 确定目标 Base（没有就新建，有就复用） |
-| 3 | 建 10 张表 + 160 个字段（含单选/多选选项） |
-| 4 | 建 20 个视图 |
+| 3 | 建 10 张表 + 141 个字段（含单选/多选选项） |
+| 4 | 建 14 个视图 |
 | 5 | 建 4 屏仪表盘 + 13 个图表卡片 |
 | 6 | 回填 `base_token` 和 10 个 `table_id` 到 `config/config.json` |
 | 7 | 汇总结果 |
@@ -123,7 +123,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 >
 > 想随时打印最新清单：`node scripts/setup-feishu.mjs --schema`
 
-共 **10 张表 / 160 个字段**，其中 **73 个必需**字段。字段类型用 lark-cli 的字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`。
+共 **10 张表 / 141 个字段**，其中 **72 个必需**字段。字段类型用 lark-cli 的字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`。
 
 ## 表 1：`accounts`（账号管理）
 
@@ -382,22 +382,16 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 ---
 
-# 视图设计（20 个，脚本自动建）
+# 视图设计（14 个，脚本自动建）
 
 定义在 `adapters/feishu/schema.mjs` 的 `VIEWS`。脚本用 `lark-cli base +view-create` 逐个创建，按名称去重。
 
 | 表 | 视图名 | 类型 | 说明 |
 |----|--------|------|------|
-| `content_calendar` | 月度发布日历 | 日历 | 按 `scheduled_at` |
-| | 本周发布日历 | 日历 | 按 `scheduled_at` |
-| | 今日待办 | 表格 | |
-| | 我的任务 | 表格 | |
-| | 待审核内容 | 表格 | |
-| | 等待人工发布 | 表格 | |
-| | 已发布内容 | 表格 | |
-| | 延期任务 | 表格 | |
+| `content_calendar` | 发布日历 | 日历 | `timebar` 起止都用 `scheduled_at`（单点＝发布时刻），筛掉已发布/已完成/失败 |
 | | 按平台看板 | 看板 | 分组 `platform` |
-| | 按账号看板 | 看板 | 分组 `account_id` |
+| | 按优先级看板 | 看板 | 分组 `priority`（账号编号是文本，看板不能按它分组） |
+| | 按状态看板 | 看板 | 分组 `status` |
 | `topics` | 按优先级看板 | 看板 | 分组 `priority` |
 | | 按状态看板 | 看板 | 分组 `status` |
 | `contents` | 按平台看板 | 看板 | 分组 `platform` |
@@ -497,7 +491,7 @@ node scripts/verify-feishu.mjs
 | 1 | `lark-cli auth status`，用户身份是否可用 |
 | 2 | Base 是否可访问，打印名称和 URL |
 | 3 | 列出 Base 里所有数据表 |
-| 4 | **逐字段比对** 160 个字段：缺必需、缺可选、类型错、选项漏、多余字段 |
+| 4 | **逐字段比对** 141 个字段：缺必需、缺可选、类型错、选项漏、多余字段 |
 | 5 | 视图数量（20/20）、仪表盘数量（4/4） |
 
 参数：

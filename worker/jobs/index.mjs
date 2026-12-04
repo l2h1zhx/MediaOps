@@ -15,10 +15,11 @@ import metricsCheck from './metrics-check.mjs';
 import topicPlan from './topic-plan.mjs';
 import topicSync from './topic-sync.mjs';
 import autoproduce from './autoproduce.mjs';
+import reviewSync from './review-sync.mjs';
 import dailyReport from './daily-report.mjs';
 import trendArchive from './trend-archive.mjs';
 
-export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicSync, autoproduce, dailyReport, trendArchive];
+export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicSync, autoproduce, reviewSync, dailyReport, trendArchive];
 
 /** job 名 → 定义 */
 export function jobMap() {

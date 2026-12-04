@@ -5,7 +5,7 @@
     "tables": 10,
     "fields": 141,
     "required_fields": 72,
-    "views": 15,
+    "views": 14,
     "dashboards": 4,
     "dashboard_blocks": 13
   },
@@ -1294,19 +1294,10 @@
       "table": "content_calendar",
       "views": [
         {
-          "name": "月度发布日历",
+          "name": "发布日历",
           "type": "calendar",
           "timebar": {
-            "start": "开始时间",
-            "end": "截止时间",
-            "title": "任务标题"
-          }
-        },
-        {
-          "name": "本周发布日历",
-          "type": "calendar",
-          "timebar": {
-            "start": "开始时间",
+            "start": "定时时间",
             "end": "定时时间",
             "title": "任务标题"
           },

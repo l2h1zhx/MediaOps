@@ -408,28 +408,32 @@ export function toLarkField(def) {
  * kanban 视图需要指定分组字段。
  */
 export const VIEWS = {
-  // 发布日历共 6 个视图：1 全量表 + 3 分组看板 + 2 日历。
+  // 发布日历共 5 个视图：1 全量表 + 3 分组看板 + 1 日历。
+  //
+  // 方案 A（2026-12-03 定）：**只留一个日历**。
+  // 原有两个日历（月度=开始→截止、本周=开始→定时），但 autoproduce 把
+  // due_at 和 scheduled_at 都设成当天 20:00，两个视图的时间条几乎完全重合，
+  // 「月度看负载、本周看排期」的分工是假的，纯冗余。
+  // 保留的这个只回答一个问题：**接下来几点发什么**。
   //
   // ⚠ 日历视图的 filter 天然是 null —— 它靠 timebar（起止日期）在时间轴上摆记录，
   //   不是靠筛选记录集合。**不能用 filter 是否为 null 判断它是不是空壳**
-  //   （这里踩过：把两个日历当空壳删了，实际它们是发布排期的主力视图）。
+  //   （这里踩过：把日历当空壳删了，实际它是发布排期的主力视图）。
+  //
+  // ⚠ timebar 的 start/end 都填 scheduled_at（同一字段）—— 表示「一个时间点」，
+  //   而不是「一段区间」。飞书要求 start_time/end_time 必填且为日期字段，
+  //   同字段在服务端是合法的（实测通过），画出来就是单点而不是长条。
+  //
+  // 「本月发布了多少」不归日历管 —— 那是统计，走「发布记录」表按账号聚合。
   //
   // 原「今日待办 / 我的任务 / 待审核内容 / 等待人工发布 / 已发布内容 / 延期任务」
-  // 6 个 grid 视图确实是空壳（filter=null 且无 timebar，条数等于全表），已删。
+  // 6 个 grid 视图确实存在过空壳（filter=null 且无 timebar，条数等于全表），已删。
   content_calendar: [
-    // 月度排期：按「开始时间 → 截止时间」看整月的任务负载
     {
-      name: '月度发布日历',
+      name: '发布日历',
       type: 'calendar',
-      timebar: { start: 'start_at', end: 'due_at', title: 'task_title' },
-    },
-    // 本周排期：按「开始时间 → 定时时间」看这周要发什么、几点发。
-    // 筛掉已发布/已完成/失败的，它只回答「接下来要发什么」——
-    // 否则和月度日历看到的完全一样，两个视图就没有分工意义了。
-    {
-      name: '本周发布日历',
-      type: 'calendar',
-      timebar: { start: 'start_at', end: 'scheduled_at', title: 'task_title' },
+      timebar: { start: 'scheduled_at', end: 'scheduled_at', title: 'task_title' },
+      // 只回答「接下来发什么」：已发布/已完成/失败的不该再占版面
       filter: {
         logic: 'and',
         conditions: [

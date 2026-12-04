@@ -54,8 +54,20 @@
 
 ### 账号矩阵
 - **吸收点**：分组管理 + 角色标注 + 错峰群发
-- **实现**：`config/account-matrix.example.json`（复制为 account-matrix.json 生效）
-- `stagger_minutes` 控制同组多平台发布顺延，避免同时操作触发风控。
+- **实现**：`config/account-matrix.json`（本机配置，已 gitignore；模板见 `account-matrix.example.json`）
+- **要防的不是「同一篇内容发多平台」**——那个没关系；要防的是
+  **同一时刻同时对多个账号做发布动作**（平台侧看就是一个 IP 一分钟内登两个号、点两次发布）。
+- **槽位分配算法**（`services/publish-service/stagger.mjs`）：
+  同一天所有任务按「基准时间 → 账号编号 → 任务编号」排序后依次分槽，
+  第 N 个任务落到 `基准时间 + N × stagger_minutes`。排序键固定，
+  所以 dry-run 和真实发布算出的时间永远一致，不会来回跳。
+- **老实现是错的，已修**：原来 `staggerMinutes()` 直接返回组内间隔，
+  同组两个账号都被加同一个值（20:00 双双变 20:15），**依然撞在一起**，
+  错峰等于没做。且 `account-matrix.json` 当时根本不存在，间隔恒为 0。
+- 没有分组配置的账号默认按 **15 分钟**错峰（安全默认，不是 0）；
+  组内显式写 `stagger_minutes: 0` 表示这组不参与错峰。
+- 错峰结果会**回写日历的定时时间**（只在真的变了才写），
+  否则界面上看到的时间与实际发布时刻对不上号。
 
 ## 三、来自麦田（https://github.com/CzzzzzzJ/mdldm-maitian）
 

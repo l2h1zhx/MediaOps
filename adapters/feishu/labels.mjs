@@ -40,10 +40,46 @@ export const PLATFORM_CN = {
   rss: '知识站',
 };
 
-/** 中文显示名 → 平台 key（反向） */
-const CN_PLATFORM = Object.fromEntries(
-  Object.entries(PLATFORM_CN).map(([k, v]) => [v, k])
-);
+/**
+ * 规范 key：一个中文名对应多个英文 key 时，反查必须落在**这一个**上。
+ *
+ * 坑：早先 CN_PLATFORM 是 PLATFORM_CN 直接反转，而 PLATFORM_CN 里
+ * 小红书同时有 `xhs` 和 `xiaohongshu` 两个 key，反转时后写的覆盖前面的，
+ * 于是 platformKey('小红书') 返回 'xiaohongshu'，
+ * 发布服务按 'xhs' 查平台章节表查不到 → 所有小红书任务直接抛
+ * 「不支持的平台：xiaohongshu」。公众号（wechat-mp / wechat）同样。
+ *
+ * 所以反查统一先过这张表，落到规范 key 上。
+ */
+const CANONICAL = {
+  xiaohongshu: 'xhs',
+  wechat: 'wechat-mp',
+  // 采集侧的资讯源别名统一落到 zsz（发布侧 registry/db 用的规范 key 是 zsz）。
+  // 这三者排在 PLATFORM_CN 里 zsz 之后，反转会把 '知识站' 抢成 'rss'，
+  // 导致知识站任务按 zsz 查不到平台章节 → 发布直接抛错。
+  hackernews: 'zsz',
+  reddit: 'zsz',
+  rss: 'zsz',
+};
+
+/** 内部别名 → 规范 key（幂等：规范 key 传进来原样返回） */
+export const platformCanon = (k) => CANONICAL[String(k ?? '')] || String(k ?? '');
+
+/**
+ * 中文显示名 → 平台 key（反向）。
+ *
+ * 不用 Object.fromEntries 直接反转 —— 反转时**后写的覆盖前面的**，
+ * 而 `xiaohongshu` / `wechat` 这些别名排在规范 key 后面，
+ * 会把 '小红书'→'xhs' 覆盖成 '微信公众号'→'xiaohongshu'。
+ * 这里先塞别名、再塞规范名，保证规范 key 最终胜出。
+ */
+const CN_PLATFORM = (() => {
+  const map = {};
+  const entries = Object.entries(PLATFORM_CN);
+  for (const [k, v] of entries) if (CANONICAL[k]) map[v] = CANONICAL[k];
+  for (const [k, v] of entries) if (!CANONICAL[k]) map[v] = k;
+  return map;
+})();
 
 /** 复盘周期 key → 中文 */
 export const PERIOD_CN = {

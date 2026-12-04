@@ -26,19 +26,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { list, get, update, create, upsertByKey, F, where, encSelect, encNumber, encDatetime, fmtDateTime, fmtDate, parseDatetime } from '../../adapters/feishu/records.mjs';
 import { platformCN, platformKey } from '../../adapters/feishu/labels.mjs';
-
-/** 账号矩阵：读 config/account-matrix.json 取错峰分钟数（无配置返回 0） */
-function staggerMinutes(accountId) {
-  try {
-    const f = path.join(ROOT, 'config', 'account-matrix.json');
-    if (!fs.existsSync(f)) return 0;
-    const cfg = JSON.parse(fs.readFileSync(f, 'utf8'));
-    for (const g of cfg.groups || []) {
-      if ((g.accounts || []).some((a) => a.account_id === accountId)) return Number(g.stagger_minutes || 0);
-    }
-  } catch { /* 配置错误不影响发布 */ }
-  return 0;
-}
+import { loadMatrix, staggeredAt, stepFor } from './stagger.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
@@ -166,14 +154,14 @@ export class PublishService {
     if (coverInfo.ratioWarn) console.log('⚠️  ' + coverInfo.ratioWarn);
 
     // 3) 调 make-publish.mjs 生成 publish.json
-    //    账号矩阵错峰：同组多平台按 stagger_minutes 顺延，避免同时操作触发风控
-    const stagger = staggerMinutes(task.account_id);
-    const baseAt = parseDatetime(task.scheduled_at);
-    const scheduleAt = baseAt && stagger ? new Date(baseAt.getTime() + stagger * 60_000) : baseAt;
-    const schedule = scheduleAt && task.scheduled_at ? fmtDateTime(scheduleAt) : null;
-    if (stagger) task._stagger_applied = stagger;
-    const args = [MAKE_PUBLISH, path.join(dir, '素材.md'), dir];
-    if (schedule) args.push('--schedule', schedule);
+    //    账号矩阵错峰：**同日所有任务**一起参与排队分槽，而不是给自己加固定偏移。
+    //    老实现（只给本任务加 stagger 分钟）在同组两个账号会算出同一个时间，
+    //    20:00 双双变 20:15，还是撞在一起 —— 等于没做错峰。
+    const sched = await this._resolvedSchedule(task);
+    task._stagger_shifted = sched.shifted;
+    task._stagger_step = sched.step;
+    const schedule = sched.at ? fmtDateTime(sched.at) : null;
+    const args = [MAKE_PUBLISH, path.join(dir, '素材.md'), dir];    if (schedule) args.push('--schedule', schedule);
     let makeOut = '';
     let makeError = null;
     if (!opts.dryRun) {
@@ -198,7 +186,51 @@ export class PublishService {
       if (!opts.dryRun && !makeError) makeError = 'make-publish 不可用，已用内置 fallback 生成 publish.json';
     }
 
-    return { dir, publishJson, md, coverInfo, makeOut, makeError };
+    return {
+      dir, publishJson, md, coverInfo, makeOut, makeError,
+      // schedule.changed = 错峰真的改动了时间（调用方据此决定要不要回写日历）
+      schedule: sched.at
+        ? { at: sched.at, shifted: sched.shifted, step: sched.step, changed: sched.shifted > 0 }
+        : null,
+    };
+  }
+
+  /**
+   * 算出这条任务**实际**该在什么时候发（含错峰顺延）。
+   *
+   * 取同一天（按基准定时日期）的全部日历任务作为兄弟节点，一起分槽：
+   * 同组/同日多个账号不会同时动手。日期窗口用「当天 00:00 ~ 次日 00:00」，
+   * 跨零点的顺延允许落到次日（极端情况，不影响判定）。
+   *
+   * @param {object} task 日历记录
+   * @returns {Promise<{at: Date|null, shifted: number, step: number}>}
+   */
+  async _resolvedSchedule(task) {
+    const base = parseDatetime(task.scheduled_at);
+    if (!base) return { at: null, shifted: 0, step: 0 };
+
+    const dayStart = new Date(base);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 3600_000);
+
+    // 取同日任务。查不到（网络/权限）不能阻断发布：退化为「只有自己」，
+    // 也就是不顺延，跟改造前的行为一致，而不是直接抛错。
+    let siblings = [];
+    try {
+      const rows = await list('content_calendar', { all: true });
+      siblings = rows.filter((r) => {
+        const d = parseDatetime(r.scheduled_at);
+        return d && d >= dayStart && d < dayEnd;
+      });
+    } catch {
+      siblings = [];
+    }
+    if (!siblings.length) siblings = [task];
+
+    const matrix = loadMatrix(ROOT);
+    const r = staggeredAt(task, siblings, matrix);
+    if (!r.at) return { at: base, shifted: 0, step: stepFor(task.account_id, matrix) };
+    return r;
   }
 
   /** make-publish 不可用时的兜底：手写 publish.json（与 make-publish 同格式） */
@@ -344,6 +376,17 @@ export class PublishService {
     }
 
     const prepared = await this.prepareProject(task, { dryRun: opts.dryRun });
+
+    // 错峰结果写回日历：否则界面上看到的定时时间还是原来的，
+    // 实际 publish.json 里已经顺延，人会对不上号。只在真的变了才写，避免无谓更新。
+    if (prepared.schedule && prepared.schedule.changed && task._record_id) {
+      try {
+        await update('content_calendar', task._record_id, {
+          scheduled_at: encDatetime(prepared.schedule.at),
+        });
+      } catch { /* 写回失败不阻断发布，publish.json 里的时间仍然是准的 */ }
+    }
+
     if (!prepared.publishJson) {
       if (opts.dryRun) {
         return { taskId, stage: 'prepared', dryRun: true, dir: prepared.dir, note: '编排完成，未调 make-publish（dryRun）' };
