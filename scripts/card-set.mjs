@@ -152,6 +152,19 @@ async function main() {
         console.log('已写回：image_file_tokens ' + result.files.length + ' 张；cover_file_token = 第 1 张');
       }
       await update('contents', content._record_id, patch);
+
+      // 顺手把 PNG 传成飞书附件，人能在多维表格里直接看图和下载。
+      // 这是**纯展示**用途：发布链路只读 cover_file_token / image_file_tokens，
+      // 不读这个附件字段，所以两者不会打架。
+      if (has('--png')) {
+        try {
+          const { uploadPreview } = await import('../services/card/preview.mjs');
+          const n = await uploadPreview(content._record_id, path.join(result.outDir, 'png'));
+          console.log('配图附件：已上传 ' + n + ' 张到飞书（可在表格里直接预览）');
+        } catch (e) {
+          console.log('配图附件上传失败（不影响发布）：' + e.message.split('\n')[0]);
+        }
+      }
     }
   } else {
     console.log('未写回（加 --write 才写 cover_file_token / image_file_tokens）');

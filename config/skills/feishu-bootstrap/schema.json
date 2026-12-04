@@ -3,7 +3,7 @@
   "version": 1,
   "stats": {
     "tables": 10,
-    "fields": 141,
+    "fields": 142,
     "required_fields": 72,
     "views": 14,
     "dashboards": 4,
@@ -722,6 +722,13 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
+        },
+        {
+          "name": "preview_images",
+          "type": "attachment",
+          "required": false,
+          "lark_cli": "attachment",
+          "open_api": 17
         },
         {
           "name": "version",

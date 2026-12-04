@@ -126,7 +126,21 @@ export function renderCovers(input, opts) {
  */
 export function refsOf(result) {
   var all = result.files;
-  return { cover: all[0] || '', images: all.join(',') };
+  // ⚠️ 必须写 `local:` 前缀，否则 publish-service 的 _resolveCover 认不出来，
+  // 会落到最后的 else 分支误判成「是飞书 token，需手动导出封面」，
+  // 于是发布停在「找不到编辑封面」。
+  // 优先用 PNG（平台要的是位图，SVG 传上去部分平台不认）。
+  var toRef = function (p) {
+    if (!p) return '';
+    var png = p.replace(/\.svg$/i, '.png');
+    var pngFull = path.join(path.dirname(p), 'png', path.basename(png));
+    var use = fs.existsSync(pngFull) ? pngFull : (fs.existsSync(png) ? png : p);
+    return 'local:' + use;
+  };
+  return {
+    cover: toRef(all[0]),
+    images: all.map(toRef).join(','),
+  };
 }
 
 export { plan, summarize, renderPage, SIZES, THEMES };

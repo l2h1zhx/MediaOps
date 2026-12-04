@@ -139,8 +139,9 @@ AI 生成内容时必须读取的上下文。风格库支持持续更新。
 | `platform_title` | 文本 | 平台标题 |
 | `platform_body` | 文本 | 平台正文 |
 | `hashtags` | 多选 | 话题标签 |
-| `cover_file_token` | 文本 | 封面文件 Token |
-| `image_file_tokens` | 文本 | 图片 Token 列表 |
+| `cover_file_token` | 文本 | 封面图源引用（`local:路径` / `http` / `data:`），发布时按平台取对应比例 |
+| `image_file_tokens` | 文本 | 多图图源引用，逗号分隔，同样带 `local:` 前缀 |
+| `preview_images` | 附件 | **配图附件**，纯展示用 —— 人可在表里直接看图/下载，发布链路不读它 |
 | `version` | 数字 | 版本号 |
 | `model_provider` | 文本 | 生成模型提供商 |
 | `model_name` | 文本 | 模型名称 |
