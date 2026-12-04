@@ -52,6 +52,24 @@ export function renderSet(input, opts) {
   var files = [];
   if (!opts.dryRun) fs.mkdirSync(outDir, { recursive: true });
 
+  // 同一套图重渲染时页数可能变少（比如 4 张变 3 张），旧图不清会在目录里留下
+  // 已不存在的页码，后面按目录扫配图就会多传一张废图。所以先删同 contentId 的旧 SVG/PNG。
+  if (!opts.dryRun) {
+    var prefix = fileNameFor(contentId, sizeKey, themeKey, day, 0).replace(/_0*\d+\.[a-z]+$/i, '');
+    try {
+      fs.readdirSync(outDir).forEach(function (f) {
+        if (f.indexOf(prefix) === 0 && /\.(svg|png)$/i.test(f)) fs.unlinkSync(path.join(outDir, f));
+      });
+      var pdir = path.join(outDir, 'png');
+      if (fs.existsSync(pdir)) {
+        var pp = path.basename(prefix);
+        fs.readdirSync(pdir).forEach(function (f) {
+          if (f.indexOf(pp) === 0 && /\.png$/i.test(f)) fs.unlinkSync(path.join(pdir, f));
+        });
+      }
+    } catch { /* 清不掉不影响出图，最坏多一张由调用方兜 */ }
+  }
+
   var pages = [];
   for (var i = 0; i < planned.pages.length; i++) {
     var page = planned.pages[i];

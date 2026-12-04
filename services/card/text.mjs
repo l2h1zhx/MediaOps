@@ -17,6 +17,9 @@ export function textUnits(s) {
   return Math.round(u * 10) / 10;
 }
 
+// 中文避头标点：这些字不能出现在行首，折行时把它拽到上一行末尾
+var NO_LINE_START = '，。！？；：、）】》」』”’…—·%';
+
 export function wrapText(text, maxUnits) {
   var src = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   var out = [];
@@ -26,6 +29,14 @@ export function wrapText(text, maxUnits) {
     var ch = src[i];
     var cu = charUnits(ch);
     if (u + cu > maxUnits && cur) {
+      // 行首是避头标点 → 从上一行末尾挪一个字下来陪它，避免「，这是核心」这种开行
+      if (NO_LINE_START.indexOf(ch) >= 0 && cur.length > 1) {
+        var moved = cur.slice(-1);
+        out.push(cur.slice(0, -1));
+        cur = moved + ch;
+        u = charUnits(moved) + cu;
+        continue;
+      }
       out.push(cur);
       cur = '';
       u = 0;

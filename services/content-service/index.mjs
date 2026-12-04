@@ -205,9 +205,30 @@ export class ContentService {
     });
 
     // 平台标题 + 正文 + 话题标签
-    const lines = body.split('\n').filter(Boolean);
-    const platformTitle = lines[0]?.replace(/^#+\s*/, '').slice(0, 120) || master.platform_title || master.content_title;
-    const rest = lines.slice(1).join('\n') || body;
+    //
+    // 不能只取 lines[0] 当标题、剩下全当正文：模型经常在正文后面**再复述一遍**
+    // 标题和全文（尤其 nemotron），直接切会得到「正文……#标签 标题 正文……」这种
+    // 粘连结果，发到平台上是明显的重复内容。这里做一次去重：
+    // 从第 2 行起扫，遇到「和标题完全相同」或「和第一段正文完全相同」的行就截断。
+    const rawLines = body.split('\n').map((l) => l.trim()).filter(Boolean);
+    const platformTitle =
+      rawLines[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
+      master.platform_title ||
+      master.content_title;
+
+    const bodyStart = rawLines.slice(1);
+    const cut = [];
+    const firstPara = bodyStart.find((l) => !/^#/.test(l));
+    for (let i = 0; i < bodyStart.length; i++) {
+      // 标题（或带 # 的标题）再次出现 → 后面全是复述，丢弃
+      const bare = bodyStart[i].replace(/^#+\s*/, '');
+      if (i > 2 && bare === platformTitle) break;
+      // 第一段正文再次出现 → 同样视为复述开头
+      if (i > 2 && firstPara && bodyStart[i] === firstPara) break;
+      cut.push(bodyStart[i]);
+    }
+
+    const rest = cut.join('\n') || body;
     const tags = this._extractTags(rest, platformRules.maxTags);
 
     const final = {

@@ -39,7 +39,8 @@
     "image": "node --no-warnings scripts/image.mjs",
     "edit": "node --no-warnings scripts/edit.mjs",
     "config-wizard": "node --no-warnings scripts/config-wizard.mjs",
-    "guide-doc": "node --no-warnings scripts/guide-doc.mjs"
+    "guide-doc": "node --no-warnings scripts/guide-doc.mjs",
+    "manual": "node --no-warnings scripts/manual-pack.mjs"
   },
   "dependencies": {},
   "devDependencies": {}

@@ -8,18 +8,40 @@ import { parseDeck, autoLayout, LAYOUTS } from './deck.mjs';
 var CAP = { para: 7, ledger: 6, pipeline: 5, compare: 4, matrix: 4, data: 3, quote: 2 };
 var BUDGET = { para: 210, ledger: 260, pipeline: 220, compare: 220, matrix: 200, data: 130, quote: 60 };
 
+/** 整行都是话题标签（#副业 #时间管理）或「标签：」引导行 —— 这类不该印在图上 */
+function isTagLine(line) {
+  var s = String(line || '').trim();
+  if (!s) return false;
+  if (/^标签\s*[：:]/.test(s)) return true;
+  var toks = s.split(/[\s,，、]+/).filter(Boolean);
+  if (!toks.length) return false;
+  return toks.every(function (t) { return /^#[^\s#]+$/.test(t); });
+}
+
 function paraUnits(lines) {
   var blocks = [];
   var cur = [];
   for (var i = 0; i < lines.length; i++) {
+    if (isTagLine(lines[i])) continue;           // 话题标签行不进卡片
     if (lines[i].trim()) cur.push(lines[i].trim());
-    else if (cur.length) { blocks.push(cur.join('')); cur = []; }
+    else if (cur.length) { blocks.push(cur); cur = []; }
   }
-  if (cur.length) blocks.push(cur.join(''));
+  if (cur.length) blocks.push(cur);
   var units = [];
+  // 优先以「换行」为单位：运营在正文里自己分的行就是最可靠的语义边界。
+  // 只有单行超过预算时才在小句（逗号/顿号/冒号）处拆，最后才退化按字宽切。
   for (var b = 0; b < blocks.length; b++) {
-    var parts = packUnits(blocks[b], 110);
-    for (var k = 0; k < parts.length; k++) units.push({ text: parts[k] });
+    for (var k = 0; k < blocks[b].length; k++) {
+      var line = blocks[b][k];
+      if (textUnits(line) <= 110) { units.push({ text: line }); continue; }
+      var cs = clauses(line);
+      var buf = '';
+      for (var c = 0; c < cs.length; c++) {
+        if (buf && textUnits(buf + cs[c]) > 110) { units.push({ text: buf }); buf = ''; }
+        buf += cs[c];
+      }
+      if (buf.trim()) units.push({ text: buf });
+    }
   }
   return units;
 }
@@ -141,17 +163,49 @@ function balance(cards, all, cap, budget) {
   return cards;
 }
 
+/**
+ * 找出「不许拆开」的行组：连续的三段式步骤（第1段/第2段/第3段、步骤1/2/3）必须同卡。
+ * 拆到两页会让人看不完整个方法，是版式上最扎眼的问题。
+ */
+function keepTogether(units) {
+  var MARK = /^(?:[^\w\s]{0,2}\s*)?(?:第\s*[一二三四五1-9]\s*[段步部分]|步骤\s*[一二三四五1-9]|[①②③④⑤⑥⑦⑧⑨])/;
+  var groups = [];      // [startIdx, endIdxInclusive]
+  var run = -1;
+  for (var i = 0; i < units.length; i++) {
+    var hit = MARK.test(String(units[i].text || '').trim());
+    if (hit) {
+      if (run < 0) { run = i; groups.push([i, i]); }
+      else groups[groups.length - 1][1] = i;
+    } else { run = -1; }
+  }
+  return groups.filter(function (g) { return g[1] > g[0]; });
+}
+
 /** 按容量把单位切成若干张卡 */
 function pack(units, layout) {
   var cap = CAP[layout] || 6;
   var budget = BUDGET[layout] || 200;
+  var glue = keepTogether(units);
+  // gluing[i] = 与 i 同卡的后续行数上限；用于把绑定组塞进同一张卡
+  var locked = {};
+  for (var g = 0; g < glue.length; g++) {
+    var s = glue[g][0], e = glue[g][1];
+    var need = 0;
+    for (var q = s; q <= e; q++) need += textUnits(units[q].text || '');
+    if (need <= budget && (e - s + 1) <= cap) {
+      for (var q2 = s; q2 <= e; q2++) locked[q2] = e;   // 组内每一行都绑定到组尾
+    }
+  }
   var cards = [];
   var buf = [];
   var sum = 0;
   for (var i = 0; i < units.length; i++) {
     var uu = textUnits(units[i].text || '');
     if (!buf.length) { buf = [units[i]]; sum = uu; continue; }
-    if (buf.length + 1 > cap || sum + uu > budget) {
+    // 上一行被绑到本行之后 → 不许开新卡
+    var prev = i - 1;
+    var stuck = locked[prev] !== undefined && locked[prev] >= i;
+    if (!stuck && (buf.length + 1 > cap || sum + uu > budget)) {
       cards.push(buf);
       buf = [units[i]];
       sum = uu;
@@ -161,6 +215,8 @@ function pack(units, layout) {
     }
   }
   if (buf.length) cards.push(buf);
+  // 有绑定组时不走均分：均分只按条数切，会把「第1段/2段/3段」重新拆散
+  if (glue.length) return cards;
   return balance(cards, units, cap, budget);
 }
 
@@ -171,10 +227,45 @@ function shortTitle(t, max) {
   return w[0] || s.slice(0, max || 12);
 }
 
+/**
+ * 按“小句”断句：句号/问号/叹号/分号/冒号/逗号/顿号都算边界，标点跟着前一段走。
+ * 封面钩子必须落在完整小句上 —— 按字宽硬切会把「拆成三段」切成「拆成三」，
+ * 图上就留一句话没说完的半句。
+ */
+function clauses(text) {
+  var s = String(text || '').replace(/\s+/g, ' ').trim();
+  var MARKS = '。！？；：，、';
+  var out = [], cur = '';
+  for (var i = 0; i < s.length; i++) {
+    cur += s[i];
+    if (MARKS.indexOf(s[i]) >= 0) { out.push(cur); cur = ''; }
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
 function autoHook(segments) {
+  // 封面钩子取首行开头的一到两个完整小句：把整段话拼起来再切，
+  // 会把「第一段…第二段…第三段…」全塞进封面，钩子变摘要。
+  var MAX = 62, MIN = 24;
   for (var i = 0; i < segments.length; i++) {
-    var t = segments[i].lines.join('').trim();
-    if (t) return packUnits(t, 26).slice(0, 2).join('');
+    for (var L = 0; L < segments[i].lines.length; L++) {
+      var line = String(segments[i].lines[L] || '').trim();
+      if (!line || isTagLine(line)) continue;
+      var cs = clauses(line);
+      var out = '';
+      for (var k = 0; k < cs.length; k++) {
+        var next = out + cs[k];
+        // 已够最小长度、且再加就超上限 → 收手（不收在半句上）
+        if (out && textUnits(next) > MAX) break;
+        out = next;
+        if (textUnits(out) >= MIN) break;
+      }
+      // 句尾是逗号/顿号/分号时去掉，否则封面上就像话没说完
+      out = out.replace(/[\s，,、：:；;]+$/, '');
+      if (!out) out = String(cs[0] || '').replace(/[\s，,、：:；;]+$/, '');
+      if (out) return out;
+    }
   }
   return '';
 }
