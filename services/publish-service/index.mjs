@@ -735,14 +735,10 @@ export class PublishService {
       error_message: result.error || result.reason || '',
     };
 
-    // 链接回读结果：只有真正取到 url 才写。
-    // 绝不能因为「没取到」就把已有的链接清空 —— 管理页偶尔加载慢，
-    // 一次空结果不该抹掉上次成功取回的作品地址。
-    if (result.link && result.link.url) {
-      // 同上：字符串写入、读回渲染成 [url](url)，别把渲染值当写坏了。
-      fields.post_url = result.link.url;
-      if (result.link.id) fields.platform_post_id = String(result.link.id);
-    }
+    // 这里**不写链接**：publishTask 只做到「填好表、停在待你发布」，作品此刻还不存在，
+    // 管理页里查不到（硬查只会写一堆空结果）。链接是人工点完发布之后由 syncLinks() 回读的。
+    // 早先这里留过一段 `if (result.link)` 的分支 —— publishTask 从来不返回 link，
+    // 是死代码，容易让人误以为发布时会顺带回读链接。
 
     const r = await upsertByKey('publish_records', 'publish_id', fields);
 

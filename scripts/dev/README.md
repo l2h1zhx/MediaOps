@@ -22,6 +22,7 @@
 | `test-links-empty.mjs` | 链接回读：0 作品的账号必须返 `null`，不能误报「页面没加载出来」 |
 | `test-dy-links-live.mjs` | 抖音链接回读真实样例（账号里有「征婚」这条） |
 | `test-links-write.mjs` | 链接回读 → 写回飞书，断言 `post_url` + `platform_post_id` 真写进去，跑完自清 |
+| `test-syncresult-keeps-link.mjs` | 断言 `syncResult`（不含链接信息）不会把已有的 `post_url` 清掉 |
 | `fix-task-schedule.mjs` | 把某条日历任务的定时改到未来（定时过期会卡 `validate()`） |
 
 ```bash
