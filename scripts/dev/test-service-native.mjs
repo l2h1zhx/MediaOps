@@ -16,7 +16,9 @@ const checks = [
   ['publishTask 引 native 入口', /import\('\.\.\/publisher\/index\.mjs'\)/.test(src)],
   ['publishTask 按 NATIVE_IDS 分派', /NATIVE_IDS\.includes\(p\)/.test(src)],
   ['剩余平台才走 HUB', /pluginIds\.length[\s\S]{0,300}HUB, 'run'/.test(src)],
-  ['图文通道走 native', /publishProject\(dir, \{ platforms: \['xhs'\] \}\)/.test(src)],
+  // 断言要跟实现同宽：图文通道现在必须**带 data 覆盖**（不写回 publish.json），
+  // 早先只匹配 `{ platforms: ['xhs'] }`，加了 data 参数后这条就假失败了。
+  ['图文通道走 native', /publishProject\(dir, \{ platforms: \['xhs'\], data: pj2 \}\)/.test(src)],
   ['_downloadImages 已抽出', /async _downloadImages\(content, dir\)/.test(src)],
   ['_nativeLog 已加', /_nativeLog\(res\)/.test(src)],
   ['kuaishou 在 videoPlatforms', /videoPlatforms = \[[^\]]*'kuaishou'/.test(src)],
