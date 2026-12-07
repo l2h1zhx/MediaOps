@@ -1,0 +1,49 @@
+# scripts/dev —— 原生发布底座的实测脚本
+
+这些脚本用来验证 `services/publisher/` 的原生适配器（不经浏览器插件）。
+它们会**真的开浏览器、真的填表**，最后停在「待你发布」，不会点发布按钮。
+
+跑之前确认：
+1. 专用 Chrome 已启动（脚本里的 `ensure()` / `publishProject` 会自动拉起）
+2. 目标平台在专用 Chrome 里**已登录**（掉登录会得到「没有登录」并跳过该平台）
+3. 测试工程的素材文件真实存在（缺文件会在开浏览器前就被 `validate()` 拦住）
+
+## 脚本
+
+| 脚本 | 用途 |
+|---|---|
+| `test-all-login.mjs` | 四个平台的登录预检，10 秒并行跑完。最快的健康检查 |
+| `test-xhs.mjs` | 小红书图文/视频回归 |
+| `test-bilibili.mjs` | B站回归（视频 + 4:3 封面 + 标签 + 分区 + 定时） |
+| `test-channels.mjs` | 视频号回归（Shadow DOM 表单 + 短标题 + 话题 + 封面 + 定时） |
+
+```bash
+node scripts/dev/test-all-login.mjs     # 先跑这个
+node scripts/dev/test-bilibili.mjs
+node scripts/dev/test-channels.mjs
+node scripts/dev/test-xhs.mjs
+```
+
+测试工程在 `local/publish/t_*_native_20261207/`（已被 gitignore）。
+**定时时间会过期** —— `validate()` 要求 schedule 晚于现在 2 小时以上，
+过期了会返回 `stage=invalid` 并提示，改一下 publish.json 的 `schedule` 即可。
+
+## 判定「成功」的唯一标准
+
+不要看日志里的 `[log] 封面：4:3` 就算通过。**必须回读页面**：
+
+- `stage=awaiting_user`（状态是「待你发布」或「已填写」）
+- 页面上的标题/正文/标签/定时/封面与 publish.json 一致
+
+日志是程序自己写的，页面才是事实。本项目已经踩过三次「假成功」：
+文件缺失静默忽略、`input.files` 错判据、封面判据匹配到系统推荐图。
+
+## 排查顺序（踩过坑，按这个来）
+
+1. **先关光该平台的标签页重开一个干净页**。在同一个页面上反复手动注入会把
+   页面弄脏，之后 `setFiles` 静默失效（files 有值、change 触发、页面毫无反应），
+   但同样的文件在全新标签页上完全正常。
+2. 报「找不到 X」时，先 dump 真实 DOM 结构再改逻辑 —— 多半是判据选错元素，
+   不是功能真的失效（B站按文字找弹窗标题、视频号假设两个封面槽，都是这类）。
+3. 平台表单在 Shadow DOM 里时（视频号），`document.body.innerText` 只有几个字，
+   查不到任何东西是正常的，要从 `wujie-app` 的 shadowRoot 出发。

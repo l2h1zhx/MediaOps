@@ -97,19 +97,30 @@ services/publisher/
   core/cdp.mjs       纯 CDP 驱动（WebSocket + /json/*），替代 chrome.debugger / chrome.tabs
   core/project.mjs   publish.json 校验（按 kind 分支，修掉原版「强制要 video」）
   core/engine.mjs    编排器：预检登录 → 逐平台填表 → 等上传 → 补封面 → 停在待你发布
-  platforms/xhs.mjs  小红书 video / image / article / audio 四条通道
-  platforms/douyin.mjs 抖音 video / image
+  platforms/common.mjs   共用小工具（pickTopics / checkTitle / stripTagLines / byText）
+  platforms/xhs.mjs      小红书 video / image / article / audio 四条通道
+  platforms/douyin.mjs   抖音 video / image
+  platforms/bilibili.mjs B站 video
+  platforms/channels.mjs 视频号 video（表单在 wujie Shadow DOM 里）
 ```
 
-native 已经覆盖的：**小红书、抖音**（含图文/长文/播客通道）。
-其余平台（B站 / 视频号 / YouTube / X / Instagram / Threads / 快手）原生底座还没做，
-`runBatch` 会明确报「原生底座还没做这个平台」并跳过 —— **不会静默假装跑过**。
+native 已经覆盖的：**小红书、抖音、B站、视频号** —— **国内四大平台全部脱离插件**。
+
+实测耗时（干净 profile、零扩展）：小红书图文 19s / 视频 36s / 长文 8s、
+抖音图文 16s / 视频 24s、B站 30s（含 4:3 封面）、视频号 21s（含封面），
+全部 `stage=awaiting_user`。四平台登录预检并行 10 秒跑完。
+
+其余平台（YouTube / X / Instagram / Threads / 快手）原生底座还没做，
+`runBatch` **按平台粒度回落**：机器上装了发布助手就用插件代码跑，
+插件也没有才明确报「还没做」并跳过 —— **不会静默假装跑过**。
+按平台粒度而不是整批回落的理由：一批里可能既有小红书（native）又有 YouTube（只有插件），
+整批退回插件等于把已经去插件化的部分又绑回去了。
 
 要做到「全平台都脱离插件」，剩下的平台按同一份契约往 `platforms/` 里加适配器即可。
 
 这意味着：
 1. **数据采集能力**完全不依赖扩展，9 个平台齐全
-2. **发布填写能力**：native 覆盖小红书+抖音全通道；其余平台要么继续用插件（`driver: direct`），要么按契约补适配器
+2. **发布填写能力**：native 覆盖国内四大平台全通道；海外平台要么继续用插件（`driver: direct`），要么按契约补适配器
 3. 扩展未支持某平台时，系统会跳过并提示原因
 
 ## 账号配置
