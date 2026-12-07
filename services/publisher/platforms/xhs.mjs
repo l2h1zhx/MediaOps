@@ -18,6 +18,7 @@
 // 标题/正文/定时的选择器在 video 与 image 两条通道上**完全相同**，
 // 差别只在封面编辑与上传 input，所以前段逻辑复用，后段按 kind 分支。
 
+import fs from 'node:fs';
 import {
   evaluate, setFiles, sleep, waitFor, focusEnd, typeLines,
   pressKey, hover, click, insertText,
@@ -141,10 +142,22 @@ async function setCover(ctx) {
 async function fillVideo(ctx) {
   const T = ctx.tabId;
   if (!ctx.video) throw new Error('kind=video 但没有视频文件');
+  // 路径必须真实存在。DOM.setFileInputFiles 对不存在的路径是静默忽略的，
+  // 不先查就会「没传文件也照样出现表单」，最后报出假的「待你发布」。
+  if (!fs.existsSync(ctx.video)) throw new Error(`找不到视频文件：${ctx.video}`);
   await setFiles(T, fileInput('video'), [ctx.video]);
   ctx.log('视频开始上传');
   if (!await waitFor(T, `!!${TITLE}`, 30000)) throw new Error('上传后没有出现笔记表单');
   await sleep(1500);
+  // 注意：不能用 input.files.length 判断「文件挂上了没」——
+  // DOM.setFileInputFiles 走底层通道，JS 里读 input.files 恒为 0（实测），
+  // 真正可靠的证据是页面自己渲染出视频/封面槽。
+  const proof = await evaluate(T, `(()=>{const t=document.body.innerText;
+    return { failed: /上传失败|无视频流|格式不支持/.test(t),
+             video: document.querySelectorAll('video').length,
+             cover: !!document.querySelector('.cover .default') }})()`);
+  if (proof.failed) throw new Error('平台提示上传失败（检查文件是否为有效视频）');
+  ctx.log(`视频已进入页面（video 元素 ${proof.video} 个）`);
   await dismissGuides(ctx, ['我知道了']);
   await fillCommon(ctx, { titleExpr: TITLE, body: ctx.p.body });
   ctx.note('封面要等视频上传完才能设置，传完会自动补上');
@@ -158,9 +171,15 @@ async function fillImage(ctx) {
   const images = (ctx.images || []).filter(Boolean);
   if (!images.length) throw new Error('kind=image 但没有图片');
   if (images.length > 18) throw new Error(`小红书图文最多 18 张，当前 ${images.length} 张`);
+  const gone = images.filter((p) => !fs.existsSync(p));
+  if (gone.length) throw new Error(`找不到图片：${gone.join('、')}`);
   await setFiles(T, fileInput('image'), images);
   ctx.log(`已注入 ${images.length} 张图，等上传`);
   if (!await waitFor(T, `!!${TITLE} && !!${EDITOR}`, 60000, 1000)) throw new Error('图片上传后没有出现笔记表单');
+  // 表单出现就是图进去了（小红书图传完才渲染标题框/编辑器）。
+  // 不用 input.files 判 —— CDP 注入不回填 JS 可见的 files，那个恒为 0。
+  const bad = await evaluate(T, `/上传失败|格式不支持/.test(document.body.innerText)`);
+  if (bad) throw new Error('平台提示图片上传失败（检查格式：jpg/jpeg/png/webp）');
   ctx.log('表单已出现，图片上传完成');
   await sleep(1500);
   await dismissGuides(ctx, ['我知道了', '我知道了啦']);

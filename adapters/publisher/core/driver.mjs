@@ -149,8 +149,13 @@ const tooOld = (id) => { const p = pluginInfo(); return `发布助手 ${p.versio
 /**
  * 跑一批平台。onState(st) 每次状态变化调用，st = {id, status, logs, tabId}
  *
- * native 模式：先挑出原生底座能接的，剩下的明确报「还不支持」——
- * 不会静默假装跑过。direct/plugin 模式行为与之前完全一致。
+ * native 模式下**按平台粒度自动回落**：
+ *   原生底座有适配器的平台（当前小红书、抖音）走自己的 CDP 底座；
+ *   其余平台如果机器上装了发布助手，自动回落到插件代码（等价于原来的 direct 模式）；
+ *   插件也没有，才明确报「还没做」—— 绝不静默假装跑过。
+ *
+ * 为什么不整批回落：一批里可能既有小红书（native）又有 B站（只有插件），
+ * 整批退回插件就等于把已经去插件化的部分又绑回去了。
  */
 export async function runBatch(project, batch, onState, onStall) {
   if (mode === 'native') {
@@ -158,20 +163,59 @@ export async function runBatch(project, batch, onState, onStall) {
     const pj = absProject(project);
     const kind = await kindOfProject(pj);
     const [ok, no] = await splitNative(batch, kind);
-    const skipped = no.map(({ id, why }) => ({
+
+    // 剩下这些平台：机器上有插件就回落到插件跑，没有才报错
+    let fallback = [], noAdapter = [];
+    if (no.length) {
+      const has = !!pluginInfo().dir;
+      if (has) fallback = no.map((x) => x.id);
+      else noAdapter = no;
+    }
+
+    const skipped = noAdapter.map(({ id, why }) => ({
       id, status: '异常', failed: true,
-      logs: [{ kind: 'err', msg: `${why}，这批先跳过（原生底座目前支持 ${m.NATIVE_IDS.map((x) => m.adapters[x].name).join('、')}）` }],
+      logs: [{ kind: 'err', msg: `${why}，这批先跳过（原生底座目前支持 ${m.NATIVE_IDS.map((x) => m.adapters[x].name).join('、')}，机器上也没装发布助手）` }],
     }));
     skipped.forEach(onState);
-    if (!ok.length) return skipped;
 
-    const states = await m.engine.run(pj, {
-      adapters: m.adapters,
-      platforms: ok,
-      onChange: (st) => onState(st),
-      shouldStop: () => false,
-    });
-    return [...Object.values(states), ...skipped];
+    const out = [];
+    if (ok.length) {
+      const states = await m.engine.run(pj, {
+        adapters: m.adapters,
+        platforms: ok,
+        onChange: (st) => onState(st),
+        shouldStop: () => false,
+      });
+      out.push(...Object.values(states));
+    }
+
+    if (fallback.length) {
+      for (const id of fallback) {
+        onState({ id, status: '检查登录', logs: [{ kind: 'note', msg: '原生底座还没做这个平台，这次交给发布助手插件跑' }] });
+      }
+      try {
+        const { pub } = await load();   // 借插件代码，跑法与原来的 direct 模式一致
+        const [can, missing] = split(pub, fallback);
+        const gone = missing.map((id) => ({ id, status: '异常', failed: true, logs: [{ kind: 'err', msg: tooOld(id) }] }));
+        gone.forEach(onState);
+        out.push(...gone);
+        if (can.length) {
+          const rel = project.dir;   // 插件版按 rootPath 拼相对目录，这里要还回相对路径
+          const states = await pub.run({ ...pj, dir: rel }, {
+            rootPath: config.rootPath, platforms: can,
+            onChange: (st) => onState(st), shouldStop: () => false,
+          });
+          out.push(...Object.values(states));
+        }
+      } catch (e) {
+        for (const id of fallback) {
+          const st = { id, status: '异常', failed: true, logs: [{ kind: 'err', msg: `回落到发布助手失败：${e.message}` }] };
+          onState(st); out.push(st);
+        }
+      }
+    }
+
+    return [...out, ...skipped];
   }
 
   if (mode !== 'plugin') {

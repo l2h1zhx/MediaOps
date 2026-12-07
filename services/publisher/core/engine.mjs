@@ -16,6 +16,7 @@
 
 import * as cdp from './cdp.mjs';
 import { sleep } from './cdp.mjs';
+import { validate, filesOf } from './project.mjs';
 
 const LOGIN_URL = /login|passport|signin|accounts\.google\.com|\/i\/flow\/login/i;
 const UPLOAD_TIMEOUT_MS = 4 * 3600e3;   // 大视频转码可能很久
@@ -134,6 +135,22 @@ export async function run(project, opts) {
   const ids = orderPlatforms(opts.platforms || Object.keys(b.platforms || {}));
   const states = {};
   const pending = [];
+
+  // 开浏览器之前先校验工程。
+  //
+  // 为什么必须在这一层做：DOM.setFileInputFiles 对**不存在的路径是静默忽略**的 ——
+  // 文件没传上去，页面却照样出现表单（草稿恢复），uploadDone 判据也可能成立，
+  // 结果状态报「待你发布」，人以为填好了。这是最危险的一类假成功。
+  const v = validate(b, filesOf(dir));
+  if (v.errors.length) {
+    for (const id of ids) {
+      const st = makeState(id, opts.onChange);
+      st.fail(`工程校验不通过，整批没有开始：${v.errors.join('；')}`);
+      st.set('异常');
+      states[id] = st;
+    }
+    return states;
+  }
 
   for (const id of ids) { states[id] = makeState(id, opts.onChange); states[id].set('检查登录'); }
 

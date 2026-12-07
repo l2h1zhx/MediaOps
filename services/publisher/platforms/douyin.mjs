@@ -20,6 +20,7 @@
 //   │ 上传完成    │ 正文里「上传过程中」消失                      │ 「取消上传」消失 + 标题框出现 │
 //   └────────────┴──────────────────────────────────────────────┴────────────────────────────┘
 
+import fs from 'node:fs';
 import {
   evaluate, setFiles, sleep, waitFor, insertText, focusEnd, typeLines, pressKey, click,
 } from '../core/cdp.mjs';
@@ -86,9 +87,15 @@ async function fillText(ctx, titleExpr) {
 async function fillVideo(ctx) {
   const T = ctx.tabId;
   if (!ctx.video) throw new Error('kind=video 但没有视频文件');
+  if (!fs.existsSync(ctx.video)) throw new Error(`找不到视频文件：${ctx.video}`);
   await setFiles(T, `document.querySelector('input[type=file]')`, [ctx.video]);
   ctx.log('视频开始上传');
   if (!await waitFor(T, `!!${TITLE_VIDEO}`, 60000)) throw new Error('上传后没有出现作品表单');
+  const proof = await evaluate(T, `(()=>{const t=document.body.innerText;
+    return { failed: /上传失败|无视频流|格式不支持/.test(t),
+             video: document.querySelectorAll('video').length }})()`);
+  if (proof.failed) throw new Error('平台提示上传失败（检查文件是否为有效视频）');
+  ctx.log(`视频已进入页面（video 元素 ${proof.video} 个）`);
   await sleep(1500);
 
   await fillText(ctx, TITLE_VIDEO);
@@ -125,8 +132,12 @@ async function fillImage(ctx) {
 
   const INPUT = `document.querySelector('input[type=file]')`;
   if (!await waitFor(T, `!!${INPUT}`, 20000)) throw new Error('图文上传页没有上传框');
+  const gone = images.filter((p) => !fs.existsSync(p));
+  if (gone.length) throw new Error(`找不到图片：${gone.join('、')}`);
   await setFiles(T, INPUT, images);
   ctx.log(`已注入 ${images.length} 张图，等上传`);
+  // 不用 input.files 判 —— CDP 注入不回填 JS 可见的 files（恒为 0）。
+  // 抖音图文的可靠证据是「已添加 N 张图片」和百分比消失。
 
   // 抖音图文的「上传中」是图卡上的百分比 + 「取消上传」；两个都消失才算完
   const done = await waitFor(T, `(()=>{const t=document.body.innerText;

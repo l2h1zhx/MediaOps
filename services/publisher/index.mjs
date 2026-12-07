@@ -77,6 +77,19 @@ export async function publishProject(dir, opts = {}) {
   // 工程目录要绝对路径 —— 适配器用它把 "配图/a.png" 拼成真实路径交给 DOM.setFileInputFiles
   if (!path.isAbsolute(dir)) dir = path.resolve(dir);
 
+  // 开浏览器之前先校验。文件缺失时 DOM.setFileInputFiles 会静默忽略，
+  // 页面照样出现表单，最后报出假的「待你发布」—— 这类假成功必须在入口就掐掉。
+  const files = project.filesOf(dir);
+  const v = project.validate(b, files);
+  if (v.errors.length) {
+    return {
+      ok: false, kind, dir, port, stage: 'invalid',
+      error: `工程校验不通过：${v.errors.join('；')}`,
+      errors: v.errors, warnings: v.warnings,
+      states: {}, awaiting: [], failed: [],
+    };
+  }
+
   const chrome = await cdp.ensureChrome({ port });
 
   const states = await engine.run(
