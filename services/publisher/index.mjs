@@ -97,6 +97,15 @@ export async function publishProject(dir, opts = {}) {
     { adapters, platforms: platformIds, port, onChange: opts.onChange, keepTabs: opts.keepTabs },
   );
 
+  // 收尾必须断开所有 CDP WebSocket，否则 Node 进程退不出去。
+  //
+  // 实测症状（2026-12-07 踩了三次）：表单明明 21 秒就填好了、日志全绿，
+  // 但 `node scripts/dev/test-kuaishou.mjs` 要拖到 3~4 分钟才返回，看起来像「卡住了」。
+  // 原因是 preflight 用 keepTabs:true 保留了标签，evaluate 每次都 attach 一次会话，
+  // 这些 ws 一直没人关 —— Node 的事件循环被它们挂着，等浏览器那边超时才松手。
+  // 标签保留（人要接着点发布）和会话保留是两件事：这里只断会话，不动标签。
+  for (const id of Object.keys(states)) cdp.detach(states[id].tabId);
+
   const failed = Object.values(states).filter((s) => s.failed);
   // 「已填写」和「待你发布」都是「表单填好了等人点发布」：
   //   待你发布 = 走过等上传完成的队列（视频通道）

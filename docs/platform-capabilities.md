@@ -102,15 +102,16 @@ services/publisher/
   platforms/douyin.mjs   抖音 video / image
   platforms/bilibili.mjs B站 video
   platforms/channels.mjs 视频号 video（表单在 wujie Shadow DOM 里）
+  platforms/kuaishou.mjs 快手 video
 ```
 
-native 已经覆盖的：**小红书、抖音、B站、视频号** —— **国内四大平台全部脱离插件**。
+native 已经覆盖的：**小红书、抖音、B站、视频号、快手** —— **五个国内平台全部脱离插件**。
 
 实测耗时（干净 profile、零扩展）：小红书图文 19s / 视频 36s / 长文 8s、
-抖音图文 16s / 视频 24s、B站 30s（含 4:3 封面）、视频号 21s（含封面），
-全部 `stage=awaiting_user`。四平台登录预检并行 10 秒跑完。
+抖音图文 16s / 视频 24s、B站 30s（含 4:3 封面）、视频号 21s（含封面）、
+快手 21s（含封面），全部 `stage=awaiting_user`。四平台登录预检并行 10 秒跑完。
 
-其余平台（YouTube / X / Instagram / Threads / 快手）原生底座还没做，
+其余平台（YouTube / X / Instagram / Threads）按用户指令暂不做原生适配器，
 `runBatch` **按平台粒度回落**：机器上装了发布助手就用插件代码跑，
 插件也没有才明确报「还没做」并跳过 —— **不会静默假装跑过**。
 按平台粒度而不是整批回落的理由：一批里可能既有小红书（native）又有 YouTube（只有插件），

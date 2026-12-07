@@ -146,14 +146,29 @@ async function setCover(ctx) {
   if (!await waitFor(T, `!!${opener}`, 20000, 1000)) { ctx.fail('找不到快手封面入口，请手动设置'); return; }
   if (!await click(T, opener)) { ctx.fail('封面设置没点开，请手动设置'); return; }
 
+  // ⚠️ 点开之后必须等弹层动画走完再点任何东西。
+  // ant-modal 是缩放淡入的，动画中元素 rect 还没到最终位置 —— cdp.click 用的是
+  // 元素中心坐标，动画中算出来会偏，点到空白处：弹层不切页签、也不报错，
+  // 8 秒后就是「封面弹层没有上传框」。实测踩过（等待 0ms 必失败，等 2s 稳过）。
+  await sleep(2000);
+
   // 弹层里切到「上传封面」页签（不是「智能推荐」那一栏）
+  // 必须要求可见：弹层里 header-title-item 有多个，隐藏的那个 rect 是全 0
   const uploadTab = `(()=>{const m=document.querySelector('.ant-modal'); if(!m) return null;
-    return [...m.querySelectorAll('div')].find(x=>String(x.className).includes('header-title-item')&&(x.innerText||'').trim()==='上传封面')||null})()`;
+    return [...m.querySelectorAll('div')].find(x=>String(x.className).includes('header-title-item')
+      &&(x.innerText||'').trim()==='上传封面' && x.getClientRects().length)||null})()`;
   if (!await waitFor(T, `!!${uploadTab}`, 8000)) { ctx.fail('快手封面弹层没有「上传封面」，请手动设置'); return; }
   await click(T, uploadTab);
+  await sleep(1500);
 
+  // 弹层里的上传 input。切页签后要重新渲染，给两次机会；仍没有就再点一次页签
+  // （第一次可能点在动画中间，没生效）。
   const modalInput = `document.querySelector('.ant-modal input[type=file]')`;
-  if (!await waitFor(T, `!!${modalInput}`, 8000)) { ctx.fail('快手封面弹层没有上传框，请手动设置'); return; }
+  if (!await waitFor(T, `!!${modalInput}`, 5000, 500)) {
+    await click(T, uploadTab);
+    await sleep(1500);
+  }
+  if (!await waitFor(T, `!!${modalInput}`, 6000, 500)) { ctx.fail('快手封面弹层没有上传框，请手动设置'); return; }
   await setFiles(T, modalInput, [cover]);
   await sleep(2000);
 
@@ -164,14 +179,31 @@ async function setCover(ctx) {
 
   const confirm = `(()=>{const m=document.querySelector('.ant-modal'); if(!m) return null;
     return [...m.querySelectorAll('span,div,button')]
-      .filter(x=>x.children.length===0&&(x.innerText||'').trim()==='确认'&&x.getClientRects().length).at(-1)||null})()`;
+      .filter(x=>x.children.length===0&&['确认','确定'].includes((x.innerText||'').trim())&&x.getClientRects().length).at(-1)||null})()`;
   if (!await waitFor(T, `!!${confirm}`, 8000) || !await click(T, confirm)) {
     ctx.fail('封面上传后没点上「确认」，请手动确认'); return;
   }
-  await sleep(1500);
-  if (await evaluate(T, `!!document.querySelector('.ant-modal')`)) {
-    ctx.fail('封面弹层还开着，请手动确认'); return;
-  }
+
+  // 等弹层真的关掉。
+  //
+  // 原判据是 `!!document.querySelector('.ant-modal')` —— 太糙：antd 的弹层关闭后
+  // DOM 节点会留一小会儿（淡出动画），而且页面上随时可能存在别的隐藏 modal，
+  // 这样判会误报「封面弹层还开着」。改成「可见」才算开着，并给 12 秒等动画走完。
+  const MODAL_OPEN = `(()=>[...document.querySelectorAll('.ant-modal')].some(m=>{
+    if(!m.getClientRects().length) return false;
+    const w=m.closest('.ant-modal-wrap');
+    return !w || getComputedStyle(w).display!=='none';
+  }))()`;
+  const closed = await waitFor(T, `!(${MODAL_OPEN})`, 12000, 600);
+  if (!closed) { ctx.fail('封面弹层还开着，请手动确认'); return; }
+
+  // 回读：封面区必须出现 blob: 图（本地上传的证据），否则「点过确认」不等于设上了
+  const SET = `(()=>{
+    const box=document.querySelector('[class*=default-cover]')||document.querySelector('[class*=cover-module]');
+    if(!box) return false;
+    return [...box.querySelectorAll('img')].some(i=>(i.src||'').startsWith('blob:'));
+  })()`;
+  if (!await waitFor(T, SET, 8000, 600)) { ctx.fail('点过确认但封面区没出现上传的图，请手动检查'); return; }
   ctx.log('封面：已设置（请在发布前目视检查）');
 }
 
@@ -226,10 +258,63 @@ export default {
       await typeLines(T, p.body || '');
       ctx.log(`文案：${(p.body || '').length} 字`);
 
-      // 话题：快手也是直接输「#话题 」就成标签，不走联想列表
+      // 话题必须写成「标签 DOM」，不能是纯文本。
+      //
+      // 踩过的坑：原来直接 insertText('#话题 ') —— 页面上看着是「#副业」，其实是
+      // 普通文字，颜色和正文一样，发布后也不会挂到话题下。实测（2026-12-07）：
+      //   · 输入 # 不会弹任何联想（快手这个编辑器没有 # 联想，真实按键也不弹）
+      //   · 只有点平台给的「推荐话题」才会生成标签：
+      //     <span is-tag="true"><span class="at-tag-item" data-tag-name="X">#X</span></span>
+      //   · 该结构没有任何 topicId，只有 data-tag-name —— 所以可以自己构造
+      //   · execCommand('insertHTML') 插入后 5 秒仍在（不会被 React 清掉），
+      //     且 .at-tag-item 的 CSS 生效（颜色 rgb(56,80,128)、14px），与原生点击完全一致
+      // 用 insertHTML 而不是改 innerHTML：前者走完整原生输入链路，React 的 onInput
+      // 能收到，受控组件不会把内容回滚。改 innerHTML 则有可能 state 没更新。
       if (p.topics && p.topics.length) {
-        for (const t of p.topics) { await insertText(T, '#' + t + ' '); await sleep(400); }
-        ctx.log(`话题：${p.topics.join('、')}`);
+        const added = [];
+        for (const t of p.topics) {
+          const name = String(t).replace(/^#/, '').trim();
+          if (!name) continue;
+          const r = await evaluate(T, `(()=>{
+            const e=${cSel}; if(!e) return false;
+            e.focus();
+            // 先把光标移到末尾，否则 insertHTML 插到开头
+            const sel=window.getSelection();
+            const range=document.createRange();
+            range.selectNodeContents(e); range.collapse(false);
+            sel.removeAllRanges(); sel.addRange(range);
+            // 用 DOM 构造再取 outerHTML —— 属性引号交给浏览器序列化。
+            // 手拼字符串时 data-tag-name=&quot;X&quot; 会被解析成带引号的值，
+            // 和原生的 data-tag-name="X" 不一致（原生值里没有引号）。
+            const name=${JSON.stringify(name)};
+            const outer=document.createElement('span');
+            outer.setAttribute('is-tag','true');
+            const inner=document.createElement('span');
+            inner.className='at-tag-item';
+            inner.setAttribute('data-tag-name', name);
+            inner.textContent='#'+name;
+            outer.appendChild(inner);
+            return document.execCommand('insertHTML', false, outer.outerHTML+'&nbsp;');
+          })()`);
+          if (r) added.push('#' + name);
+          await sleep(450);
+        }
+
+        // 回读：标签必须真的在 DOM 里（纯文本也算失败，那就是回到老问题）
+        const back = await evaluate(T, `(()=>{
+          const e=${cSel}; if(!e) return {tags:[], names:[]};
+          const els=[...e.querySelectorAll('[is-tag=true] .at-tag-item, .at-tag-item')];
+          return {
+            tags: els.length,
+            names: els.map(x=>x.getAttribute('data-tag-name')||'').filter(Boolean),
+            text: e.innerText||'',
+          };
+        })()`);
+        if (back.tags >= added.length) {
+          ctx.log(`话题：${back.names.join('、') || added.join('、')}（真标签 ${back.tags} 个）`);
+        } else {
+          ctx.fail(`话题没写成标签：期望 ${added.length} 个，页面上只有 ${back.tags} 个（文字是「${String(back.text || '').slice(-40)}」）`);
+        }
       }
     }
 
