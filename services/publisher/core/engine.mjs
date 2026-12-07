@@ -304,8 +304,11 @@ export function bjTime(v) {
   }
 
   // 裸日期时间 → 已经是北京时间，不要换算
+  // 注意 m[1] 是正则捕获组（字符串），必须 Number() —— 早先漏了，
+  // 导致 s.y 是 '2026' 而页面读回的是数字 2026，适配器里 `===` 恒 false，
+  // 快手就表现成「翻不到 2026 年 12 月（当前 2026-12）」这种自相矛盾的报错。
   const m = s0.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2}):(\d{2})/);
-  if (m) return build(m[1], Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+  if (m) return build(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
 
   return build(0, 1, 1, 0, 0);
 }
