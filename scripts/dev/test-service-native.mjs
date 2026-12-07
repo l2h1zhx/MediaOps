@@ -1,0 +1,39 @@
+// 验证 publish-service 已接到 native 底座：
+//   1. 从 native 覆盖范围反查（不碰飞书、不碰 Chrome）
+//   2. _downloadImages 抽出来后两处都能用
+//   3. publishTask 的分派逻辑：native 平台不进 hub，海外平台才进
+import fs from 'node:fs';
+import path from 'node:path';
+import { NATIVE_IDS } from '../../services/publisher/platforms/index.mjs';
+import * as pub from '../../services/publisher/index.mjs';
+
+console.log('=== 执行层 native 覆盖 ===');
+console.log(NATIVE_IDS.join(', '));
+
+const src = fs.readFileSync('services/publish-service/index.mjs', 'utf8');
+
+const checks = [
+  ['publishTask 引 native 入口', /import\('\.\.\/publisher\/index\.mjs'\)/.test(src)],
+  ['publishTask 按 NATIVE_IDS 分派', /NATIVE_IDS\.includes\(p\)/.test(src)],
+  ['剩余平台才走 HUB', /pluginIds\.length[\s\S]{0,300}HUB, 'run'/.test(src)],
+  ['图文通道走 native', /publishProject\(dir, \{ platforms: \['xhs'\] \}\)/.test(src)],
+  ['_downloadImages 已抽出', /async _downloadImages\(content, dir\)/.test(src)],
+  ['_nativeLog 已加', /_nativeLog\(res\)/.test(src)],
+  ['kuaishou 在 videoPlatforms', /videoPlatforms = \[[^\]]*'kuaishou'/.test(src)],
+];
+
+console.log('\n=== 代码断言 ===');
+let bad = 0;
+for (const [name, ok] of checks) {
+  console.log(` ${ok ? 'OK ' : 'FAIL'} ${name}`);
+  if (!ok) bad += 1;
+}
+
+// 实跑：校验一个真实工程，确认 native 入口能过
+const DIR = path.resolve('local/publish/t_kuaishou_native_20261207');
+const c = pub.check(DIR, { platforms: ['kuaishou'] });
+console.log('\n=== check(快手工程) ===');
+console.log('ok:', c.ok, '| kind:', c.kind, '| errors:', c.errors, '| unknown:', c.unknown);
+
+console.log('\n结论:', bad === 0 ? '断言全过' : `${bad} 条断言失败`);
+process.exit(bad === 0 ? 0 : 1);

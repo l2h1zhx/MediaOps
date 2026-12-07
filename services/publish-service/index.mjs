@@ -47,6 +47,7 @@ const PLATFORM_SECTION = {
   xhs: '小红书',
   douyin: '抖音',
   channels: '视频号',
+  kuaishou: '快手',
   'wechat-mp': '公众号',
   youtube: 'YouTube',
   x: 'X',
@@ -64,6 +65,7 @@ const COVER_RATIO = {
   douyin: '3x4',
   bilibili: '4x3',
   channels: '4x3',
+  kuaishou: '4x3',
   youtube: '16x9',
   instagram: '16x9',
 };
@@ -137,7 +139,8 @@ export class PublishService {
     const platform = platformKey(pickSelect(task.platform));
     const content = await this.getContent(task.content_id);
     if (!content) throw new Error(`日历任务 ${taskId} 关联的 contents 记录不存在：${task.content_id}`);
-    if (platform === 'wechat-mp' || platform === 'channels') {
+    if (platform === 'wechat-mp') {
+      // 公众号没有 native 适配器、make-publish 也没有对应章节 —— 只能人工发
       throw new Error(`平台 ${platform} 暂不在发布 md 模板支持范围，跳过`);
     }
     const section = PLATFORM_SECTION[platform];
@@ -289,6 +292,11 @@ export class PublishService {
       pj.platforms.bilibili = { covers: [], title, desc: body, tags };
     } else if (platform === 'douyin') {
       pj.platforms.douyin = { covers: [], title, body, topics: tags };
+    } else if (platform === 'channels') {
+      // 视频号短标题必填 6~16 字；fallback 没有独立短标题字段，从标题截前 16 字
+      pj.platforms.channels = { covers: [], shortTitle: title.slice(0, 16), body, topics: tags };
+    } else if (platform === 'kuaishou') {
+      pj.platforms.kuaishou = { covers: [], title, body, topics: tags };
     } else if (platform === 'youtube') {
       pj.platforms.youtube = { covers: [], title, desc: body, tags };
     } else if (platform === 'x') {
@@ -389,33 +397,22 @@ export class PublishService {
   }
 
   /**
-   * 小红书图文通道。有图就返回结果对象；没图返回 null 让调用方回落视频通道。
+   * 把 contents 里的图片引用下到工程目录 配图/，返回本地路径数组。
    *
-   * 图片从 contents.image_file_tokens 取（飞书云盘链接，逗号分隔），
-   * 缺链接时退回 cover_file_token 单张。
+   * 图片源可能是三种：飞书云盘链接（要走 lark-cli，需要 OAuth 身份）、
+   * 普通 http(s) 链接（裸 fetch 即可）、local: 本地路径。
+   * 已存在且非空的直接复用，避免每次发布都重下。
    *
-   * @param {object} prepared prepareProject 的返回
-   * @param {object} opts { dryRun }
-   * @returns {Promise<object|null>}
+   * @param {object} content contents 记录
+   * @param {string} dir 工程目录
+   * @returns {Promise<{images:string[], tokens:number}>}
    */
-  async _tryPublishXhsImage(prepared, opts = {}) {
-    const dir = prepared.dir;
-    const pj = prepared.publishJson || {};
-    const xhs = pj.platforms?.xhs;
-    if (!xhs) return null;
-
-    // 拼图源清单：多用图字段，没有就用封面
-    const content = await this.getContent(prepared.contentId).catch(() => null);
+  async _downloadImages(content, dir) {
     const tokens = String(
-      (content && (content.image_file_tokens || content.cover_file_token))
-      || '' 
+      (content && (content.image_file_tokens || content.cover_file_token)) || ''
     ).split(',').map((s) => s.trim()).filter(Boolean);
-    if (!tokens.length) {
-      // 没有图 —— 小红书本来就只能发图或视频，交给视频通道
-      return null;
-    }
+    if (!tokens.length) return { images: [], tokens: 0 };
 
-    // 下载图片到工程目录 配图/
     const imgDir = path.join(dir, '配图');
     fs.mkdirSync(imgDir, { recursive: true });
     const images = [];
@@ -445,11 +442,37 @@ export class PublishService {
       }
       if (fs.existsSync(out) && fs.statSync(out).size > 0) images.push(out);
     }
+    return { images, tokens: tokens.length };
+  }
+
+  /**
+   * 小红书图文通道。有图就返回结果对象；没图返回 null 让调用方回落视频通道。
+   *
+   * 图片从 contents.image_file_tokens 取（飞书云盘链接，逗号分隔），
+   * 缺链接时退回 cover_file_token 单张。
+   *
+   * @param {object} prepared prepareProject 的返回
+   * @param {object} opts { dryRun }
+   * @returns {Promise<object|null>}
+   */
+  async _tryPublishXhsImage(prepared, opts = {}) {
+    const dir = prepared.dir;
+    const pj = prepared.publishJson || {};
+    const xhs = pj.platforms?.xhs;
+    if (!xhs) return null;
+
+    // 拼图源清单：多用图字段，没有就用封面
+    const content = await this.getContent(prepared.contentId).catch(() => null);
+    const { images, tokens } = await this._downloadImages(content, dir);
+    if (!tokens) {
+      // 没有图 —— 小红书本来就只能发图或视频，交给视频通道
+      return null;
+    }
 
     if (!images.length) {
       return {
         taskId: pj.id, stage: 'blocked', dir,
-        reason: `小红书图文需要图片，但一张都没下下来（image_file_tokens=${tokens.length} 条）`,
+        reason: `小红书图文需要图片，但一张都没下下来（image_file_tokens=${tokens} 条）`,
       };
     }
 
@@ -461,22 +484,23 @@ export class PublishService {
       };
     }
 
-    const { publishXhsImage } = await import('./xhs-image.mjs');
+    // 图文也走 native 底座（原生 xhs.mjs 有 image 通道，不依赖插件）。
+    // 老实现走 ./xhs-image.mjs —— 那是给「插件时代」补的独立驱动，
+    // 和 native 是两套 CDP 代码，出问题要修两遍。
     const scheduleAt = prepared.schedule?.at || null;
-    console.log(`[publish] 走小红书图文通道：${images.length} 张图`);
+    const pj2 = JSON.parse(JSON.stringify(pj));
+    pj2.kind = 'image';
+    pj2.images = images.map((p) => path.relative(dir, p));
+    pj2.platforms = { xhs: { ...pj.platforms.xhs, covers: [], images: pj2.images } };
 
+    // ⚠️ 用 data 传内存对象，**不写回 publish.json**。
+    // 早先直接覆盖了文件：那次因为定时已过期、校验失败，工程被永久改成 image 形态，
+    // 下次重试还拿着错的 kind 走错通道。工程文件是用户的资产，不能因为一次尝试就被改掉。
+    console.log(`[publish] 走小红书图文通道（native）：${images.length} 张图`);
     let r;
     try {
-      r = await publishXhsImage({
-        images,
-        title: xhs.title || '',
-        body: xhs.body || '',
-        topics: xhs.topics || [],
-        // 注意：scheduleAt 是本地时间语义的 Date，fmtDateTime 直接出「2026-12-04 23:05」。
-        // 绝不能走 toISOString() —— 那会按 UTC 序列化，本地 23:05 变成 15:05，少 8 小时。
-        schedule: scheduleAt ? fmtDateTime(scheduleAt) : '',
-        log: (m) => console.log('  [图文]', m),
-      });
+      const { publishProject } = await import('../publisher/index.mjs');
+      r = await publishProject(dir, { platforms: ['xhs'], data: pj2 });
     } catch (e) {
       return {
         taskId: pj.id, stage: 'failed', dir, channel: 'xhs-image',
@@ -485,14 +509,15 @@ export class PublishService {
       };
     }
 
+    const st = r.states?.xhs;
     return {
       taskId: pj.id,
       stage: r.stage === 'awaiting_user' ? 'awaiting_user' : r.ok ? 'prepared' : 'failed',
       dir, channel: 'xhs-image',
       images: images.length,
-      tabId: r.tabId,
-      hubOut: (r.logs || []).join('\n').slice(0, 2000),
-      error: r.error,
+      tabId: st?.tabId,
+      hubOut: (st?.logs || []).map((l) => `[${l.kind}] ${l.msg}`).join('\n').slice(0, 2000),
+      error: r.error || (st?.logs || []).filter((l) => l.kind === 'err').map((l) => l.msg).join('；') || undefined,
       note: r.stage === 'awaiting_user'
         ? '图文已填好（标题/正文/话题/定时），等待人工点发布（不自动确认）'
         : undefined,
@@ -560,11 +585,13 @@ export class PublishService {
       if (routed) return routed;
     }
 
-    // 真实发布前置检查：视频平台必须有成片，否则 hub 校验必失败且易误发空内容。
+    // 真实发布前置检查：视频平台必须有成片，否则校验必失败且易误发空内容。
     // 不自动造黑屏假视频——那是欺骗用户和平台，明确告知缺什么让用户补。
-    const videoPlatforms = ['douyin', 'bilibili', 'channels', 'xhs'];
+    const videoPlatforms = ['douyin', 'bilibili', 'channels', 'xhs', 'kuaishou'];
     const targetPlatforms = opts.only ? [opts.only] : Object.keys(prepared.publishJson.platforms || {});
     const needVideo = targetPlatforms.find((p) => videoPlatforms.includes(p));
+    // 快手也 ∈ videoPlatforms，但上面的 xhs 图文分流命中时已经 return 了，
+    // 走到这里说明是视频通道，成片必须有。
     if (needVideo) {
       const fs = await import('node:fs');
       const videoPath = path.join(prepared.dir, '成片.mp4');
@@ -576,10 +603,17 @@ export class PublishService {
       }
     }
 
+    // 执行层分派：native 能接的走 native，接不了的才回落插件 hub —— **按平台粒度**。
+    //
+    // 为什么不整批退：一批里可能既有小红书（native）又有 YouTube（只有插件），
+    // 整批退等于把已经去插件化的部分又绑回插件。driver.mjs 那边是同一个思路。
+    const { NATIVE_IDS } = await import('../publisher/platforms/index.mjs');
+    const nativeIds = targetPlatforms.filter((p) => NATIVE_IDS.includes(p));
+    const pluginIds = targetPlatforms.filter((p) => !NATIVE_IDS.includes(p));
+
     // 前置保险：清掉目标平台的残留标签页。
-    // 插件适配器不会重置页面状态 —— 上次失败的页面（如小红书停在「上传失败」error 态）
+    // 适配器不会重置页面状态 —— 上次失败的页面（如小红书停在「上传失败」error 态）
     // 会让「编辑封面」按钮永远不出现，发布卡在「找不到编辑封面」。
-    // 插件会自动升级覆盖，改不了它，所以在我们这侧兜住。
     let cleanNote = '';
     try {
       const { closeStaleTabs } = await import('./clean-tabs.mjs');
@@ -592,32 +626,82 @@ export class PublishService {
     }
     if (cleanNote) console.log(`[publish] ${cleanNote}`);
 
-    // 真实发布：调 hub run
-    const args = [HUB, 'run', prepared.dir];
-    if (opts.only) args.push('--only', opts.only);
-    let out;
-    try {
-      out = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 10 * 60_000 });
-    } catch (e) {
-      // hub 校验失败/平台错误不应让 job 崩溃，返回结构化失败供写回
-      return {
-        taskId, stage: 'failed', dir: prepared.dir,
-        error: String(e.stderr || e.message || '').slice(0, 1000),
-        note: '发布中控返回错误，未执行发布；请检查工程目录前置条件',
-      };
+    const parts = [];
+    let nativeRes = null;
+    let pluginOut = '';
+
+    // ---- native 平台
+    if (nativeIds.length) {
+      try {
+        const { publishProject } = await import('../publisher/index.mjs');
+        nativeRes = await publishProject(prepared.dir, {
+          platforms: nativeIds,
+          onChange: (st) => {
+            const last = st.logs[st.logs.length - 1];
+            if (last) console.log(`  [${st.id}/${st.status}] ${last.msg}`);
+          },
+        });
+        parts.push(...nativeIds.map((id) => {
+          const st = nativeRes.states?.[id];
+          return `${id}：${st?.status || '未执行'}`;
+        }));
+      } catch (e) {
+        return {
+          taskId, stage: 'failed', dir: prepared.dir,
+          error: `原生底座出错：${String(e.message || e).slice(0, 800)}`,
+          note: '执行层抛错，未完成发布；工程目录已生成，可手动仲裁',
+        };
+      }
     }
 
-    // 防重保险 2（平台侧结果判读）+ 状态机：
-    // 国内 manual 平台 hub 只填表、停在「待你点发布」，绝不能标成「已发布」。
-    // 这正是此前 pub_demo_live 假「已发布」的根源。
-    const awaiting = /待你点发布|待你发布|awaiting_user|核对后点|已填写/.test(out);
-    const hasPublished = /已发布|published|发布成功/.test(out) && !awaiting;
-    const stage = awaiting ? 'awaiting_user' : hasPublished ? 'published' : 'prepared';
+    // ---- 只有插件支持的平台（YouTube / X / Instagram / Threads）
+    if (pluginIds.length) {
+      const args = [HUB, 'run', prepared.dir, '--only', pluginIds.join(',')];
+      try {
+        pluginOut = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 10 * 60_000 });
+        parts.push(...pluginIds.map((id) => `${id}：插件通道`));
+      } catch (e) {
+        // 插件侧失败不该吞掉 native 已经填好的结果，合并成一条失败信息
+        const err = String(e.stderr || e.message || '').slice(0, 800);
+        return {
+          taskId,
+          stage: nativeRes?.stage === 'awaiting_user' ? 'awaiting_user' : 'failed',
+          dir: prepared.dir,
+          hubOut: [...(nativeRes ? this._nativeLog(nativeRes) : []), pluginOut].filter(Boolean).join('\n').slice(0, 2000),
+          error: err,
+          cleanNote: cleanNote || undefined,
+          note: `插件平台（${pluginIds.join('、')}）失败：${err.slice(0, 120)}`,
+        };
+      }
+    }
+
+    // 状态机：native 说「待你发布」= 表单填好等人点，绝不能标「已发布」。
+    // 插件通道只有明确写了「已发布」才算发布成功（它自己填表停住会输出「待你点发布」）。
+    const nativeAwaiting = nativeRes?.stage === 'awaiting_user';
+    const pluginSaysAwaiting = /待你点发布|待你发布|awaiting_user|核对后点|已填写/.test(pluginOut);
+    const awaiting = nativeAwaiting || pluginSaysAwaiting;
+    const hasPublished = /已发布|published|发布成功/.test(pluginOut) && !awaiting;
+
+    const nativeLog = nativeRes ? this._nativeLog(nativeRes) : [];
     return {
-      taskId, stage, dir: prepared.dir, hubOut: out.slice(0, 2000),
+      taskId,
+      stage: awaiting ? 'awaiting_user' : hasPublished ? 'published' : 'prepared',
+      dir: prepared.dir,
+      channel: nativeIds.length ? `native(${nativeIds.join('/')})` : 'plugin',
+      hubOut: [...nativeLog, pluginOut].filter(Boolean).join('\n').slice(0, 2000),
       cleanNote: cleanNote || undefined,
       note: awaiting ? '浏览器已填好表单，等待人工点发布（write_uncertain：不自动确认）' : undefined,
     };
+  }
+
+  /** native 结果 → 可读日志行（写进 publish_records 的 hubOut 里） */
+  _nativeLog(res) {
+    const out = [];
+    for (const [id, st] of Object.entries(res.states || {})) {
+      out.push(`--- ${id} : ${st.status}${st.failed ? '（失败）' : ''}`);
+      for (const l of st.logs || []) out.push(`  [${l.kind}] ${l.msg}`);
+    }
+    return out;
   }
 
   // ---------- 写回飞书 ----------
@@ -664,13 +748,29 @@ export class PublishService {
 
   // ---------- 素材 md 生成 ----------
 
-  /** 按 make-publish.mjs 的 md 格式组装发布素材 */
+  /**
+   * 按 make-publish.mjs 的 md 格式组装发布素材。
+   *
+   * ⚠️ 各平台的字段名不一样，make-publish 是按「**字段名：**」逐字匹配的：
+   *   视频号  → 短标题 / 描述（没有「标题」这个字段，写成「标题」会被当正文）
+   *   快手    → 作品描述（可以没有标题）
+   *   其他    → 标题 / 正文（B站是 简介 / 标签）
+   * 写错字段名不会报错，只是那个值被静默丢掉 —— 表现是「填了但页面上没有」。
+   */
   _buildMd(task, content, platform, section) {
     const body = content.platform_body || content.content_title || '';
     const title = content.platform_title || content.content_title || '';
     const tags = (content.hashtags || []).join(' ');
     const now = fmtDate(new Date());
     const schedule = task.scheduled_at ? fmtDateTime(parseDatetime(task.scheduled_at) || new Date()) : '';
+
+    // 按平台挑字段名
+    let titleLabel = '标题';
+    let bodyLabel = '正文';
+    if (platform === 'bilibili') bodyLabel = '简介';
+    else if (platform === 'channels') { titleLabel = '短标题'; bodyLabel = '描述'; }
+    else if (platform === 'kuaishou') { titleLabel = '标题'; bodyLabel = '作品描述'; }
+
     const lines = [
       `# ${title}`,
       `> 序号：${task.task_id || ''}`,
@@ -679,9 +779,9 @@ export class PublishService {
       `## 三、${section}`,
       // make-publish 的 field() 要求「**标签：**」独占一行、值在下一行；
       // 写成同一行会被当成整段正文，标题解析成 248 字超上限
-      `**标题：**`,
+      title ? `**${titleLabel}：**` : '',
       title,
-      body ? `**正文：**` : '',
+      body ? `**${bodyLabel}：**` : '',
       ...(body ? body.split('\n') : []),
       tags ? `**标签：**` : '',
       ...(tags ? [tags] : []),

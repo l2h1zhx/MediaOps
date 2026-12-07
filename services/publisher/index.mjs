@@ -57,11 +57,16 @@ export function check(dir, { platforms } = {}) {
  *
  * @param {string} dir 工程目录（含 publish.json）
  * @param {{platforms?:string[], port?:number, dryRun?:boolean,
- *          onChange?:Function, keepTabs?:boolean}} [opts]
+ *          onChange?:Function, keepTabs?:boolean, data?:object}} [opts]
+ *   data: 用内存里的 publish.json 覆盖磁盘上那份（业务层按需改 kind/images，
+ *         不想污染工程文件时用）。校验和适配器读的都是这份覆盖后的数据。
  */
 export async function publishProject(dir, opts = {}) {
   const p = loadProject(dir);
-  const b = p.data;
+  // data 覆盖：业务层可能要把视频形态临时当图文发（小红书图文通道），
+  // 但**不能把工程里的 publish.json 改掉** —— 那次发布失败后工程就被永久污染了，
+  // 下次重试还会拿着错的 kind 走错通道。所以只在这里替换内存对象，磁盘不动。
+  const b = opts.data ? opts.data : p.data;
   const kind = kindOf(b);
   const port = opts.port || cdp.DEFAULT_PORT;
 
