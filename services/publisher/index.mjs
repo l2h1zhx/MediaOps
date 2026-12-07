@@ -1,0 +1,129 @@
+// 原生发布底座 · 对外入口。
+//
+// 用法（不经插件、不经 driver）：
+//   import { publishProject } from './services/publisher/index.mjs'
+//   const r = await publishProject(dir, { platforms: ['xhs'], dryRun: true })
+//
+// 与旧的 services/publish-service 的分工：
+//   publish-service  飞书任务态、账号错峰、审核联动（业务层）
+//   publisher        纯 DOM 驱动，只接「一个工程目录 + 平台清单」（执行层）
+// 业务层调执行层，执行层不反向依赖业务层。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as cdp from './core/cdp.mjs';
+import * as project from './core/project.mjs';
+import * as engine from './core/engine.mjs';
+import adapters, { NATIVE_IDS, kindsOf, urlFor } from './platforms/index.mjs';
+
+export { cdp, project, engine, adapters, NATIVE_IDS, kindsOf, urlFor };
+
+/** 读工程目录里的 publish.json */
+export function loadProject(dir) {
+  const file = path.join(dir, 'publish.json');
+  if (!fs.existsSync(file)) throw new Error(`找不到 ${file}`);
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return { dir, data };
+}
+
+/** kind 判定：显式 kind > 有 images 当图文 > 当视频 */
+export function kindOf(data) {
+  return data.kind || ((data.images || []).length ? 'image' : 'video');
+}
+
+/**
+ * 校验工程（不启浏览器、不碰网络）。
+ * @returns {{ok:boolean, errors:string[], warnings:string[], kind:string, platforms:string[]}}
+ */
+export function check(dir, { platforms } = {}) {
+  const p = loadProject(dir);
+  const files = project.filesOf(dir);
+  const { errors, warnings } = project.validate(p.data, files);
+  const kind = kindOf(p.data);
+  const ids = platforms && platforms.length ? platforms : Object.keys(p.data.platforms || {});
+
+  // 原生底座能接哪些、接不了哪些，提前说清楚（别等跑到一半才报「没有适配器」）
+  const unknown = [];
+  for (const id of ids) {
+    const sup = kindsOf(id);
+    if (!sup) unknown.push(`${id}（原生底座还没做，需要走插件）`);
+    else if (!sup.includes(kind)) unknown.push(`${id}（只支持 ${sup.join('/')}，这期是 ${kind}）`);
+  }
+  return { ok: errors.length === 0 && unknown.length === 0, errors, warnings, unknown, kind, platforms: ids };
+}
+
+/**
+ * 发布一个工程。
+ *
+ * @param {string} dir 工程目录（含 publish.json）
+ * @param {{platforms?:string[], port?:number, dryRun?:boolean,
+ *          onChange?:Function, keepTabs?:boolean}} [opts]
+ */
+export async function publishProject(dir, opts = {}) {
+  const p = loadProject(dir);
+  const b = p.data;
+  const kind = kindOf(b);
+  const port = opts.port || cdp.DEFAULT_PORT;
+
+  const platformIds = (opts.platforms && opts.platforms.length
+    ? opts.platforms
+    : Object.keys(b.platforms || {})).filter((id) => adapters[id]);
+
+  const missing = (opts.platforms || Object.keys(b.platforms || {})).filter((id) => !adapters[id]);
+  if (!platformIds.length) {
+    return { ok: false, kind, error: `没有可执行的平台：${missing.join('、') || '（空）'}`, states: {} };
+  }
+
+  // 工程目录要绝对路径 —— 适配器用它把 "配图/a.png" 拼成真实路径交给 DOM.setFileInputFiles
+  if (!path.isAbsolute(dir)) dir = path.resolve(dir);
+
+  const chrome = await cdp.ensureChrome({ port });
+
+  const states = await engine.run(
+    { dir, data: b },
+    { adapters, platforms: platformIds, port, onChange: opts.onChange, keepTabs: opts.keepTabs },
+  );
+
+  const failed = Object.values(states).filter((s) => s.failed);
+  // 「已填写」和「待你发布」都是「表单填好了等人点发布」：
+  //   待你发布 = 走过等上传完成的队列（视频通道）
+  //   已填写   = fill() 内部就把上传等完了（图文/长文/播客通道）
+  const awaiting = Object.values(states).filter((s) => s.status === '待你发布' || s.status === '已填写');
+  return {
+    ok: failed.length === 0 && awaiting.length > 0,
+    kind,
+    dir,
+    port,
+    chrome,
+    states,
+    missing,
+    // 明确说清楚现在停在哪一步：程序不点发布按钮，等人工确认真实内容
+    stage: failed.length ? 'failed' : awaiting.length ? 'awaiting_user' : 'no_upload',
+    awaiting: awaiting.map((s) => ({ id: s.id, tabId: s.tabId })),
+    failed: failed.map((s) => ({ id: s.id, logs: s.logs.filter((l) => l.kind === 'err').map((l) => l.msg) })),
+  };
+}
+
+/** 发布后回读链接：打开各平台的「作品管理」页，从页面里取作品 ID + 状态 + 时间 */
+export async function collectLinks(dir, ids, { port = cdp.DEFAULT_PORT } = {}) {
+  const p = loadProject(dir);
+  const out = {};
+  for (const id of ids) {
+    const ad = adapters[id];
+    if (!ad || !ad.links) { out[id] = null; continue; }
+    let tabId;
+    try {
+      tabId = await cdp.openTab(ad.links.url, port, { wait: 4000 });
+      const ok = await cdp.waitFor(tabId, ad.links.ready, 40000, 1000);
+      if (!ok) { out[id] = { error: '作品管理页没加载出来' }; continue; }
+      out[id] = await ad.links.collect(tabId, p.data.platforms?.[id] || {}, p.data, port);
+    } catch (e) {
+      out[id] = { error: e.message };
+    } finally {
+      if (tabId) await cdp.closeTab(tabId, port);
+    }
+  }
+  return out;
+}
+
+export default { publishProject, check, loadProject, kindOf, collectLinks, cdp, project, engine, adapters };

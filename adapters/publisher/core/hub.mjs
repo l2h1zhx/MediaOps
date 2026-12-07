@@ -210,7 +210,7 @@ async function run() {
   let loggedOut = [];
   try {
     await drv.ensure();
-    const lr = await drv.checkLogin(todo.filter(i => i !== 'zsz'));
+    const lr = await drv.checkLogin(todo.filter(i => i !== 'zsz'), projectOf(ep, pj));
     loggedOut = todo.filter(i => i !== 'zsz' && lr[i] && !lr[i].ok);
     if (loggedOut.length) await notify(`🔑 ${ep.name}\n这些平台没登录：${loggedOut.map(i => NAMES[i]).join('、')}\n请现在在专用 Chrome 里扫码，其他平台先跑；扫完 20 分钟内会自动补跑\n${loggedOut.map(i => LOGIN_PAGES[i]).join('\n')}`);
   } catch (e) { console.error('开跑前登录检查出错：' + e.message); }
@@ -233,7 +233,7 @@ async function run() {
   let retry = loggedOut.filter(i => getTask(ep.id, i)?.state === 'not_logged_in');
   for (let k = 0; retry.length && k < 20; k++) {
     await drv.sleep(60000);
-    const lr = await drv.checkLogin(retry).catch(() => ({}));
+    const lr = await drv.checkLogin(retry, projectOf(ep, pj)).catch(() => ({}));
     const ok = retry.filter(i => lr[i] && lr[i].ok);
     if (!ok.length) continue;
     retry = retry.filter(i => !ok.includes(i));
