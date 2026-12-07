@@ -12,16 +12,25 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `test-all-login.mjs` | 四个平台的登录预检，10 秒并行跑完。最快的健康检查 |
+| `test-all-login.mjs` | 五个平台的登录预检，10 秒并行跑完。最快的健康检查 |
 | `test-xhs.mjs` | 小红书图文/视频回归 |
 | `test-bilibili.mjs` | B站回归（视频 + 4:3 封面 + 标签 + 分区 + 定时） |
 | `test-channels.mjs` | 视频号回归（Shadow DOM 表单 + 短标题 + 话题 + 封面 + 定时） |
+| `test-kuaishou.mjs` | 快手回归（作品描述 + 真话题标签 + 封面弹层 + 定时） |
+| `test-service-native.mjs` | 业务层 `publish-service` 端到端（含小红书图文通道走 native） |
+| `test-links.mjs` | 链接回读：按标题在作品管理页找作品 |
+| `test-links-empty.mjs` | 链接回读：0 作品的账号必须返 `null`，不能误报「页面没加载出来」 |
+| `test-dy-links-live.mjs` | 抖音链接回读真实样例（账号里有「征婚」这条） |
+| `test-links-write.mjs` | 链接回读 → 写回飞书，断言 `post_url` + `platform_post_id` 真写进去，跑完自清 |
+| `fix-task-schedule.mjs` | 把某条日历任务的定时改到未来（定时过期会卡 `validate()`） |
 
 ```bash
 node scripts/dev/test-all-login.mjs     # 先跑这个
 node scripts/dev/test-bilibili.mjs
 node scripts/dev/test-channels.mjs
+node scripts/dev/test-kuaishou.mjs
 node scripts/dev/test-xhs.mjs
+node scripts/dev/test-links-write.mjs   # 链接回读 + 写回飞书
 ```
 
 测试工程在 `local/publish/t_*_native_20261207/`（已被 gitignore）。
@@ -35,8 +44,21 @@ node scripts/dev/test-xhs.mjs
 - `stage=awaiting_user`（状态是「待你发布」或「已填写」）
 - 页面上的标题/正文/标签/定时/封面与 publish.json 一致
 
-日志是程序自己写的，页面才是事实。本项目已经踩过三次「假成功」：
-文件缺失静默忽略、`input.files` 错判据、封面判据匹配到系统推荐图。
+日志是程序自己写的，页面才是事实。本项目已经踩过六次「假成功」：
+文件缺失静默忽略、`input.files` 错判据、封面判据匹配到系统推荐图、
+`input.value` 判复选框恒 false、话题写成纯文本不是标签、「点过确认」不等于设上了。
+
+## 飞书 URL 字段：写入传字符串，读回是 markdown
+
+写「帖子链接」时**只能传纯字符串**。传 `{link, text}` 会报：
+
+```
+code 800010701  Cell value does not match any supported shape.
+hint: Use one supported cell value shape: string, number, boolean, null, ...
+```
+
+但**读回**时 lark-cli 会把该字段渲染成 `[url](url)`。这是展示层的行为，不是写坏了 ——
+断言「写进去了」要看字符串里含 `http`，别拿 `startsWith('http')` 判，会永远判失败。
 
 ## 排查顺序（踩过坑，按这个来）
 

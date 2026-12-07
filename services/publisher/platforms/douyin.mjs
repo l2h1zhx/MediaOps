@@ -185,12 +185,20 @@ export default {
   /** 发布后回传链接：作品管理页的 React 数据里有作品 ID 和发布时间 */
   links: {
     url: 'https://creator.douyin.com/creator-micro/content/manage',
-    ready: `document.querySelectorAll('[class*=video-card-info]').length > 0`,
+    // 卡片锚点用 creator-work-card，不是 video-card-info。
+    // 实测（2026-12-07，账号有 18 个作品）：卡片类名是
+    //   creator-work-card-iYKGor video-card-sfaSzz video-card-v2-AelUxA creator-diagnose-card-sCu88B
+    // `[class*=video-card-info]` 一个都匹配不到 —— 而它同时被当作 ready 判据，
+    // 所以整条回读会「永远等不到页面就绪」，看起来像平台没作品。
+    ready: `document.querySelectorAll('[class*=creator-work-card]').length > 0`,
     async collect(T, p, b, port) {
       const a = await evaluate(T, `(()=>{const out=[];
-        for (const c of document.querySelectorAll('[class*=video-card-info]')) {
+        // 只取最外层卡片：内层 __main / __body 也带同一个前缀，会重复计数
+        const CARD='[class*=creator-work-card]';
+        const tops=[...document.querySelectorAll(CARD)].filter(c=>!c.parentElement.closest(CARD));
+        for (const c of tops) {
           const k=Object.keys(c).find(k=>k.startsWith('__reactFiber')); let f=c[k];
-          for (let i=0;i<25&&f;i++,f=f.return){ const pr=f.memoizedProps; if(!pr) continue;
+          for (let i=0;i<30&&f;i++,f=f.return){ const pr=f.memoizedProps; if(!pr) continue;
             const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);
             if(v){ out.push({id:v.aweme_id, title:v.item_title||'', desc:v.desc||'', t:v.publish_time||v.create_time, review:!!(v.status&&v.status.in_reviewing)}); break; } } }
         return out.find(x=>x.title===${JSON.stringify(p.title)} || x.desc.startsWith(${JSON.stringify(p.title)}))||null})()`, port);
@@ -198,6 +206,10 @@ export default {
       const sched = a.t * 1000 > Date.now();
       return {
         status: sched ? '定时' : a.review ? '审核中' : '已发布',
+        // id 必须回传：调用方（publish-service.syncLinks）用它写「作品 ID」字段。
+        // 早先只回 status/url/time，导致 platform_post_id 恒为 null —— 看着发布成功，
+        // 台账里却查不到作品号，对账只能靠人眼。
+        id: String(a.id),
         url: `https://www.douyin.com/video/${a.id}`,
         time: a.t * 1000,
       };

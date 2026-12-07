@@ -180,7 +180,14 @@ export default {
   // 发布后回传状态：视频号作品没有网页链接，只记状态和时间
   links: {
     url: 'https://channels.weixin.qq.com/platform/post/list',
-    ready: `!!(document.querySelector('wujie-app')?.shadowRoot?.querySelector('.post-feed-item'))`,
+    // 就绪 = 有卡片 **或** 空态。
+    // 只判 `.post-feed-item` 是错的：账号没作品时永远等不到，40 秒后误报
+    // 「作品管理页没加载出来」。实测（2026-12-07，0 个作品）Shadow DOM 里写的是
+    // 「视频 (0)」「合集 (0)」。注意要走 innerText —— `textContent` 会把 <style>
+    // 也算进去（实测 291 万字符，正则随便就误命中）。
+    ready: `(()=>{const R=document.querySelector('wujie-app')?.shadowRoot; if(!R) return false;
+      if (R.querySelector('.post-feed-item')) return true;
+      return /视频\\s*\\(\\s*0\\s*\\)|合集\\s*\\(\\s*0\\s*\\)|暂无/.test(R.innerText||R.textContent||'')})()`,
     async collect(T, p) {
       const first = String(p.body || p.shortTitle || '').split('\n')[0].trim();
       if (!first) return null;
@@ -191,6 +198,9 @@ export default {
       const m = text.match(/将于\s*(\d{4}年\d{2}月\d{2}日\s*\d{2}:\d{2})/) || text.match(/(\d{4}年\d{2}月\d{2}日\s*\d{2}:\d{2})/);
       return {
         status: /将于/.test(text) ? '定时' : '已发布',
+        // 视频号作品没有网页链接，也没有稳定可取的对外 ID（页面只有描述和时间）。
+        // id 留空是**事实**，不是漏写：调用方看到空 id 就不写「作品 ID」字段。
+        id: '',
         url: '',
         time: m ? m[1] : '',
         note: '视频号作品没有网页链接',

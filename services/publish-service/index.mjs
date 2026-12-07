@@ -729,11 +729,21 @@ export class PublishService {
             : result.stage === 'failed' || result.stage === 'blocked' ? '失败' : '准备中'
       ),
       prepared_at: encDatetime(now),
-      // 只有真发出去才写发布时间；待人工确认/准备中不写（麦田状态机：不虚构已发布）
+      // 只有真发出去才写发布时间；待人工确认/准备中不写（状态机：不虚构已发布）
       published_at: result.stage === 'published' ? encDatetime(now) : null,
       last_sync_at: encDatetime(now),
       error_message: result.error || result.reason || '',
     };
+
+    // 链接回读结果：只有真正取到 url 才写。
+    // 绝不能因为「没取到」就把已有的链接清空 —— 管理页偶尔加载慢，
+    // 一次空结果不该抹掉上次成功取回的作品地址。
+    if (result.link && result.link.url) {
+      // 同上：字符串写入、读回渲染成 [url](url)，别把渲染值当写坏了。
+      fields.post_url = result.link.url;
+      if (result.link.id) fields.platform_post_id = String(result.link.id);
+    }
+
     const r = await upsertByKey('publish_records', 'publish_id', fields);
 
     // 更新日历状态（发布完成 → 已完成）
@@ -746,8 +756,66 @@ export class PublishService {
     return { publishId, recordCreated: r.created, ...fields };
   }
 
-  // ---------- 素材 md 生成 ----------
+  /**
+   * 发布后回读链接：打开平台「作品管理」页，取回作品 ID / 状态 / 时间，写回飞书。
+   *
+   * 调用时机：人工点完发布之后。程序**不点发布按钮**，所以这里不能自动跟着发布一起跑 ——
+   * 刚填完表时作品还不存在，管理页里查不到，硬跑只会写一堆「没找到」。
+   *
+   * 返回结构按平台区分：
+   *   {url, id?, status?, time?}  取到了
+   *   null                        页面正常但没找到这条作品（还没发布 / 标题被改过）
+   *   {matched:false, reason}     账号下就是没作品
+   *   {error}                     页面没起来
+   *
+   * @param {object} task 日历任务
+   * @param {object} [opts] { dir }
+   */
+  async syncLinks(task, opts = {}) {
+    const taskId = task.task_id || task._record_id;
+    const platform = platformKey(pickSelect(task.platform));
+    const dir = opts.dir || path.join(PUBLISH_DIR, safeId(taskId));
+    if (!fs.existsSync(path.join(dir, 'publish.json'))) {
+      return { taskId, skipped: true, reason: `没有工程目录：${dir}` };
+    }
 
+    const { collectLinks, NATIVE_IDS } = await import('../publisher/index.mjs');
+    if (!NATIVE_IDS.includes(platform)) {
+      return { taskId, skipped: true, reason: `${platform} 还没做原生回读，需要走插件` };
+    }
+
+    const links = await collectLinks(dir, [platform]);
+    const link = links[platform];
+
+    // 写回：只有真取到 url 才写（syncResult 里也是这个口径）
+    const rec = await list('publish_records', {
+      filter: where(F.eq('publish_id', `p_${taskId}`)),
+      limit: 1,
+    });
+    if (!rec.length) {
+      return { taskId, link, written: false, reason: '还没有发布记录，先跑一次 publishTask' };
+    }
+
+    const patch = { last_sync_at: encDatetime(new Date()) };
+    let written = false;
+    if (link && link.url) {
+      // 链接字段只接受纯字符串，别传 {link,text}（会报 800010701）。
+      // 读回时 lark-cli 会渲染成 [url](url)，那是展示层行为，不是写坏了。
+      patch.post_url = link.url;
+      // 各适配器的 collect 都会回 id（视频号除外 —— 它真没有对外 ID，回空串）。
+      // 早先只回 status/url/time，这里恒取不到，platform_post_id 永远是 null。
+      if (link.id) patch.platform_post_id = String(link.id);
+      written = true;
+    }
+    if (!written && link && link.matched === false) {
+      patch.error_message = link.reason || '';
+    }
+    await update('publish_records', rec[0]._record_id, patch);
+
+    return { taskId, link, written };
+  }
+
+  // ---------- 素材 md 生成 ----------
   /**
    * 按 make-publish.mjs 的 md 格式组装发布素材。
    *

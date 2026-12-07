@@ -142,7 +142,22 @@ export async function collectLinks(dir, ids, { port = cdp.DEFAULT_PORT } = {}) {
     try {
       tabId = await cdp.openTab(ad.links.url, port, { wait: 4000 });
       const ok = await cdp.waitFor(tabId, ad.links.ready, 40000, 1000);
-      if (!ok) { out[id] = { error: '作品管理页没加载出来' }; continue; }
+      if (!ok) {
+        // 分不清「页面没起来」和「账号没作品」会误导排查方向。
+        // 实测（2026-12-07）：小红书 0 条笔记、视频号 0 个作品时，
+        // 原 ready 判据（要求有卡片）永远等不到，报出「没加载出来」—— 实际一切正常。
+        // 现在 ready 已把空态算进去，这里再兜一层：能读到明确空态文案就说明是没作品。
+        const body = await cdp.evaluate(tabId, 'document.body.innerText || ""').catch(() => '');
+        const shadow = await cdp.evaluate(tabId,
+          `(()=>{const R=document.querySelector('wujie-app')?.shadowRoot; return R?(R.innerText||''):''})()`,
+        ).catch(() => '');
+        const txt = `${body}\n${shadow}`;
+        const empty = /没有找到相关笔记|全部\s*0|一个稿件都没有|共0个作品|视频\s*\(\s*0\s*\)|暂无/.test(txt);
+        out[id] = empty
+          ? { matched: false, reason: '账号下还没有作品（页面显示空态）' }
+          : { error: '作品管理页没加载出来', bodyLen: body.length };
+        continue;
+      }
       out[id] = await ad.links.collect(tabId, p.data.platforms?.[id] || {}, p.data, port);
     } catch (e) {
       out[id] = { error: e.message };

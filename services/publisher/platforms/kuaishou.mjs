@@ -399,7 +399,7 @@ export default {
         : S === 1 ? '定时'
         : S === 2 || S === 8 ? '转码中'
         : '已发布';
-      return { status, url: `https://www.kuaishou.com/short-video/${c.workId}` };
+      return { status, id: c.workId, url: `https://www.kuaishou.com/short-video/${c.workId}` };
     },
   },
 };

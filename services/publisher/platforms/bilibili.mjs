@@ -248,6 +248,7 @@ export default {
       const sched = a.dtime && a.dtime * 1000 > Date.now();
       return {
         status: sched ? '定时' : (a.state === 0 ? '已发布' : a.state_desc),
+        id: a.bvid, // BV 号，用于写回「作品 ID」字段
         url: `https://www.bilibili.com/video/${a.bvid}`,
         time: (sched ? a.dtime : a.ptime) * 1000,
       };

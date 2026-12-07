@@ -311,7 +311,12 @@ export default {
   /** 发布后回传链接：笔记管理页的卡片里埋着笔记 ID */
   links: {
     url: 'https://creator.xiaohongshu.com/new/note-manager',
-    ready: `document.querySelectorAll('.note-card').length > 0`,
+    // 就绪 = 有卡片 **或** 页面明确写了空态。
+    // 只判 `.note-card` 长 > 0 是错的：账号一条笔记都没有时永远等不到，
+    // collectLinks 40 秒后报「作品管理页没加载出来」—— 那是误报，实际一切正常。
+    // 实测（2026-12-07，账号 0 条笔记）：页面文字是「全部 0」「没有找到相关笔记」。
+    ready: `document.querySelectorAll('.note-card').length > 0
+      || /没有找到相关笔记|全部\\s*0/.test(document.body.innerText)`,
     async collect(T, p, b, port) {
       // 先按标题找；标题在平台上改过就按定时时间找（只认唯一一条）。只读页面，不调接口。
       // 注意：b.schedule 是本地时间语义，这里不做 +8 偏移（插件原版 +8 是错的，会找错时间）
@@ -325,6 +330,7 @@ export default {
       const time = (c.text.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/) || [''])[0];
       return {
         status: /定时发布/.test(c.text) ? '定时' : /审核/.test(c.text) ? '审核中' : '已发布',
+        id, // 笔记 ID，用于写回「作品 ID」字段（早先漏了，platform_post_id 恒 null）
         url: `https://www.xiaohongshu.com/explore/${c.id}`,
         time,
       };
