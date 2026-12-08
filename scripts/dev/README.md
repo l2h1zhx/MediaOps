@@ -25,6 +25,7 @@
 | `test-syncresult-keeps-link.mjs` | 断言 `syncResult`（不含链接信息）不会把已有的 `post_url` 清掉 |
 | `test-crop-top.mjs` | 断言裁切是**从顶部裁**（顶部内容完整、底部水印区裁净），防退回 sips 居中裁 |
 | `test-overlay.mjs` | 断言叠字工序：内嵌底图 + 有遮罩 + **标题逐字不少** + 断行在标点后 + 长标题不溢出 |
+| `test-scene.mjs` | 断言画面描述推断（全链路第 0 环）：清洗四道 + 主体必需 + 暗调风格切换 + AI 失败兜底 |
 | `fix-task-schedule.mjs` | 把某条日历任务的定时改到未来（定时过期会卡 `validate()`） |
 
 ```bash

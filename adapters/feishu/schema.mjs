@@ -261,6 +261,9 @@ export const TABLES = {
       { name: 'platform_title', type: T.TEXT, core: true },
       { name: 'platform_body', type: T.TEXT, core: true },
       { name: 'hashtags', type: T.SELECT, multiple: true, core: false },
+      // 画面描述：给生图用的「拍什么」。AI 只出纯净底图，这张图的画面由这一行决定，
+      // 标题/文字一律后期 overlay 叠 —— 所以这一栏里**不许写要出现在图上的字**。
+      { name: 'visual_scene', type: T.TEXT, core: false },
       { name: 'cover_file_token', type: T.TEXT, core: false },
       { name: 'image_file_tokens', type: T.TEXT, core: false },
       { name: 'version', type: T.NUMBER, core: true },

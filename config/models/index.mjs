@@ -58,6 +58,8 @@ const DEFAULT_TASK_MODELS = {
   content_generate: 'text',
   platform_rewrite: 'text',
   review_analysis: 'text',
+  // 画面描述推断：标题 → 「拍得到的东西」，是生图的输入（见 services/image-service/prompts.mjs）
+  cover_scene: 'text',
   cover_image: 'image',
   inline_image: 'image',
 };

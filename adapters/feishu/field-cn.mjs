@@ -87,6 +87,9 @@ const EXACT = {
   // 内容资产库
   content_id: '内容编号', content_title: '内容标题',
   content_type: '内容类型', platform_title: '平台标题', platform_body: '平台正文',
+  // 画面描述：给生图用的「拍什么」，不含任何要写进图里的文字。
+  // 必须走 EXACT —— 靠词根拼会成「视觉scene」（scene 不在 ROOT 表里）。
+  visual_scene: '画面描述',
   hashtags: '话题标签', cover_file_token: '封面文件标识', image_file_tokens: '图片文件标识',
   version: '版本', model_provider: '模型提供方', model_name: '模型名称',
   review_status: '审核状态',

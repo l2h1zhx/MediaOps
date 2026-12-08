@@ -24,6 +24,7 @@ import { renderOverlayCover } from '../services/card/overlay.mjs';
 import { toPng } from '../services/card/png.mjs';
 import { uploadSet } from '../services/card/preview.mjs';
 import { list, update, F, where, encDatetime } from '../adapters/feishu/records.mjs';
+import { CANVAS } from '../services/image-service/sizes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, 'local', 'overlay');
@@ -32,15 +33,22 @@ const args = process.argv.slice(2);
 const val = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const has = (k) => args.includes(k);
 
-// 画幅：与 AI 底图、发布通道保持一致的精确比例
-const CANVAS = {
-  xhs: { w: 1056, h: 1408 },
-  douyin: { w: 1008, h: 1792 },
-  square: { w: 1080, h: 1080 },
-  bilibili: { w: 1920, h: 1080 },
-  cover4x3: { w: 1440, h: 1080 },
-  channels: { w: 1056, h: 1408 },
-  kuaishou: { w: 1008, h: 1792 },
+/**
+ * 画幅：直接复用 services/image-service/sizes.mjs 的 CANVAS ——
+ * 底图是那个尺寸出的，叠字画布就必须是同一个尺寸，两处各写一份迟早对不上
+ * （对不上时 preserveAspectRatio 会自己裁切填满，看着能出图，但标题位置全偏，很难查）。
+ */
+const CANVAS_MAP = CANVAS;
+
+/** 内容表的 platform（可能中文/数组）→ 画布键 */
+const CANVAS_ALIAS = {
+  小红书: 'xhs', xhs: 'xhs',
+  抖音: 'douyin', douyin: 'douyin',
+  视频号: 'channels', channels: 'channels',
+  快手: 'kuaishou', kuaishou: 'kuaishou',
+  B站: 'bilibili', bilibili: 'bilibili',
+  公众号: 'xhs', 'wechat-mp': 'xhs',
+  square: 'square',
 };
 
 async function main() {
@@ -58,9 +66,16 @@ async function main() {
   const rows = await list('contents', { filter: where(F.eq('content_id', contentId)), limit: 1 });
   const content = rows[0] || null;
 
-  const platform = val('--platform') || 'xhs';
-  const dim = CANVAS[platform];
-  if (!dim) throw new Error(`未知画幅平台「${platform}」，可用：${Object.keys(CANVAS).join('/')}`);
+  // 画幅：显式 --platform 优先；没给就按内容所属平台自动取（别默认 xhs ——
+  // 抖音 9:16 的底图叠在 3:4 画布上会被裁掉两侧，标题就压到主体上了）
+  const platformArg = val('--platform');
+  let platform = platformArg;
+  if (!platform) {
+    const rawP = Array.isArray(content?.platform) ? content.platform[0] : content?.platform;
+    platform = CANVAS_ALIAS[String(rawP || '').trim()] || 'xhs';
+  }
+  const dim = CANVAS_MAP[platform];
+  if (!dim) throw new Error(`未知画幅平台「${platform}」，可用：${Object.keys(CANVAS_MAP).join('/')}`);
 
   const title = val('--title') || (content && (content.platform_title || content.content_title)) || '自媒体封面';
   const kicker = val('--kicker') || '';

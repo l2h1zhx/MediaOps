@@ -21,7 +21,9 @@ import { list, update, F, where, encDatetime } from '../../adapters/feishu/recor
 import { downloadBuffer } from '../../adapters/net/request.mjs';
 import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
-import { NO_TEXT_TAIL, coverPrompt } from './prompts.mjs';
+import { NO_TEXT_TAIL, coverPrompt, cleanScene } from './prompts.mjs';
+import { inferScene } from './scene.mjs';
+import { CROP_SIZES, CANVAS, canvasPlatform } from './sizes.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CACHE_DIR = path.join(ROOT, 'local', 'cache');
@@ -51,6 +53,49 @@ export class ImageService {
       limit: 1,
     });
     return rows[0] || null;
+  }
+
+  /**
+   * 从标题推断「画面描述」——全链路的第 0 环，生图前必须先有它。
+   *
+   * 为什么不让生图模型自己看着标题画：实测「下班2小时副业」这种抽象标题，
+   * 模型只会出一团模糊光影（它不知道「副业」该拍什么）。画面必须先用文本模型
+   * 想成「拍得到的东西」，再生图。这是「选题 → 画面描述 → 底图 → 叠字」里
+   * 早先唯一缺的一环。
+   *
+   * 三层回落，保证链路永不断：
+   *   ① 内容表里已有 visual_scene → 直接用（人工改过就用人的）
+   *   ② AI 推断 → 清洗后仍为空则下一步
+   *   ③ 关键词规则 guessScene() → 通用干净构图（不调 AI，零额度）
+   *
+   * @param {string} title 内容标题
+   * @param {object} [opts] { platform, body, force, contentId }
+   * @returns {Promise<{scene:string, source:'table'|'ai'|'rule'}>}
+   */
+  async resolveScene(title, opts = {}) {
+    const t = String(title || '').trim();
+    if (!t) return { scene: guessScene(''), source: 'rule' };
+
+    // ① 内容表里已经有人写好了 → 尊重人的输入，不再让 AI 覆盖
+    if (opts.contentId && !opts.force) {
+      const c = await this.getContent(opts.contentId);
+      const saved = cleanScene(c?.visual_scene, t);
+      if (saved) return { scene: saved, source: 'table' };
+    }
+
+    // ② AI 推断 → ③ 规则兜底（实现在 scene.mjs，content-service 共用同一份）
+    return inferScene(this.ai, t, { platform: opts.platform, body: opts.body });
+  }
+
+  /**
+   * 一步到位：标题 → 画面描述 → 完整生图提示词。
+   * @param {string} title
+   * @param {object} [opts] { platform, body, contentId, force, style }
+   * @returns {Promise<{prompt:string, scene:string, source:string}>}
+   */
+  async buildCoverPrompt(title, opts = {}) {
+    const { scene, source } = await this.resolveScene(title, opts);
+    return { prompt: coverPrompt(title, { platform: opts.platform, style: opts.style, scene }), scene, source };
   }
 
   /**
@@ -214,6 +259,17 @@ export class ImageService {
     ], { allowFail: true });
 
     // 6. 清理本地临时文件（图在飞书，本地不占空间）
+    //    keepLocal=true 时保留裁好的底图 —— 因为叠字工序（overlay.mjs）需要本地文件：
+    //    它把底图 base64 内嵌进 SVG 再截图，没有本地文件就叠不了字。
+    //    实测踩过：--crop 传完就把底图删了，紧接着 overlay 报「底图不存在」，
+    //    只能从飞书重新下载一遍。所以联跑时（--crop 后接 overlay）必须留一份。
+    if (meta.keepLocal && fs.existsSync(tmpOut)) {
+      const keepPath = path.join(CACHE_DIR, meta.name || `bg-${Date.now()}.png`);
+      fs.mkdirSync(path.dirname(keepPath), { recursive: true });
+      fs.copyFileSync(tmpOut, keepPath);
+      for (const f of [tmpIn, tmpWashed]) if (fs.existsSync(f)) fs.unlinkSync(f);
+      return { url: feishuUrl, fileToken, target: config.target, name, localPath: keepPath };
+    }
     for (const f of [tmpIn, tmpOut, tmpWashed]) {
       if (fs.existsSync(f)) fs.unlinkSync(f);
     }

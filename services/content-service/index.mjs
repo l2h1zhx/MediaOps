@@ -30,6 +30,7 @@ import {
 } from '../../adapters/feishu/records.mjs';
 import { platformCN, providerCN, promptCN } from '../../adapters/feishu/labels.mjs';
 import { createGateway } from '../ai-gateway.mjs';
+import { inferScene } from '../image-service/scene.mjs';
 
 /** 生成一个稳定 content_id（母版用 topic 派生，平台版本加平台后缀） */
 function contentIdFor(topicId, platform) {
@@ -231,11 +232,30 @@ export class ContentService {
     const rest = cut.join('\n') || body;
     const tags = this._extractTags(rest, platformRules.maxTags);
 
+    // 画面描述：在这里一并产出，而不是等生图时再猜。
+    // 理由：这一环的本质是「把标题翻译成拍得到的东西」，跟改写文案是同一件事，
+    // 让模型在理解完标题、写完正文的上下文里顺手给一句，比事后单看标题瞎猜准得多。
+    //
+    // 优先级：**本平台版本自己的** > 母版 > 重新推断。
+    // 早先只读母版，结果人改了小红书那行的画面描述，一重跑就被母版的旧值盖回去 ——
+    // 而人真正会去改的就是平台版本这一行（生图读的也是这一行）。
+    const savedScene =
+      String(existing?.visual_scene || '').trim() || String(master.visual_scene || '').trim();
+    let scene = '';
+    if (savedScene) {
+      scene = savedScene;
+    } else {
+      const inf = await inferScene(this.ai, platformTitle, { platform, body: rest });
+      scene = inf.scene;
+      if (inf.source !== 'ai') console.log(`  ⚠️ ${platform} 画面描述走了规则兜底`);
+    }
+
     const final = {
       ...fields,
       platform_title: platformTitle,
       platform_body: rest,
       hashtags: encSelect(tags),
+      visual_scene: scene,
     };
 
     if (existing) {
