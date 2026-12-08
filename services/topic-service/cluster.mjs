@@ -383,10 +383,21 @@ export function quotaPick(items, opts) {
   var skipped = [];
 
   c.clusters.forEach(function (cl) {
-    // 簇内先按分数降序（分数就是「值不值得做」），再按条数少的优先
+    // 簇内排序：分数 → 热度 → 标题利落度。
+    //
+    // 为什么加热度这一层（2026-12-08 实测）：
+    //   新口径下「档内位置」是 6 项 boolean 事实算出来的，只有 64 种组合、
+    //   32 个可能值，而 AI 绝大多数时候给「6 项成立 5 项、只缺一手素材」= pos 0.78，
+    //   于是 30 条抽样里 21 条**同分 8.61**。这不是 bug，是布尔粒度不够。
+    //   与其继续把评分规则调细（会把简单的事做复杂），不如承认：
+    //   档位负责「值不值得做」，热度负责「值得做的里面先做哪条」——
+    //   两层分工比让一个分数承担两件事清晰。
+    // 热度缺失（32% 的源没有热榜数据）不淘汰，排到有热度的后面即可。
     var sorted = cl.items.slice().sort(function (x, y) {
       var sx = Number(x.score || 0), sy = Number(y.score || 0);
       if (sy !== sx) return sy - sx;
+      var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
+      if (hy !== hx) return hy - hx;
       return String(x.title).length - String(y.title).length;
     });
 
@@ -424,6 +435,8 @@ export function quotaPick(items, opts) {
   var unrecSorted = unrec.slice().sort(function (x, y) {
     var sx = Number(x.score || 0), sy = Number(y.score || 0);
     if (sy !== sx) return sy - sx;
+    var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
+    if (hy !== hx) return hy - hx;
     return String(x.title).length - String(y.title).length;
   });
   var unrecTaken = 0;
@@ -440,11 +453,13 @@ export function quotaPick(items, opts) {
     unrecTaken += 1;
   });
 
-  // 统一排序 + 截断：簇代表和未识别候选放一起按分数说话。
-  // 同分时簇内已判过撞车的（有题材归属）优先于题材待判的 —— 前者信息更完整。
+  // 统一排序 + 截断：簇代表和未识别候选放一起按「分数 → 热度 → 题材归属」说话。
+  // 同分同热度时，有题材归属的（已判过撞车）优先于题材待判的 —— 前者信息更完整。
   picked.sort(function (x, y) {
     var sx = Number(x.score || 0), sy = Number(y.score || 0);
     if (sy !== sx) return sy - sx;
+    var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
+    if (hy !== hx) return hy - hx;
     if (!!x.pendingClassify !== !!y.pendingClassify) return x.pendingClassify ? 1 : -1;
     return String(x.title).length - String(y.title).length;
   });

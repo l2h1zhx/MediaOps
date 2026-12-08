@@ -13,9 +13,13 @@
  *   node scripts/topic.mjs --pick                 批量初筛：一题材一条，带理由（只读）
  *   node scripts/topic.mjs --pick --write         把推荐结果写回飞书（改 decision）
  *   node scripts/topic.mjs --cluster              只看题材簇分布，不推荐
+ *   node scripts/topic.mjs --rescore              用新口径（5档+双评）重评老选题（预览）
+ *   node scripts/topic.mjs --rescore --write      真实写回飞书
+ *   node scripts/topic.mjs --rescore --limit 20   分批跑（断点续跑，已评过的自动跳过）
  */
 
 import { createTopicService } from '../services/topic-service/index.mjs';
+import { list } from '../adapters/feishu/records.mjs';
 import { quotaPick, clusterTopics } from '../services/topic-service/cluster.mjs';
 
 const args = process.argv.slice(2);
@@ -58,16 +62,63 @@ async function main() {
     return;
   }
 
+  if (has('--rescore')) {
+    // 库里有 214 条待决策选题还是旧口径分数（均值 7.29、标准差 0.24），
+    // 规则换了两轮但数据没重算 —— 等于新规则一条都没上线。
+    // 重评只改分，不动 decision：AI 出分，拍板归人。
+    const { rescoreTopics } = await import('../services/topic-service/rescore.mjs');
+    const limit = Number(val('--limit') || 0);
+    const write = has('--write');
+    console.log(`重评待决策选题${write ? '（写回飞书）' : '（预览，不写）'}${limit ? `，本批 ${limit} 条` : ''}...`);
+    const t0 = Date.now();
+    const r = await rescoreTopics({ write, limit, minOldScore: Number(val('--min-old') || 0) });
+    if (r.error) { console.log('✗', r.error); return; }
+    console.log(`待决策 ${r.pending} 条：已重评过 ${r.alreadyRescored} 条，本批评 ${r.batchSize} 条，失败 ${r.failed} 条`);
+    if (write) console.log(`已写回 ${r.written} 条`);
+    console.log('');
+    for (const x of r.results) {
+      if (x.error) { console.log(`  ✗ ${x.title.slice(0, 30)}: ${x.error}`); continue; }
+      const flag = x.decision === '做' ? '✓' : (x.decision === '改方向' ? '~' : '✗');
+      const stab = x.stable ? '' : ' (不稳定)';
+      const dup = x.dupWith ? ` 撞车:${String(x.dupWith).slice(0, 16)}` : '';
+      console.log(`  ${flag} 旧${x.oldScore.toFixed(2)} → 新${String(x.newScore).padEnd(5)} [${x.tierLabel}]${stab}${dup}  ${x.title.slice(0, 26)}`);
+    }
+    if (r.summary) {
+      const m = r.summary;
+      console.log('\n=== 重评后分布 ===');
+      console.log('档位:', Object.entries(m.tierDist).map(([k, v]) => `${k} ${v}`).join(' / '));
+      console.log(`新分：均值 ${m.newMean}  标准差 ${m.newSd}  区间 ${m.newRange[0]}~${m.newRange[1]}`);
+      console.log(`「做」档 ${m.passCount} 条（通过率 ${m.passRate}%），不稳定 ${m.unstable} 条，撞车 ${m.dupHits} 条`);
+      console.log(`耗时 ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+    }
+    return;
+  }
+
   if (has('--pick') || has('--cluster')) {
     // 批量初筛：把库里所有「待决策」选题按题材簇配额筛一遍，只留每题材一条。
     // 这是「人一次能认真看的量」与「库里 168 条」之间唯一的收敛手段。
     const rows = await ts.getAllTopics();
+    // 热度在 trends 表，要按 trend_ids 关联进来。
+    // 为什么不在评分里解决（2026-12-08）：档内位置是 6 项 boolean 算的，只有 32 个可能值，
+    // AI 绝大多数时候给「只缺一手素材」→ 21 条同分 8.61。布尔粒度不够，调不出来。
+    // 档位管「值不值得做」，热度管「值得做的先做哪条」，两层分工比一个分数硬扛清晰。
+    const trends = await list('trends', { all: true });
+    const heatOf = new Map();
+    for (const t of trends) {
+      const id = String(t.trend_id || '');
+      if (id) heatOf.set(id, Number(t.heat_score || 0));
+    }
     const items = rows.map((r) => {
       let total = 0;
       try { total = Number(JSON.parse(r.topic_angle || '{}')['加权总分'] || 0); } catch { /* 老记录没有 */ }
+      // 一条选题可能关联多个热点（同事件多平台），取最高热度 —— 按最好的那个算
+      const ids = Array.isArray(r.trend_ids) ? r.trend_ids : (r.trend_ids ? [r.trend_ids] : []);
+      let heat = 0;
+      for (const id of ids) heat = Math.max(heat, heatOf.get(String(id)) || 0);
       return {
         title: String(r.topic_title || ''),
         score: total,
+        heat,
         topic_id: r.topic_id || '',
         priority: Array.isArray(r.priority) ? r.priority[0] : r.priority || '',
         decision: Array.isArray(r.decision) ? r.decision[0] : r.decision || '',
@@ -97,7 +148,8 @@ async function main() {
     console.log(`题材簇 ${q.stats.clusters} 个，簇内撞车 ${q.stats.dupPairs} 对，未识别 ${q.stats.unrecognized} 条（其中 ${q.stats.pickedUnrecognized} 条进了推荐）\n`);
     console.log('=== 推荐清单 ===');
     q.picked.forEach((p, i) => {
-      console.log(`${String(i + 1).padStart(2)}. [${p.clusterLabel}] ${Number(p.score).toFixed(2)}  ${p.title}`);
+      const heatTxt = p.heat ? `${(p.heat / 10000).toFixed(0)}万` : '—';
+      console.log(`${String(i + 1).padStart(2)}. [${p.clusterLabel}] ${Number(p.score).toFixed(2)} 热度${heatTxt.padStart(6)}  ${p.title}`);
       if (p.dupWith && p.dupWith.length) {
         for (const d of p.dupWith) console.log(`      撞车：${String(d).slice(0, 50)}`);
       }
