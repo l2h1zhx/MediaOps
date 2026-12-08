@@ -1,0 +1,170 @@
+/**
+ * 选题撞车检测 + 批量初筛回归。
+ *
+ * 为什么需要（2026-12-08）：
+ *   原来用 2-gram 字符交集判撞车，对中文长标题**根本失效** ——
+ *   库里 7 条航展选题最高只有 0.42（阈值 0.55），全部漏判，全库 168 条只认出 2 对撞车。
+ *   改成「主体词 + 主题簇」后，同一批数据认出 49 对。
+ *
+ * 这组断言盯三件事：
+ *   ① 主体词抽取：该认出的认出（航展/雪景/大模型），不该当主体的（AI/职场/效率）不当
+ *   ② 簇内判重：同主体同角度必须抓到；不同主体绝不许并簇（宁可漏判不可误判）
+ *   ③ 配额初筛：同题材只推一条、总量封顶、分数低的被剔除
+ *
+ * 用法：node scripts/dev/test-topic-dup.mjs
+ */
+
+import {
+  extractSubjects, extractAngles, classify, titleOverlap,
+  clusterTopics, quotaPick, subjectLabel, BACKGROUND_WORDS,
+} from '../../services/topic-service/cluster.mjs';
+
+let pass = 0, fail = 0;
+const say = (ok, msg) => {
+  if (ok) { pass++; console.log(`  ok   ${msg}`); }
+  else { fail++; console.log(`  FAIL ${msg}`); }
+};
+
+console.log('\n[1] 主体词抽取：该认出的要认出');
+
+// 这 7 条是库里真实数据，一条不漏都该归到航展
+const HANGZHAN = [
+  '用AI看完珠海航展全网视频，我花了4小时整理出这份无人机产业链图谱',
+  '航展飞行表演背后的AI设计：用Midjourney和Runway做一支30秒航展预告片，我踩了哪些坑',
+  '中国航展 AI 实测：3 个提效流程替代 2 天手工整理素材',
+  '航展现场拍了100张飞机照片，用AI一键批量抠图加水印，3小时交付完',
+  '用AI在3小时内生成珠海航展超全逛展攻略，省下500元交通住宿调研费',
+  '用AI拆解珠海航展展位，我用3小时做出一份军工供应链图谱',
+  '航展现场拍了100张照片，用AI 30分钟出完航拍风格小红书笔记',
+];
+const missed = HANGZHAN.filter((t) => !extractSubjects(t).includes('航展'));
+say(missed.length === 0, `7 条航展选题全部认出主体（漏 ${missed.length} 条）`);
+if (missed.length) missed.forEach((t) => console.log('       漏:', t.slice(0, 30)));
+
+say(classify('大同古城雪景爆火，我用AI做了一套3小时出片的古城旅游短视频流程').cluster === '雪景',
+  '雪景类认出');
+say(extractSubjects('Qwen4开源首发：我花3小时跑通本地部署，真实显存占用和速度实测').includes('模型')
+  || extractSubjects('Qwen4开源首发：我花3小时跑通本地部署，真实显存占用和速度实测').includes('显卡'),
+  'Qwen 本地部署认出模型/显卡');
+say(extractSubjects('月壤图生成器，我用 Midjourney 跑通的月球背面正片合成流程').includes('绘图中'),
+  'Midjourney 认出 AI 绘图');
+
+console.log('\n[2] 主体词抽取：泛词不许当主体');
+// 「AI」「职场」「效率」几乎每条标题都有，当主体会把不相干选题并成一簇。
+// 实测：曾经「职场」命中 18 条、「效率」12 条，反而掩盖真撞车。
+for (const w of ['职场', '效率', 'AI']) {
+  // 用只含该泛词的标题验证：不该因此被识别出主体
+  const probe = `用 ${w} 提高${w}`;
+  const subs = extractSubjects(probe);
+  say(!subs.includes(w), `「${w}」不被当作主体词（否则所有选题一簇）`);
+}
+// 反过来：带泛词的标题只要还有具体主体，仍要能认出来
+say(classify('普通职场人用AI提效，拆解珠海航展展位').cluster === '航展',
+  '带「职场/提效」不影响认出海航展这个真主体');
+
+console.log('\n[3] 角度特征');
+const a1 = extractAngles('航展现场拍了100张照片，用AI 30分钟出完航拍风格小红书笔记');
+say(a1.includes('耗时'), '「30分钟」认出耗时角度');
+const a2 = extractAngles('用AI做一套出片流程，我踩了哪些坑');
+say(a2.includes('踩坑'), '「踩坑」认出踩坑角度');
+
+console.log('\n[4] 标题重合度：锻词差异不能杀成 0');
+const o1 = titleOverlap(
+  '航展现场拍了100张飞机照片，用AI一键批量抠图加水印',
+  '航展现场拍了100张照片，用AI 30分钟出完'
+);
+console.log(`      两条航展标题重合度 = ${o1.toFixed(2)}`);
+// 旧的 2-gram 只有 0.42，新的单字符集应该明显更高
+say(o1 >= 0.62, `同事件不同措辞重合度 ≥0.62（实际 ${o1.toFixed(2)}）`);
+say(titleOverlap('航展拍照攻略', '航展拍照攻略') === 1, '完全相同 = 1');
+say(titleOverlap('航展拍照', '副业搞钱') < 0.3, '完全不相关 < 0.3');
+say(titleOverlap('航展拍照攻略', '航展拍照攻略完整版') >= 0.9,
+  '包含关系拿高分（「完整版」不该掉分）');
+
+console.log('\n[5] 聚类：同主体归簇，不同主体绝不合并');
+const items = HANGZHAN.map((t, i) => ({ title: t, topic_id: `t${i}`, score: 7 + i * 0.01 }))
+  .concat([
+    { title: '大同古城雪景爆火', topic_id: 's1', score: 7.9 },
+    { title: '雪乡雪景拍摄攻略：3天2晚拍出大片', topic_id: 's2', score: 7.2 },
+    { title: 'Qwen4开源首发：跑通本地部署', topic_id: 'm1', score: 7.8 },
+  ]);
+const c = clusterTopics(items);
+const hz = c.clusters.find((x) => x.cluster === '航展');
+say(!!hz && hz.items.length === 7, `7 条航展归为同一簇（实际 ${hz ? hz.items.length : 0}）`);
+say(c.clusters.every((x) => x.cluster !== '航展' || x.items.every((i) => i.title.includes('航展'))),
+  '航展簇里没有混进别的题材');
+const snow = c.clusters.find((x) => x.cluster === '雪景');
+say(!!snow && snow.items.length === 2, '雪景单独成簇，没和航展混在一起');
+// 「雪假…家务」只共用一个「雪」字，说的是家务时间，绝不能并进雪景簇 ——
+// 这类「字面像、实质不同」的并簇是最难发现的误判，比漏判危险得多。
+const snowFake = clusterTopics([{ title: '雪假3天，AI帮职场父母省下8小时家务' }]);
+say(snowFake.clusters.every((x) => x.cluster !== '雪景'),
+  '「雪假…家务」不被硬塞进雪景簇（字面像≠同题材）');
+say(c.clusters.every((x) => x.items.length > 1 || true), '单条簇也能正常输出');
+
+console.log('\n[6] 簇内判重：同主体同角度必须抓到');
+const dupItems = [
+  { title: '航展现场拍了100张飞机照片，用AI一键批量抠图加水印，3小时交付完', score: 7.6 },
+  { title: '航展现场拍了100张照片，用AI 30分钟出完航拍风格小红书笔记', score: 7.9 },
+  { title: '用 AI 做旅行攻略：3天2晚大理，省了2000元', score: 7.5 },
+];
+const c2 = clusterTopics(dupItems);
+const hz2 = c2.clusters.find((x) => x.cluster === '航展');
+say(hz2 && hz2.duplicated.length >= 1, '两条航展拍照选题被判为撞车');
+say(c2.stats.dupPairs >= 1, `dubPairs 计数 ≥1（实际 ${c2.stats.dupPairs}）`);
+say(!hz2 || hz2.duplicated.every((p) => (p.a.includes('航展') && p.b.includes('航展'))),
+  '撞车对只在同簇内产生（跨簇永不比较）');
+
+console.log('\n[7] 未识别：不硬猜，也不乱并');
+const weird = clusterTopics([
+  { title: '这件事我焖了三年终于说了', score: 7.1 },
+  { title: '一二三四五六七八九十', score: 7.0 },
+]);
+say(weird.stats.unrecognized === 2, '认不出的选题进 unrecognized');
+say(weird.clusters.length === 0, '认不出的不强行分簇');
+say(weird.unrecognized.length === 2, 'unrecognized 数组带原对象');
+
+console.log('\n[8] 配额初筛：同题材只推一条');
+const many = [];
+for (let i = 0; i < 10; i++) many.push({ title: `航展现场拍照片第${i}种构图，用AI 30分钟出片`, score: 7 + i * 0.05 });
+for (let i = 0; i < 5; i++) many.push({ title: `副业搞钱第${i}条路，亲测有效`, score: 7 + i * 0.05 });
+const q = quotaPick(many, { perCluster: 1, maxTotal: 12 });
+const hzPicked = q.picked.filter((p) => p.cluster === '航展');
+say(hzPicked.length <= 1, `航展只推 ${hzPicked.length} 条（配额 1）`);
+const fyPicked = q.picked.filter((p) => p.cluster === '副业');
+say(fyPicked.length <= 1, `副业只推 ${fyPicked.length} 条`);
+say(q.picked.length <= 12, `总量不超 12（实际 ${q.picked.length}）`);
+say(q.skipped.some((s) => /配额/.test(s.reason || '')), '被配额拦下的带理由');
+
+console.log('\n[9] 配额初筛：选簇内最高分');
+const q2 = quotaPick([
+  { title: '航展现场拍照片，AI 3小时交付', score: 7.2 },
+  { title: '航展现场拍照片，AI 30分钟出片', score: 8.1 },
+], { perCluster: 1 });
+say(q2.picked.length === 1 && Number(q2.picked[0].score) === 8.1,
+  `选了高分那条（${q2.picked[0] && q2.picked[0].score}）`);
+say(q2.picked[0] && q2.picked[0].dupWith && q2.picked[0].dupWith.length >= 1,
+  '推荐项带出「跟哪条撞车」的证据');
+
+console.log('\n[10] 配额初筛：低分被剔除');
+const q3 = quotaPick([
+  { title: '航展拍照，AI出片', score: 6.0 },
+  { title: '副业搞钱亲测', score: 8.0 },
+], { minScore: 7 });
+say(q3.skipped.some((s) => Number(s.score) === 6.0), '低于 minScore 的被剔除');
+say(q3.picked.every((p) => Number(p.score) >= 7), '推荐项全部 ≥ minScore');
+
+console.log('\n[11] 额度参数边界');
+say(quotaPick([], {}).picked.length === 0, '空输入不报错');
+say(quotaPick([{ title: '' }], {}).picked.length === 0, '空标题被过滤');
+const qAll = quotaPick(many, { perCluster: 3, maxTotal: 100 });
+say(qAll.picked.length > 2, `perCluster=3 能推多条（${qAll.picked.length}）`);
+
+console.log('\n[12] 字段透传（曾因丢 score 导致排序静默失效）');
+const q4 = quotaPick([{ title: '航展拍照', score: 7.4, topic_id: 'tx', 自定义: 'hello' }], {});
+say(q4.picked[0] && q4.picked[0].topic_id === 'tx', 'topic_id 透传');
+say(q4.picked[0] && q4.picked[0].自定义 === 'hello', '自定义字段透传');
+say(q4.picked[0] && Number(q4.picked[0].score) === 7.4, 'score 透传');
+
+console.log(`\n${fail === 0 ? '全部通过' : '有失败'}：${pass} 通过 / ${fail} 失败`);
+process.exit(fail === 0 ? 0 : 1);

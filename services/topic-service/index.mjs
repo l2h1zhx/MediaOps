@@ -18,6 +18,7 @@
 
 import { list, create, update, F, where, encSelect, encNumber, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
+import { classify, titleOverlap, subjectLabel } from './cluster.mjs';
 
 const DECISION_THRESHOLD = { do: 7, redirect: 5 };
 
@@ -128,28 +129,53 @@ export class TopicService {
     return out;
   }
 
-  /** 标题语义相似度（0-1）：中文按 2-gram 字符交集，兼顾同义字面差异 */
+  /**
+   * 标题语义相似度（0-1）。
+   *
+   * 保留这个方法只为兼容老调用方，实现已转交 cluster.mjs 的 titleOverlap。
+   * **别再改回 2-gram**：实测 7 条航展选题两两最高才 0.42（阈值 0.55）全部漏判，
+   * 因为中文长标题措辞一换 2-gram 交集就被稀释，信息量越大分数越低，方向是反的。
+   */
   _titleSimilarity(a, b) {
-    const ta = String(a || '').replace(/[\s，。！？、,.!?]/g, '');
-    const tb = String(b || '').replace(/[\s，。！？、,.!?]/g, '');
-    if (!ta || !tb) return 0;
-    if (ta === tb) return 1;
-    const grams = (s) => { const g = new Set(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
-    const ga = grams(ta), gb = grams(tb);
-    if (!ga.size || !gb.size) return 0;
-    let inter = 0;
-    for (const x of ga) if (gb.has(x)) inter++;
-    return inter / Math.max(ga.size, gb.size);
+    return titleOverlap(a, b);
   }
 
-  /** 找与目标标题最相似的历史标题（语义撞车；阈值 0.55） */
+  /**
+   * 找与目标标题疑似撞车的历史标题。
+   *
+   * 判定口径换成「同题材簇内比」，不再全库两两比：
+   *   - 不同主体词的选题天然是不同选题，**永不比较**（避免「航展」和「副业」因为
+   *     都写了「3小时」「AI」被误判撞车，那会让人丢掉好选题）
+   *   - 同簇内：字面高度重合，或「有共同角度 + 字面中等重合」才算撞车
+   *
+   * 认不出主体词的标题 → 直接返回 null（不比撞车），
+   * **不判 ≠ 不值得做**，只是无法判断。别在这里拦下它。
+   */
   async _closestTitle(title, memory) {
-    let best = null, bestScore = 0;
+    const me = classify(title);
+    if (!me.recognized) return null;
+    let best = null, bestScore = 0, bestShared = [];
     for (const m of memory) {
-      const s = this._titleSimilarity(title, m);
-      if (s > bestScore) { bestScore = s; best = m; }
+      if (String(m) === String(title)) continue;
+      const other = classify(m);
+      if (!other.recognized) continue;
+      // 跨簇永不比较
+      if (other.cluster !== me.cluster) continue;
+      const overlap = titleOverlap(title, m);
+      const shared = me.angles.filter((x) => other.angles.indexOf(x) >= 0);
+      const isDup = overlap >= 0.62 || (shared.length > 0 && overlap >= 0.42);
+      if (isDup && overlap > bestScore) {
+        bestScore = overlap; best = m; bestShared = shared;
+      }
     }
-    return bestScore >= 0.55 ? { similar: true, hit: best, score: Math.round(bestScore * 100) / 100 } : null;
+    if (!best) return null;
+    return {
+      similar: true,
+      hit: best,
+      score: Math.round(bestScore * 100) / 100,
+      cluster: subjectLabel(me.cluster),
+      sharedAngles: bestShared,
+    };
   }
 
   /** 取账号风格库（账号匹配维度用） */
