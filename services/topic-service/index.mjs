@@ -23,6 +23,44 @@ import { mergeCalls, scoreInTier, tierLabel, tierPromptBlock, SCORE_CALLS, posit
 
 const DECISION_THRESHOLD = { do: 7, redirect: 5 };
 
+/**
+ * 信源分级：不同来源的「热度」可信度不同，用不同分数线。
+ *
+ * 为什么只做这一条（2026-12-08 裁决）：
+ *   读过 Horizon/AIHOT 的完整体系（校准脚本、跨源去重、信源分级），按「极简轻量」总纲逐条验：
+ *   - 人工标注 200 条做校准 → **不做**：要人花两天，且选题库每天新增会过期；
+ *     替代方案是拿真实库存做前后对比（撞车判得准不准就是这么验的）
+ *   - 跨源去重 → **不做**：实测 950 条热点里只有 30 条冗余（3%），收益不值
+ *   - 信源分级 → **做**：10 个源、191/192 选题都带 trend_ids 关联完整，改一个表就够
+ *
+ * 分级依据（不是查来的权威名单，是本项目实测的信源特性）：
+ *   T1 一手/垂直：RSS 科技媒体（ithome/sspai/HN）—— 编辑把关过，热点基本是真事
+ *   T2 平台热榜：微博/头条/百度/抖音/知乎/B站 —— 热度真实但掺大量标题党和无价值八卦
+ * 门槛机制：T2 来源的要求更高（同样的选题，平台热榜来的要多证明自己一点）。
+ */
+var SOURCE_TIER = {
+  // 与 sources 表的 source_id 逐一对齐（2026-12-08 核对）：
+  // sources 共 10 个源，rss_ars 目前还没采到热点，但也属 T1，一起列上免得以后漏
+  T1: ['rss_ithome', 'rss_sspai', 'rss_hn', 'rss_ars', 'hackernews'],
+  T2: ['weibo', 'toutiao', 'baidu', 'douyin', 'zhihu', 'bilibili'],
+};
+
+/** 信源 id → 档位。认不出来源按 T2 处理（保守：要多证明自己） */
+function sourceTierOf(sourceId) {
+  var id = String(sourceId || '').trim();
+  if (SOURCE_TIER.T1.indexOf(id) >= 0) return 'T1';
+  return 'T2';
+}
+
+/**
+ * 按信源档位调整分数线。
+ * 只有 T2 需要额外门槛，T1 用基础线 —— 这样「加个 RSS 源」不会被误伤。
+ */
+function scoreFloorFor(tier, baseMin) {
+  var base = Number(baseMin) || 7;
+  return tier === 'T1' ? base : base + 0.3;
+}
+
 /** 七维权重（总分 10） */
 const WEIGHTS = {
   流量潜力: 0.2, 账号匹配: 0.2, 差异化: 0.15, 时效性: 0.1,
@@ -93,6 +131,9 @@ const MATRIX_SYSTEM = `你是内容策略专家。基于账号定位和已有选
 const COMPETITOR_SYSTEM = `你是内容分析师。基于给定的热点标题列表和自有内容列表，分析爆款规律与内容缺口。
 输出严格 JSON：{"爆款规律":["..."],"内容缺口":["..."],"差异化机会":["..."],"建议选题":["..."]}
 不要输出 JSON 之外的文字。`;
+
+/** 供回归测试验证信源门槛（纯函数，无副作用） */
+export { sourceTierOf, scoreFloorFor, SOURCE_TIER };
 
 export class TopicService {
   constructor(opts = {}) {
@@ -308,18 +349,34 @@ export class TopicService {
       // 因为那是「模型自己都不确定」的题，可能是好题，只是难判。
       if (!merged.stable && !merged.tier) {
         unstable++;
+        // 必须写回热点状态，否则 getNewTrends 下次还会捞它出来重评 ——
+        // 每次重评烧 2 次模型调用，两次仍可能分歧，形成无限重试。
+        //
+        // ⚠️ 只能写 schema 里登记过的选项（`新采集/已分析/已采用/已忽略`）。
+        // 想标「待人工」但**表里没这个选项**，写进去服务端不报错、匹配却是零，
+        // 下次照样被当「新采集」捞出来 —— 跟「单选字段裸字符串」是同一个坑。
+        // 用「已分析」：表示这条已评过、不再自动重评，但没落选题，
+        // 具体不稳定原因留在 results.reason 里（dry-run 会打出来）。
+        if (!dryRun) {
+          try { await update('trends', trend._record_id, { trend_status: encSelect('已分析') }); } catch { /* 忽略 */ }
+        }
         results.push({ trend: title, unstable: true, total: 0, reason: merged.reason, calls });
         continue;
       }
       const passTier = merged.tier === 'breakthrough' || merged.tier === 'high';
-      if (!passTier || total < minScore) {
+      // 信源分级门槛：T2（平台热榜）比 T1（垂直媒体）多 0.3 分要求。
+      // 平台热榜热度真实但掺标题党，同样的分数要更谨慎；这一条只调门槛，不动档位判断。
+      const srcTier = sourceTierOf(trend.source_id);
+      const floor = scoreFloorFor(srcTier, minScore);
+      if (!passTier || total < floor) {
         skipped++;
         // 标记热点为已忽略，避免下次重复评估
         if (!dryRun) {
           try { await update('trends', trend._record_id, { trend_status: encSelect('已忽略') }); } catch { /* 忽略 */ }
         }
         results.push({ trend: title, total, decision, tier: merged.tier, tierLabel: tierLabel(merged.tier || ''),
-          weighted, skipped: true, reason: merged.reason });
+          weighted, sourceTier: srcTier, floor, skipped: true,
+          reason: merged.reason || (total < floor ? `${srcTier} 来源门槛 ${floor}` : '') });
         continue;
       }
 
@@ -338,6 +395,7 @@ export class TopicService {
           档位: tierLabel(merged.tier || ''),
           档位id: merged.tier || '',
           评分稳定: merged.stable,
+          信源档位: srcTier,
           合并说明: merged.reason,
           两评: calls.map((c) => ({ 档位: tierLabel(c.tier || '') || '无效', 档内位置: c.pos,
             原始档位: tierLabel(c.rawTier || '') || '无效', 自洽调整: c.adjustWhy || '' })),
@@ -367,7 +425,12 @@ export class TopicService {
         created++;
       }
       existingTitles.add(topicTitle);
-      results.push({ trend: title, topic_id: topicId, topic_title: topicTitle, total, decision, scores });
+      // 必须把 tierLabel / sourceTier 一起带出去：CLI 要打印「T2 【高价值】8.61」，
+      // 少了这两个字段进库那几条就只剩一个裸分数，看不出为什么进/为什么被拦。
+      // 早先只在 skipped 分支赋了值，进库的不带 —— 同一份结果对象字段不一致，
+      // 是这类「日志少一列」最常见的来源。
+      results.push({ trend: title, topic_id: topicId, topic_title: topicTitle, total, decision,
+        tier: merged.tier, tierLabel: tierLabel(merged.tier || ''), sourceTier: srcTier, floor, scores });
     }
 
     // evaluated 数的是「AI 真的评过」的条数，不能用 created + skipped：

@@ -157,5 +157,28 @@ say(SCORE_CALLS === 2, 'SCORE_CALLS = 2（双评）');
 say(MAX_TIER_GAP === 1, '允许的最大档位差 = 1');
 say(typeof TIER_JITTER === 'number' && TIER_JITTER > 0 && TIER_JITTER < 1, '档内微调幅度有界定');
 
+console.log('\n[11] 信源分级门槛（极简版：只调门槛，不动档位）');
+// 为什么只做这一条：人工标注 200 条要人花两天且会过期（不做）；
+// 跨源去重实测 950 条只有 30 条冗余 3%（不做）；信源分级改一个表就够（做）。
+const { sourceTierOf, scoreFloorFor } = await import('../../services/topic-service/index.mjs');
+say(sourceTierOf('rss_ithome') === 'T1', 'IT之家 属 T1');
+say(sourceTierOf('rss_sspai') === 'T1', '少数派 属 T1');
+say(sourceTierOf('rss_hn') === 'T1', 'Hacker News 属 T1');
+say(sourceTierOf('weibo') === 'T2', '微博 属 T2');
+say(sourceTierOf('douyin') === 'T2', '抖音 属 T2');
+say(sourceTierOf('toutiao') === 'T2', '头条 属 T2');
+// 认不出的来源按 T2 处理（保守：要多证明自己），不能默认放行
+say(sourceTierOf('某个没登记的源') === 'T2', '未知来源按 T2（保守）');
+say(sourceTierOf('') === 'T2', '空来源按 T2');
+// 门槛差值：T2 必须比 T1 高，否则分级没意义
+const f1 = scoreFloorFor('T1', 7);
+const f2 = scoreFloorFor('T2', 7);
+say(f1 === 7, `T1 用基础线（${f1}）`);
+say(f2 > f1, `T2 门槛更高（${f2} > ${f1}）`);
+say(f2 - f1 >= 0.2 && f2 - f1 <= 0.5, `差值在合理区间（${(f2 - f1).toFixed(1)}）`);
+// 基线变化时差值必须跟着走，不能写死
+say(scoreFloorFor('T2', 8) > scoreFloorFor('T2', 7), '基线提高时 T2 门槛同步提高');
+say(scoreFloorFor('T1', 8) === 8, 'T1 始终等于基线');
+
 console.log(`\n${fail ? '有失败：' : '全部通过：'}${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

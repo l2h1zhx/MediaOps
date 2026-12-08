@@ -36,8 +36,14 @@ async function main() {
     const r = await ts.evaluateTrends(opts);
     console.log(`评估=${r.evaluated} 新建选题=${r.created} 跳过=${r.skipped}`);
     for (const t of r.topics) {
-      if (t.error) console.log(`  ✗ ${t.trend}: ${t.error}`);
-      else console.log(`  ${t.decision} ${t.total ?? ''} ${t.topic_title || t.trend}${t.skipped ? '（跳过）' : ''}`);
+      if (t.error) { console.log(`  ✗ ${t.trend}: ${t.error}`); continue; }
+      // 不稳定的单独标出来：模型两次评分相差 ≥2 档，自己都不确定，
+      // 既不该静默丢也不该自动进库 —— 交人看一眼。原来没这分支，
+      // 打成「undefined 0」既看不出是什么，也没写回热点状态，下次会重评再烧一遍额度。
+      if (t.unstable) { console.log(`  ? 待人工 ${t.trend} —— ${t.reason || '评分不稳定'}`); continue; }
+      const tier = t.tierLabel ? `【${t.tierLabel}】` : '';
+      const src = t.sourceTier ? `${t.sourceTier} ` : '';
+      console.log(`  ${t.decision} ${src}${tier}${t.total ?? ''} ${t.topic_title || t.trend}${t.skipped ? `（跳过：${t.reason || ''}）` : ''}`);
     }
     return;
   }
