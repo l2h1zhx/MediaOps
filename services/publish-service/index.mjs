@@ -741,6 +741,12 @@ export class PublishService {
     // 是死代码，容易让人误以为发布时会顺带回读链接。
 
     const r = await upsertByKey('publish_records', 'publish_id', fields);
+    // 同 publish_id 出现多条是数据事故（publish_id 在飞书侧不是唯一字段）：
+    // 不及时报出来，后续更新会在几条之间随机漂移，链接、状态各自记在一半的记录上。
+    if (r.duplicates && r.duplicates.length > 1) {
+      console.log(`  ⚠️ publish_records 有 ${r.duplicates.length} 条重复 publish_id=${publishId}：${r.duplicates.join(', ')}`);
+      console.log(`     已更新其中最完整的一条（${r.recordId}）。建议手工删掉多余的，否则状态会分散在几条记录上。`);
+    }
 
     // 更新日历状态（发布完成 → 已完成）
     if (result.stage === 'published') {

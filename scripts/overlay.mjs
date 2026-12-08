@@ -6,13 +6,20 @@
  *   node scripts/overlay.mjs --content <内容ID> --bg <底图路径>
  *   node scripts/overlay.mjs --content <内容ID> --bg <底图> --title "自定义标题"
  *   node scripts/overlay.mjs --content <内容ID> --bg <底图> --platform douyin
- *   node scripts/overlay.mjs --content <内容ID> --bg <底图> --kicker "副业" --foot "@账号名"
+ *   node scripts/overlay.mjs --content <内容ID> --bg <底图> --kicker "副业" --sub "0基础可抄"
+ *   node scripts/overlay.mjs --content <内容ID> --bg <底图> --structure list
  *
- * 流程：底图 + 遮罩 + 标题 → SVG → PNG → 上传飞书「MediaOps 配图」→ 写回 contents
+ * 流程：底图 + 遮罩 + 模板文字 → SVG → PNG → 上传飞书「MediaOps 配图」→ 写回 contents
  *
  * 为什么要单独一道工序：
  *   AI 只出纯净底图（模型画中文必乱码），文字全部在这里用 SVG 叠 ——
  *   100% 可控、能改、能换字体、不会出别字。这是社区主流做法。
+ *
+ * 结构（不指定则按标题语义自动选）：
+ *   statement 陈述型（一句大字结论，兜底）
+ *   list      清单型（超大数字当焦点，承诺信息量）
+ *   contrast  对比型（以前→现在，一秒给结果承诺）
+ *   result    结果型（主体在上，文字条压中下部）
  *
  * 画幅：默认按内容所属平台取（xhs 1056×1408 / douyin 1008×1792 / square 1080×1080）。
  */
@@ -56,8 +63,12 @@ async function main() {
   const bg = val('--bg');
 
   if (!contentId || !bg) {
-    console.log('用法: node scripts/overlay.mjs --content <内容ID> --bg <底图路径> [--platform xhs] [--title 标题] [--kicker 小标签] [--foot @账号]');
+    console.log('用法: node scripts/overlay.mjs --content <内容ID> --bg <底图路径> [--platform xhs]');
+    console.log('        [--title 标题] [--kicker 小标签] [--sub 补充行] [--foot @账号]');
+    console.log('        [--structure statement|list|contrast|result]');
+    console.log('        [--before 以前] [--after 现在]   # 仅对比型');
     console.log('画幅: ' + Object.keys(CANVAS).join(' '));
+    console.log('结构: 不指定则按标题语义自动判定');
     return;
   }
   if (!fs.existsSync(bg)) throw new Error(`底图不存在：${bg}`);
@@ -80,6 +91,10 @@ async function main() {
   const title = val('--title') || (content && (content.platform_title || content.content_title)) || '自媒体封面';
   const kicker = val('--kicker') || '';
   const foot = val('--foot') || '';
+  const sub = val('--sub') || '';
+  const before = val('--before') || '';
+  const after = val('--after') || '';
+  const structure = val('--structure') || '';
 
   const safeId = contentId.replace(/[^\w-]/g, '-');
   const d = new Date();
@@ -90,16 +105,30 @@ async function main() {
 
   console.log(`叠字：${dim.w}×${dim.h}（${platform}）`);
   console.log(`  标题：${title}`);
+  console.log(`  结构：${structure || '自动'}（自动判定结果见下）`);
   if (kicker) console.log(`  标签：${kicker}`);
+  if (sub) console.log(`  补充：${sub}`);
 
   const r = renderOverlayCover({
     imageFile: bg,
     outSvg: svgPath,
     w: dim.w, h: dim.h,
-    title, kicker, foot,
+    title, structure, kicker, sub, before, after,
+    foot,
     accent: val('--accent') || '#7CE0B0',
-    darken: val('--darken') ? Number(val('--darken')) : 0.42,
   });
+
+  console.log(`  采用结构：${r.structure}`);
+  console.log(`  主标题：${r.size}px（画高 ${(r.size / dim.h * 100).toFixed(1)}%）` +
+    ` / ${r.lines.length} 行：${r.lines.join(' ｜ ')}`);
+
+  // 自检问题如实报出，但不拦出图（挡住会让人交不了货）
+  if (r.issues.length) {
+    console.log('  ⚠️ 规格自检：');
+    r.issues.forEach((s) => console.log('    - ' + s));
+  } else {
+    console.log('  ✓ 规格自检通过（字数/行数/字高/安全区）');
+  }
 
   toPng(r.svgPath, pngPath, { w: dim.w, h: dim.h });
   console.log(`  已出图：${pngPath}`);

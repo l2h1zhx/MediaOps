@@ -21,7 +21,7 @@ import { list, update, F, where, encDatetime } from '../../adapters/feishu/recor
 import { downloadBuffer } from '../../adapters/net/request.mjs';
 import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
-import { NO_TEXT_TAIL, coverPrompt, cleanScene } from './prompts.mjs';
+import { NO_TEXT_TAIL, coverPrompt, sanitizeScene } from './prompts.mjs';
 import { inferScene } from './scene.mjs';
 import { CROP_SIZES, CANVAS, canvasPlatform } from './sizes.mjs';
 
@@ -77,10 +77,27 @@ export class ImageService {
     if (!t) return { scene: guessScene(''), source: 'rule' };
 
     // ① 内容表里已经有人写好了 → 尊重人的输入，不再让 AI 覆盖
+    //
+    // ⚠️ 这里**不做 cleanScene 那种完整清洗**（它带「必须含实物名词」「长度 ≥4」
+    // 这些给 AI 输出用的判据，拿来洗人工输入会把「桌面一角」这种合理短语判失败，
+    // 让 AI 结果悄悄替换掉人的输入 —— 人工优先是硬规则，不该被自动判据推翻）。
+    //
+    // **但零文字铁律是红线，人的输入也要过它**：实测有人（就是我）写了
+    // 「摊开的纸质手账」，模型在纸上画满了手写字符 —— 图作废。
+    // 所以这里只跑 sanitizeScene 这一个检查（它只丢「会让模型写字」的段落，
+    // 不做长度/主体判断），丢了东西就明确告警，让人知道自己的描述被改过。
     if (opts.contentId && !opts.force) {
       const c = await this.getContent(opts.contentId);
-      const saved = cleanScene(c?.visual_scene, t);
-      if (saved) return { scene: saved, source: 'table' };
+      const saved = String(c?.visual_scene || '').trim();
+      if (saved) {
+        const safe = sanitizeScene(saved);
+        if (safe !== saved) {
+          console.log(`  ⚠️ 表里的画面描述含「会让模型写字」的段落，已剔除：`);
+          console.log(`     原文：${saved}`);
+          console.log(`     改后：${safe || '(为空，改用 AI 推断)'}`);
+        }
+        if (safe) return { scene: safe, source: 'table' };
+      }
     }
 
     // ② AI 推断 → ③ 规则兜底（实现在 scene.mjs，content-service 共用同一份）

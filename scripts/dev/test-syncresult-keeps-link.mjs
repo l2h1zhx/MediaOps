@@ -9,7 +9,7 @@
  * 用法：node scripts/dev/test-syncresult-keeps-link.mjs
  */
 
-import { create, list, update, remove, F, where } from '../../adapters/feishu/records.mjs';
+import { create, list, update, remove, getByKey, F, where } from '../../adapters/feishu/records.mjs';
 import { createPublishService } from '../../services/publish-service/index.mjs';
 
 const PUB = 'p_t_synckeep';
@@ -35,8 +35,11 @@ try {
   console.log('写回字段里的 post_url :', out.post_url);
 
   console.log('\n=== ③ 回读，链接必须还在 ===');
-  const back = await list('publish_records', { filter: where(F.eq('publish_id', PUB)), limit: 1 });
-  const row = back[0] || {};
+  // ⚠️ 必须用 getByKey（按主键取信息最全的一条），不能用 list({limit:1})。
+  // publish_id 在飞书侧不是唯一字段：表里一旦有重复记录，limit:1 取到哪条由服务端顺序决定，
+  // 可能正好是空白那条 —— 于是本测试报「链接被抹掉」，其实链接好端端在另一条记录上。
+  // 这个误报实测发生过（2026-12-08），比真回归更容易浪费半天。
+  const row = (await getByKey('publish_records', 'publish_id', PUB)) || {};
   const urlKept = String(row.post_url || '').includes('7703461046346560682');
   const idKept = String(row.platform_post_id || '') === OLD_ID;
   console.log('post_url        =', row.post_url);

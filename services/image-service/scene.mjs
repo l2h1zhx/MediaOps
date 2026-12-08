@@ -35,6 +35,9 @@ export async function inferScene(ai, title, opts = {}) {
     );
     const scene = cleanScene(raw, t);
     if (scene) return { scene, source: 'ai' };
+    // 判空的原因要打出来：模型确实返回了东西，只是没过清洗（含写字内容/白纸/无实物/抄标题）。
+    // 不打这行的话，看到「走了规则兜底」会误判成 AI 挂了，白白去查网络。
+    console.log(`  ⚠️ AI 返回的描述没过清洗，改用规则兜底；原文：${String(raw).slice(0, 60)}`);
   } catch (e) {
     // AI 挂了不该让链路断 —— 落到规则兜底，并把原因说清楚（不静默降级）
     console.log(`  ⚠️ 画面描述推断失败，改用规则兜底：${String(e.message).slice(0, 100)}`);

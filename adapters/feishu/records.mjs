@@ -280,21 +280,73 @@ export async function remove(key, recordIds) {
  * @param {string} primaryField 主键字段名（如 account_id）
  * @param {object} fields 字段对象，必须包含 primaryField
  */
+/**
+ * 按主键读**信息最全**的一条。
+ *
+ * 存在的理由：`publish_id` 在飞书侧不是唯一字段，同键多条是可能的（实测发生过）。
+ * 裸 `list(..., {limit:1})` 返回哪条由服务端顺序决定，可能是空记录 ——
+ * 于是「链接丢了」「状态不对」里有一半其实是读串了记录，而不是真丢。
+ *
+ * 选法：非空字段最多者优先，其中 post_url（含 http）与 platform_post_id 权重最高，
+ * 因为它们是人工发布后回读来的、不可重建的数据。
+ */
+export async function getByKey(key, field, value) {
+  const rows = await list(key, {
+    filter: { logic: 'and', conditions: [[field, '==', value]] },
+    limit: 20,
+  });
+  if (!rows.length) return null;
+  if (rows.length === 1) return rows[0];
+
+  const score = (r) => {
+    let s = 0;
+    for (const k of Object.keys(r)) {
+      if (k === '_record_id') continue;
+      const v = r[k];
+      if (v !== null && v !== undefined && v !== '' &&
+          !(Array.isArray(v) && v.length === 0)) s += 1;
+    }
+    if (String(r.post_url || '').includes('http')) s += 20;
+    if (String(r.platform_post_id || '').trim()) s += 10;
+    return s;
+  };
+  return rows.reduce((a, b) => (score(b) > score(a) ? b : a));
+}
+
+/**
+ *
+ * ⚠️ 这张表的 `publish_id` **不是飞书的唯一字段**，服务端允许重复记录。
+ * 早先这里只查一条（limit:1）→ 一旦历史上有重复，插入和更新会落在不同记录上：
+ * 读回时按 publish_id 取到的可能是空白那条，看着像「链接被抹掉了」，
+ * 其实两条都在。实测 2026-12-08：create 建出一条重复后，回读 post_url 变 null。
+ *
+ * 所以这里必须：
+ *   ① 查全部同主键记录
+ *   ② 多于一条时优先选**已有内容最多**的那条（有链接的优先），别让空白记录胜出
+ *   ③ 把重复情况报出来（`duplicates`），让人能清理，而不是默默地在两条之间漂移
+ */
 export async function upsertByKey(key, primaryField, fields) {
   const pk = fields[primaryField];
   if (!pk) throw new LarkError(`upsertByKey 缺少主键值：${primaryField}`, { type: 'usage' });
 
-  const found = await list(key, {
+  const rows = await list(key, {
     filter: { logic: 'and', conditions: [[primaryField, '==', pk]] },
-    limit: 1,
+    limit: 20,
   });
 
-  if (found.length) {
-    await update(key, found[0]._record_id, fields);
-    return { recordId: found[0]._record_id, created: false };
+  if (rows.length) {
+    // 选信息最全的那条更新（选法同 getByKey，避免两处判据各写一份以后漂移）
+    const target = await getByKey(key, primaryField, pk);
+    const targetId = (target && target._record_id) || rows[0]._record_id;
+    await update(key, targetId, fields);
+    return {
+      recordId: targetId,
+      created: false,
+      duplicates: rows.length > 1 ? rows.map((r) => r._record_id) : [],
+    };
   }
   const recordId = await create(key, fields);
-  return { recordId, created: true };
+  return { recordId, created: true, duplicates: [] };
 }
 
 // ---------- CellValue 编码辅助 ----------

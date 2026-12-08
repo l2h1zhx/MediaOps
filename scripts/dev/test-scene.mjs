@@ -11,7 +11,7 @@
  * 不调真 AI，只测纯函数 + 一个假 gateway。
  */
 
-import { cleanScene, guessScene, coverPrompt, NO_TEXT_TAIL, sanitizeScene } from '../../services/image-service/prompts.mjs';
+import { cleanScene, guessScene, coverPrompt, NO_TEXT_TAIL, sanitizeScene, hasSubject } from '../../services/image-service/prompts.mjs';
 import { inferScene } from '../../services/image-service/scene.mjs';
 
 let pass = 0;
@@ -80,7 +80,7 @@ const cases = [
   ['下班2小时副业', '电脑'],
   ['每天早起1小时，我赢在哪', '晨光'],
   ['用AI工具提效的5个方法', '冷蓝'],
-  ['考研英语怎么背单词', '书本'],
+  ['考研英语怎么背单词', '精装书'],
   ['减脂期怎么吃', '跑鞋'],
 ];
 for (const [title, expect] of cases) {
@@ -93,11 +93,18 @@ say(generic.length > 20, `未知题材仍有兜底描述（${generic.length} 字
 
 console.log('\n[4] 零文字铁律：兜底描述自己不能带「写字」类描述');
 
-// 兜底描述是写死的，但以后有人加规则时很容易顺手写「屏幕上显示着文字」
+// 兜底描述是写死的，但以后有人加规则时很容易顺手写「屏幕上显示着文字」。
+// 更要紧的是**纸面物件**：只要描述里有「摊开的手账/翻开的书页」，
+// 模型就会在纸上画满手写字符（实测 2026-12-08 真的发生过，整张图作废）。
 const allScenes = ['副业', '早起', 'AI', '学习', '健身', '育儿', '美食', '旅行', '职场', '情绪', '理财', 'xyz']
   .map((k) => guessScene(k));
 const dirty = allScenes.filter((s) => sanitizeScene(s) !== s);
 say(dirty.length === 0, `12 条兜底描述都过 sanitizeScene 不丢东西（脏的 ${dirty.length} 条）`);
+// 兜底描述必须自带实物（否则出图是一团光晕），且不许带纸面物件
+for (const s of allScenes) {
+  say(hasSubject(s) && !/[手账]|摊开的?[纸页本]|翻开的?[纸页本]|白纸/.test(s),
+    `兜底自带实物且无纸面物件：${s.slice(0, 18)}…`);
+}
 
 console.log('\n[5] coverPrompt：scene 要真的进提示词，且负向尾巴必须在');
 
@@ -121,6 +128,22 @@ say(p.includes('上方三分之一'), '小红书竖版带上部呼吸区描述')
 const pd = coverPrompt('标题', { platform: 'douyin' });
 say(pd.includes('主体居中偏下'), '抖音版用 9:16 构图描述');
 
+console.log('\n[5b] 指令不能自相矛盾（实测反复出「一团模糊光影」的两个根因）');
+
+// 根因一：负向尾巴写「不要书页」，而场景里就有笔记本/手账/纸张 → 两条指令打架 → 干脆什么都不画。
+// 所以尾巴必须明确指向「版面」而不是「纸这个物件」。
+const tailCase = coverPrompt('手账', { scene: '摊开的纸质手账与一支钢笔，一杯黑咖啡，午后阳光' });
+say(!/不要书页[、，]/.test(tailCase), '负向尾巴不再写「不要书页」（会与场景里的手账/笔记本打架）');
+say(tailCase.includes('不要书页排版'), '改成「不要书页排版」，指向版面而不是纸这个物件');
+
+// 根因二：场景几乎总带「浅景深」，只写「细节清晰」不够 —— 模型会把主体也虚化。
+// 必须写明「浅景深只作用于背景、主体实焦」。
+for (const [label, pr] of [['明亮版', pBright], ['暗调版', pDark], ['抖音版', pd]]) {
+  const sharp = /主体清晰|主体.*实焦|对焦清晰/.test(pr);
+  say(sharp, `${label}明确要求主体实焦（否则浅景深把主体一起虚化）`);
+}
+say(/浅景深仅作用于背景|背景轻微虚化/.test(pBright), '明亮版说明浅景深只作用于背景');
+
 console.log('\n[6] inferScene：AI 正常 / 返回垃圾 / 抛错 三种路径');
 
 const fakeGood = { text: async () => '夜晚窗边的书桌，笔记本电脑泛着暖光，一杯咖啡' };
@@ -143,6 +166,26 @@ say(r4.source === 'rule' && r4.scene.length > 20, 'AI 抛错 → 链路不断，
 const fakeDirty = { text: async () => '闹钟显示六点，床头一杯温水，柔和逆光' };
 const r5 = await inferScene(fakeDirty, '早起打卡', {});
 say(!r5.scene.includes('显示'), '脏描述经 inferScene 后已抹掉写字内容');
+
+console.log('\n[7] 人工填写优先：表里的画面描述不能被自动判据推翻');
+
+// 这是本轮修掉的隐性缺陷：早先 resolveScene 用 cleanScene 洗表里的值，
+// 而 cleanScene 带「必须含实物名词」「长度 ≥4」这些**给 AI 输出用的**判据。
+// 结果人写「桌面一角」这种短语会被判失败 → 被 AI 结果悄悄替换掉，
+// 人工输入优先这条硬规则被自动判据推翻了。人有判断力，判据没有。
+const { ImageService } = await import('../../services/image-service/index.mjs');
+const fakeContent = { visual_scene: '桌面一角' };
+const svc = Object.create(ImageService.prototype);
+svc.getContent = async () => fakeContent;
+svc.ai = { text: async () => { throw new Error('不该被调用'); } };
+const rt = await svc.resolveScene('任意标题', { contentId: 'c_x' });
+say(rt.source === 'table' && rt.scene === '桌面一角',
+  `人工填的短描述被原样采用（source=${rt.source}, scene="${rt.scene}"）`);
+
+// 空值时才让 AI 接手
+fakeContent.visual_scene = '   ';
+const rt2 = await svc.resolveScene('下班2小时副业', { contentId: 'c_x' });
+say(rt2.source === 'rule', '表里为空时走 AI/规则推断');
 
 console.log(`\n${fail === 0 ? '全部通过' : '有失败'}：${pass} 通过 / ${fail} 失败\n`);
 process.exit(fail === 0 ? 0 : 1);
