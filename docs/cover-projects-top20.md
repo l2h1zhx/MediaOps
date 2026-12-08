@@ -90,7 +90,7 @@
 - POST 必须带 `X-ModelScope-Async-Mode: true`，否则 task 查不到
 - GET 必须带 `X-ModelScope-Task-Type: image_generation`，否则报 `task not found`
 - 参考图：`image_url: ["data:image/jpeg;base64,..."]`（本地图转 data URL）
-- 模型也打「AI生成」角标 → 需生成大一圈（1024×1600）再裁回（1024×1360）
+- 模型也打「AI生成」角标 → 需生成大一圈（1056×1648）再**从顶部**裁回（1056×1408）
 
 ### 项目已接入
 - `adapters/image/modelscope-edit.mjs`：异步任务适配器

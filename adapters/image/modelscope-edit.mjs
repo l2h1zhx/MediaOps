@@ -34,7 +34,7 @@ export class ModelScopeEditClient {
    * @param {object} opts { prompt, imageUrls?:string[], size?:string, negativePrompt?:string }
    * @returns {Promise<string>} task_id
    */
-  async submit({ prompt, imageUrls = [], size = '1024x1360', negativePrompt = '' }) {
+  async submit({ prompt, imageUrls = [], size = '1056x1408', negativePrompt = '' }) {
     if (!prompt) throw new Error('prompt 必填');
     const body = { model: this.model, prompt, size };
     if (imageUrls.length) body.image_url = imageUrls;

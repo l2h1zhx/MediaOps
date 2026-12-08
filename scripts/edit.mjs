@@ -53,9 +53,14 @@ async function postProcess(url, nameHint, size, seq) {
   // 裁掉底部「AI生成」角标：先生成比目标高 240px 的图，再裁回目标尺寸
   const [tw, th] = size.split('x').map(Number);
   const genH = th + 240;
-  // 用 sips 从顶部裁出目标高度（保留上方，底部含水印被切掉）
+  // ⚠️ 不能用 `sips --cropToHeightWidth`：它是**居中裁**（上下各去 120px），
+  // 顶部内容会被切掉一半、底部水印却只去掉 120px；这版 sips 的 `--cropOffset` 还完全无效。
+  // 用 crop_top.py 从顶部裁（同一个工具 image-service 也在用）。
   try {
-    execFileSync('sips', ['--cropToHeightWidth', String(th), String(tw), '--cropOffset', '0', '0', tmpIn, '--out', tmpCropped], { stdio: 'pipe' });
+    const cropPy = path.join(ROOT, 'services', 'image-service', 'crop_top.py');
+    const out = execFileSync('python3', [cropPy, tmpIn, tmpCropped, String(th), '--width', String(tw)], { encoding: 'utf8' });
+    const r = JSON.parse(out);
+    if (!r.ok) throw new Error(r.error || '未知错误');
     console.log(`  ✂️ 已裁掉底部水印区（${tw}×${genH} → ${tw}×${th}）`);
     fs.copyFileSync(tmpCropped, tmpIn); // 用裁切后的继续处理
   } catch (e) {
@@ -139,8 +144,9 @@ async function main() {
   // 生成时指定小红书竖版尺寸（ModelScope 也打「AI生成」角标，需裁掉底部）
   const platform = val('--platform') || 'xhs';
   // 生成比目标高 240px 的图（含底部水印区），后处理裁回目标
-  const genSizes = { xhs: '1024x1600', douyin: '1080x2160', square: '1024x1280' };
-  const targetSizes = { xhs: '1024x1360', douyin: '1080x1920', square: '1024x1024' };
+  // 小红书 1056×1408 是**精确 3:4**（1024×1360 只有 0.7529，会被平台容器轻微拉伸）
+  const genSizes = { xhs: '1056x1648', douyin: '1008x2032', square: '1024x1280' };
+  const targetSizes = { xhs: '1056x1408', douyin: '1008x1792', square: '1024x1024' };
   const size = genSizes[platform];
   if (!size) throw new Error(`未知平台 ${platform}，可用：${Object.keys(genSizes).join('/')}`);
 

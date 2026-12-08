@@ -24,6 +24,8 @@ import { createGateway } from '../ai-gateway.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CACHE_DIR = path.join(ROOT, 'local', 'cache');
+// 从顶部裁切的工具（纯标准库 Python，替代 sips 的居中裁）
+const CROP_PY = path.join(ROOT, 'services', 'image-service', 'crop_top.py');
 
 export class ImageService {
   /**
@@ -112,14 +114,16 @@ export class ImageService {
   }
 
   /**
-   * 生成「大一圈」的图并裁掉底部水印区，返回 data URL（自包含、不过期）。
+   * 生成「大一圈」的图并裁掉底部水印区，上传飞书并返回链接。
    *
    * 背景：智谱 cogview 把「AI生成」角标烧在右下角像素里，API 关不掉。
    * 社区通用做法（dsh-guangke 等）：先生成比目标更高的图，裁掉底部含角标的一圈。
-   * 用 macOS 自带 sips 裁切，零 npm 依赖。
+   *
+   * 四步：生成大图 → 从顶部裁掉底部 240px → 洗隐藏元数据 → 传飞书并设团队可读。
+   * 裁切用 Python 标准库（见 crop_top.py 顶部注释，sips 的居中裁会切坏顶部内容）。
    *
    * @param {string} prompt 图片提示词
-   * @param {object} config { generate:'1024x1600', target:'1024x1360' }
+   * @param {object} config { generate:'1056x1648', target:'1056x1408' }
    * @param {object} meta { name:'内容ID_平台_尺寸_日期.png', folderToken:'飞书文件夹token' }
    * @returns {Promise<{url:string, fileToken:string, target:string, name:string}>}
    */
@@ -141,12 +145,22 @@ export class ImageService {
     const buf = await downloadBuffer(url, { timeoutMs: 120_000 });
     fs.writeFileSync(tmpIn, buf);
 
-    // 3. sips 从顶部裁：保留上方 target 高度，底部含水印的部分被裁掉
+    // 3. 从**顶部**裁掉底部水印区（保留上方 target 高度）
+    //
+    // ⚠️ 不能用 `sips --cropToHeightWidth`：它是**居中裁**。
+    // 实测（2026-12-08，sips-316）：1648→1408 上下各去 120px —
+    // 顶部内容被无端切掉（封面顶部一行字被切一半，看着像「提示词写坏了」），
+    // 底部水印区却只去掉 120px，角标高于 120px 时根本裁不干净。
+    // 而 `--cropOffset` 在这版 sips 上**完全无效**：传 0 0 和 120 0 产出字节数一样。
+    //
+    // 所以用 Python 标准库按行裁（PNG 行式存储，从顶部取前 th 行即可，像素无损）。
+    // 运行时与 watermarks-remover 一致，零新增依赖。
     try {
-      execFileSync('sips', ['--cropToHeightWidth', String(th), String(tw),
-        '--cropOffset', '0', '0', tmpIn, '--out', tmpOut], { stdio: 'pipe' });
+      const out = execFileSync('python3', [CROP_PY, tmpIn, tmpOut, String(th), '--width', String(tw)], { encoding: 'utf8' });
+      const r = JSON.parse(out);
+      if (!r.ok) throw new Error(r.error || '未知错误');
     } catch (e) {
-      throw new Error(`sips 裁切失败（需要 macOS）：${e.message}`);
+      throw new Error(`裁切失败（需要 python3 + 纯 PNG）：${e.message}`);
     }
 
     // 4. 洗掉隐藏水印（C2PA/EXIF/XMP AI 元数据）——用 watermarks-remover 的纯 Python 标准库脚本

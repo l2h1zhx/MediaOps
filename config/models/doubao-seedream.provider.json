@@ -12,10 +12,10 @@
   },
   "image": {
     "model": "doubao-seedream-5-0-flash",
-    "size": "1024x1360",
+    "size": "1056x1408",
     "sizes": {
-      "xhs": "1024x1360",
-      "douyin": "1080x1920",
+      "xhs": "1056x1408",
+      "douyin": "1008x1792",
       "square": "1024x1024"
     }
   }
