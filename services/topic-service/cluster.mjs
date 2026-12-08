@@ -141,7 +141,26 @@ export function subjectLabel(key) {
 /**
  * 角度特征：同簇内判断「是不是同一个选题」看角度是否重复。
  * 这些是「怎么讲」的维度，同主体 + 同角度 = 真撞车；同主体 + 不同角度 = 可以并存。
+ *
+ * ⚠️ **角度也分「有区分力」和「泛」两档**（2026-12-08 实测踩到的坑）。
+ * 全库 168 条的角度出现频率：
+ *     耗时 52%   教程 31%   拆解 24%   成本 14%   清单 11%   测评 9%   踩坑 5%   成果 2%   观点 1%
+ * 「耗时」过半标题都有（「3小时」「30分钟」是自媒体标配句式），「教程」也接近三分之一。
+ * 拿它们当「同角度」证据，等于宣判半个库互为撞车 ——
+ * 实测因此误判了 0.43~0.56 这一整段：
+ *     AI女主虚拟穿搭 vs 用AI拍中餐文化片（只共享 教程+成本）
+ *     Midjourney 军事徽章 vs 月壤图生成器（只共享 教程）
+ * 这跟早先「职场/效率」当主体词是同一个坑，只是换了个地方复发。
+ *
+ * 所以：泛角度**仍然记录**（排序、展示有用），但**不能单独构成撞车证据**，
+ * 必须至少有一个区分性角度重合，或字面高度重合。
  */
+var GENERIC_ANGLES = ['耗时', '教程'];
+
+/** 判断一组角度里有没有区分性的（非泛角度） */
+function hasDistinctive(angles) {
+  return (angles || []).some(function (a) { return GENERIC_ANGLES.indexOf(a) < 0; });
+}
 var ANGLES = [
   { key: '教程', re: /怎么|如何|教程|步骤|流程|手把手|保姆级|攻略|指南|方法/ },
   { key: '成本', re: /成本|价格|花了|省钱|元|预算|免费|多少钱/ },
@@ -267,10 +286,14 @@ export function clusterTopics(items, opts) {
         var sharedAngles = members[a].cls.angles.filter(function (x) {
           return members[b].cls.angles.indexOf(x) >= 0;
         });
-        // 判重口径：字面高度重合，或「有共同角度且字面中等重合」
-        // 后者是「同主体 + 同角度」= 大概率同一选题换个说法
+        // 判重口径（三档，缺一不可放松）：
+        //   ① 字面高度重合（≥0.62）—— 不看角度，光是措辞像到这个程度基本就是同一件事
+        //   ② 有区分性角度重合 + 字面中等重合（≥0.45）
+        //   ③ 只有泛角度重合（耗时/教程）+ 字面相当高（≥0.58）才认
+        //      「耗时」单独重合绝不能判重，否则半个库互为撞车
         var isDup = overlap >= dupThreshold ||
-          (sharedAngles.length > 0 && overlap >= 0.42);
+          (hasDistinctive(sharedAngles) && overlap >= 0.45) ||
+          (sharedAngles.length > 0 && overlap >= 0.58);
         if (isDup) {
           pairs.push({
             a: members[a].item.title, b: members[b].item.title,

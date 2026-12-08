@@ -115,6 +115,23 @@ say(c2.stats.dupPairs >= 1, `dubPairs 计数 ≥1（实际 ${c2.stats.dupPairs}�
 say(!hz2 || hz2.duplicated.every((p) => (p.a.includes('航展') && p.b.includes('航展'))),
   '撞车对只在同簇内产生（跨簇永不比较）');
 
+console.log('\n[6b] 泛角度不算撞车证据（曾致半个库互为撞车）');
+// 「耗时」出现在 52% 的标题里、「教程」31% —— 拿它们当同角度证据，
+// 实测把「AI女主虚拟穿搭」和「用AI拍中餐文化片」判成撞车（只共享 教程+成本）。
+const genericOnly = clusterTopics([
+  { title: 'AI女主穿搭走进现实：如何用AI做虚拟穿搭，成本0元、3小时出片', score: 7.6 },
+  { title: '用AI拍中餐文化片，零成本出片全流程', score: 7.5 },
+  { title: '用AI做军事混剪，我实测出片只需3小时', score: 7.5 },
+]);
+say(genericOnly.stats.dupPairs === 0,
+  `同主体只共享泛角度不判撞车（实际 ${genericOnly.stats.dupPairs} 对）`);
+// 但区分性角度重合（拆解/踩坑/成果…）必须照常抓到
+const distinctive = clusterTopics([
+  { title: '贾玲停更10个月背后：普通职场人如何用AI替代明星', score: 7.6 },
+  { title: 'AI 复盘贾玲新片：普通人如何用 AI 低成本试错', score: 7.5 },
+]);
+say(distinctive.stats.dupPairs >= 1, '区分性角度/事件主体重合仍判撞车');
+
 console.log('\n[7] 未识别：不硬猜，也不乱并');
 const weird = clusterTopics([
   { title: '这件事我焖了三年终于说了', score: 7.1 },
@@ -159,6 +176,20 @@ say(quotaPick([], {}).picked.length === 0, '空输入不报错');
 say(quotaPick([{ title: '' }], {}).picked.length === 0, '空标题被过滤');
 const qAll = quotaPick(many, { perCluster: 3, maxTotal: 100 });
 say(qAll.picked.length > 2, `perCluster=3 能推多条（${qAll.picked.length}）`);
+
+console.log('\n[11b] 未识别必须进推荐（曾按词表覆盖率静默丢高分选题）');
+// 早先写法：认不出就不进推荐。实测 168 条里 43 条认不出，
+// 其中 7 条 ≥7.5 分（最高 7.80），等于系统按词表覆盖率丢掉了最好的选题。
+const unrecPick = quotaPick([
+  { title: '我跑了3个AI办公App，只留下这1个', score: 7.2 },
+  { title: '2026中国经济数据拆解：普通职场人用AI提效避坑指南', score: 7.8 },
+], { perCluster: 1, maxTotal: 12, minScore: 7 });
+say(unrecPick.picked.length === 2, `认不出题材的也进推荐（实际 ${unrecPick.picked.length} 条）`);
+const unrecOne = unrecPick.picked.find((p) => Number(p.score) === 7.8);
+say(!!unrecOne && unrecOne.pendingClassify === true, '未识别候选带 pendingClassify 标记');
+say(unrecPick.stats.pickedUnrecognized === 1, 'pickedUnrecognized 统计实际进推荐的条数');
+// 排序必须按分数：7.8 的未识别不许排在 7.2 的簇代表后面
+say(Number(unrecPick.picked[0].score) === 7.8, '未识别高分排在前面（不被先来后到截断）');
 
 console.log('\n[12] 字段透传（曾因丢 score 导致排序静默失效）');
 const q4 = quotaPick([{ title: '航展拍照', score: 7.4, topic_id: 'tx', 自定义: 'hello' }], {});
