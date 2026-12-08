@@ -180,7 +180,7 @@ say(f2 - f1 >= 0.2 && f2 - f1 <= 0.5, `差值在合理区间（${(f2 - f1).toFix
 say(scoreFloorFor('T2', 8) > scoreFloorFor('T2', 7), '基线提高时 T2 门槛同步提高');
 say(scoreFloorFor('T1', 8) === 8, 'T1 始终等于基线');
 
-console.log('\n[12] 热度做次级排序（补布尔事实粒度不足）');
+console.log('\n[12] 热度做次级排序（档位之后、分数之前）');
 {
   const { quotaPick } = await import('../../services/topic-service/cluster.mjs');
   // 6 项 boolean 只有 64 种组合、32 个可能 pos 值，AI 绝大多数给「只缺一手素材」= 8.61，
@@ -199,13 +199,18 @@ console.log('\n[12] 热度做次级排序（补布尔事实粒度不足）');
   const q2 = quotaPick(noHeat, { perCluster: 2, maxTotal: 12, minScore: 0 });
   say(q2.picked.length === 2, '热度缺失不被淘汰（只是排后面）');
   say(q2.picked[0].heat === 500, '有热度的排在无热度前面');
-  // 分数仍然是第一序：高分无热度 不许被低分高热度挤掉
+  // 分数已从第一序降到第三序（2026-12-08 全量重评后改）。
+  // 8.9 与 7.6 同属「高价值」档（7.6~8.9），同档内该让热度说话。
+  // 原断言「分数优先于热度」基于旧假设 —— 当时以为分数粒度够细只是挤，
+  // 实测发现 79.9% 的 pos 恒为 0.78（缺一手素材，而它在选题阶段必然不存在），
+  // 分数不是「挤」而是「失真」，让失真的量做第一序等于用噪声排序。
   const mixed = [
     { title: '航展A 拍了100张照片用AI批量处理', score: 8.9, heat: 0 },
     { title: '航展B 用AI 30分钟出完航展笔记', score: 7.6, heat: 99999999 },
   ];
   const q3 = quotaPick(mixed, { perCluster: 2, maxTotal: 12, minScore: 0 });
-  say(q3.picked[0].score === 8.9, '分数优先于热度（档位管值不值得做）');
+  say(q3.picked[0].heat === 99999999, '同档内热度优先于分数（分数已失真）');
+  // 但跨档时档位仍压过一切，见 test-topic-dup.mjs [13]
 }
 
 console.log(`\n${fail ? '有失败：' : '全部通过：'}${pass} 通过 / ${fail} 失败`);

@@ -19,6 +19,10 @@
  *   所以主体词表宁窄不宽，宁可用「无主体」标出认不出的，也不硬猜。
  */
 
+// 档位是排序第一依据（见 quotaPick 里的长注释：分数被布尔粒度挤成了几个固定值）。
+// score-spec 不反向 import cluster，无循环依赖。
+import { tierOfScore, TIERS } from './score-spec.mjs';
+
 /**
  * 主体词表：题材实体。
  * 只收**能把选题区分开**的词 —— 像「AI」「自媒体」这种几乎每条标题都有的词不算主体，
@@ -382,24 +386,40 @@ export function quotaPick(items, opts) {
   var picked = [];
   var skipped = [];
 
+  // 档位序号：0 = 突破 … 4 = 噪音，越小越好。
+  // 用 score 反推档位，避免要求调用方多传一个字段（quotaPick 的入参是外部拼的）。
+  var tierRank = function (x) {
+    var t = tierOfScore(Number(x.score || 0));
+    return TIERS.findIndex(function (z) { return z.id === t.id; });
+  };
+  var cmpByTierThenHeat = function (x, y) {
+    var rx = tierRank(x), ry = tierRank(y);
+    if (rx !== ry) return rx - ry;
+    var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
+    if (hy !== hx) return hy - hx;
+    var sx = Number(x.score || 0), sy = Number(y.score || 0);
+    if (sy !== sx) return sy - sx;
+    return String(x.title).length - String(y.title).length;
+  };
+
   c.clusters.forEach(function (cl) {
-    // 簇内排序：分数 → 热度 → 标题利落度。
+    // 簇内排序：**档位 → 热度 → 分数 → 标题利落度**。
     //
-    // 为什么加热度这一层（2026-12-08 实测）：
-    //   新口径下「档内位置」是 6 项 boolean 事实算出来的，只有 64 种组合、
-    //   32 个可能值，而 AI 绝大多数时候给「6 项成立 5 项、只缺一手素材」= pos 0.78，
-    //   于是 30 条抽样里 21 条**同分 8.61**。这不是 bug，是布尔粒度不够。
-    //   与其继续把评分规则调细（会把简单的事做复杂），不如承认：
-    //   档位负责「值不值得做」，热度负责「值得做的里面先做哪条」——
-    //   两层分工比让一个分数承担两件事清晰。
-    // 热度缺失（32% 的源没有热榜数据）不淘汰，排到有热度的后面即可。
-    var sorted = cl.items.slice().sort(function (x, y) {
-      var sx = Number(x.score || 0), sy = Number(y.score || 0);
-      if (sy !== sx) return sy - sx;
-      var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
-      if (hy !== hx) return hy - hx;
-      return String(x.title).length - String(y.title).length;
-    });
+    // 为什么分数从第一位降到第三位（2026-12-08 全量重评后改）：
+    //   213 条重评完，分数只落在 10 个值上，其中 123 条（58%）同分 8.61；
+    //   反推 pos 发现 171 条（79.9%）都是 pos=0.78 = **只缺「一手素材」这一项**。
+    //   而一手素材（亲测数据、现场照片）在**选题阶段必然不存在** —— 那是动工之后才有的。
+    //   等于拿「未来才有」的指标卡「当下的选题」，全员恒扣 0.22 分；
+    //   偶尔模型判它 true，分数就跳到 8.90，反而把真正有热度的选题压下去。
+    //   所以：**档位可信**（AI 对粗粒度判断稳定，两评一致率 95%），
+    //   **分数不可信**（同一档内被布尔粒度挤成几个固定值）。
+    //   排序就按已经定下的分工来：档位管「值不值得做」，热度管「值得做的先做哪条」，
+    //   分数只在同档同热度时做微弱区分。
+    //
+    // 不为此去改提示词重跑的理由：档位已经能判生死，分数只影响档内微调，
+    //   而重跑要 428 次调用 + 44 分钟。收益低、成本高 —— 极简原则不该在这里花力气。
+    // 热度缺失（32% 的源没有热榜数据）不淘汰，排到同档有热度的后面即可。
+    var sorted = cl.items.slice().sort(cmpByTierThenHeat);
 
     var taken = 0;
     sorted.forEach(function (it) {
@@ -432,13 +452,7 @@ export function quotaPick(items, opts) {
   });
   // 未识别之间无法聚簇（不知道题材），所以彼此不判重，全部作为独立候选；
   // 但仍受总量封顶约束，按分数排序取前若干个。
-  var unrecSorted = unrec.slice().sort(function (x, y) {
-    var sx = Number(x.score || 0), sy = Number(y.score || 0);
-    if (sy !== sx) return sy - sx;
-    var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
-    if (hy !== hx) return hy - hx;
-    return String(x.title).length - String(y.title).length;
-  });
+  var unrecSorted = unrec.slice().sort(cmpByTierThenHeat);
   var unrecTaken = 0;
   unrecSorted.forEach(function (it) {
     var sc = Number(it.score || 0);
@@ -453,15 +467,13 @@ export function quotaPick(items, opts) {
     unrecTaken += 1;
   });
 
-  // 统一排序 + 截断：簇代表和未识别候选放一起按「分数 → 热度 → 题材归属」说话。
-  // 同分同热度时，有题材归属的（已判过撞车）优先于题材待判的 —— 前者信息更完整。
+  // 统一排序 + 截断：簇代表和未识别候选放一起，按「档位 → 热度 → 分数 → 题材归属」说话。
+  // 同档同热度同分时，有题材归属的（已判过撞车）优先于题材待判的 —— 前者信息更完整。
   picked.sort(function (x, y) {
-    var sx = Number(x.score || 0), sy = Number(y.score || 0);
-    if (sy !== sx) return sy - sx;
-    var hx = Number(x.heat || 0), hy = Number(y.heat || 0);
-    if (hy !== hx) return hy - hx;
+    var d = cmpByTierThenHeat(x, y);
+    if (d !== 0) return d;
     if (!!x.pendingClassify !== !!y.pendingClassify) return x.pendingClassify ? 1 : -1;
-    return String(x.title).length - String(y.title).length;
+    return 0;
   });
   if (picked.length > maxTotal) {
     picked.slice(maxTotal).forEach(function (it) {

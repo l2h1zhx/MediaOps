@@ -197,5 +197,50 @@ say(q4.picked[0] && q4.picked[0].topic_id === 'tx', 'topic_id 透传');
 say(q4.picked[0] && q4.picked[0].自定义 === 'hello', '自定义字段透传');
 say(q4.picked[0] && Number(q4.picked[0].score) === 7.4, 'score 透传');
 
+console.log('\n[13] 排序三层：档位 → 热度 → 分数');
+// 为什么顺序是这个（2026-12-08 全量重评实测）：
+//   213 条重评完分数只落在 10 个值上，123 条同分 8.61；反推 pos 发现 171 条（79.9%）
+//   都是 pos=0.78 = 只缺「一手素材」——而一手素材在选题阶段必然不存在（要动工才有）。
+//   等于拿「未来才有」的指标卡「当下的选题」，全员恒扣 0.22 分。
+//   所以档位可信（两评一致率 95%）、分数不可信，排序不能让分数说话。
+// 档位区间：突破 9~10 / 高价值 7.6~8.9 / 有意思 6~7.5 / 低优先 3~5.9 / 噪音 0~2.9
+
+// ① 低档位高热度，不能压过高档位无热度
+const tierFirst = quotaPick([
+  { title: '航展拍照，AI出片', score: 7.5, heat: 9999 },   // 有意思
+  { title: '副业搞钱亲测', score: 8.6, heat: 0 },          // 高价值
+], { perCluster: 1, maxTotal: 12 });
+say(Number(tierFirst.picked[0].score) === 8.6,
+  '高价值档压过有意思档（即使后者热度 9999）');
+
+// ② 同档内热度说话
+const heatFirst = quotaPick([
+  { title: '航展拍照，AI出片', score: 8.6, heat: 100 },
+  { title: '副业搞钱亲测', score: 8.6, heat: 5000 },
+], { perCluster: 1, maxTotal: 12 });
+say(Number(heatFirst.picked[0].heat) === 5000, '同档同分时热度高的排前面');
+
+// ③ 同档同热度才看分数
+const scoreLast = quotaPick([
+  { title: '航展拍照，AI出片', score: 8.6, heat: 500 },
+  { title: '副业搞钱亲测', score: 8.9, heat: 500 },
+], { perCluster: 1, maxTotal: 12 });
+say(Number(scoreLast.picked[0].score) === 8.9, '同档同热度时分数高的排前面');
+
+// ④ 突破档必须排在所有档之前（哪怕热度为 0）
+const breakTop = quotaPick([
+  { title: '航展拍照，AI出片', score: 8.9, heat: 8888 },
+  { title: '副业搞钱亲测', score: 9.2, heat: 0 },
+], { perCluster: 1, maxTotal: 12 });
+say(Number(breakTop.picked[0].score) === 9.2, '突破档排最前（档位高于热度）');
+
+// ⑤ 无热度不淘汰，只是排在同档有热度之后
+const noHeat = quotaPick([
+  { title: '航展拍照，AI出片', score: 8.6, heat: 0 },
+  { title: '副业搞钱亲测', score: 8.6, heat: 10 },
+], { perCluster: 1, maxTotal: 12 });
+say(noHeat.picked.length === 2, '无热度不被淘汰');
+say(Number(noHeat.picked[0].heat) === 10, '无热度的排在有热度之后');
+
 console.log(`\n${fail === 0 ? '全部通过' : '有失败'}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
