@@ -19,6 +19,7 @@
 import { list, create, update, F, where, encSelect, encNumber, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 import { classify, titleOverlap, subjectLabel } from './cluster.mjs';
+import { mergeCalls, scoreInTier, tierLabel, tierPromptBlock, SCORE_CALLS, positionFromFacts, POSITION_SIGNALS, reconcileTier } from './score-spec.mjs';
 
 const DECISION_THRESHOLD = { do: 7, redirect: 5 };
 
@@ -29,20 +30,60 @@ const WEIGHTS = {
 };
 
 const BUDGET_MSG = '\u672c\u8f6e\u8bc4\u4f30\u9884\u7b97\u5df2\u7528\u5b8c\uff1b\u5269\u4f59\u70ed\u70b9\u987a\u5ef6\u5230\u4e0b\u4e00\u8f6e';
-const EVAL_SYSTEM = `你是资深自媒体选题策划。对给定热点按七个维度打分（1-10分），输出严格 JSON：
+/**
+ * 选题评估提示词。
+ *
+ * 两处关键改动（2026-12-08，治「分数无分辨力」）：
+ *   ① **先归到 5 档，再在档内微调**，不再直接给 1-10 分。
+ *      模型对「归类」的判断力远强于「在 1-10 里挑一个数」——
+ *      实测直接打分时七维标准差 0.7~1.0（打得认真），加权后总分标准差只剩 0.24，
+ *      167 条全挤在 7.0~8.05。归类比打分稳定得多，因为只需回答「跟哪个锚点更像」。
+ *   ② 加入 Horizon/AIHOT 的**评委守则**：不迷信热度、不奖励夸张标题、证据不足保留不确定。
+ *      缺这三条时 AI 面对「热门 + 夸张标题」会一律给高分，正是分数扁平的推手。
+ *
+ * 七维明细保留但降级为解释用，不参与定生死。
+ */
+const EVAL_SYSTEM = `你是资深自媒体选题策划。评估给定热点，判断它是否值得我们账号做成一条内容。
+
+**第一步：定档**（这是本次评估的核心，决定后续一切）
+先读下面 5 个档位的锚点，把这个选题归到其中一档。
+
+${tierPromptBlock()}
+
+**第二步：数事实**（不要给档内位置，只回答这 6 项「有 / 没有」）
+档内位置由这 6 项算出，不让你估数字 —— 让你估你必然给 0.6。
+- 角度具体：切入角度具体到能开工，不是「用AI提效」这种谁都能写的
+- 人群明确：人群具体到可指认（有职业/处境），不是「职场人」这种泛称
+- 一手素材：有亲测数据、现场照片、独家信源等别人拿不到的东西
+- 时效窗口：现在做还有意义，晚一周就失效
+- 标题结构：能看出讲什么、给谁看、钩子在哪
+- 合规无隐患：不涉名人隐私、医疗法律断言、财经荐股
+
+**评委守则（必须遵守，违反则本次评估作废）**
+1. 不迷信热度。热点很热不代表我们该做 —— 热度是别人的，角度才是自己的。
+2. 不奖励夸张标题。标题里有「震惊/必看/99%的人不知道/彻底改变」这类词，
+   **不构成加分**，反而要在档内往下压：夸张往往是没内容可说的信号。
+3. 证据不足时保留不确定。如果热点信息太少、看不出能写成什么，就给「有意思」档并
+   在理由里直说「信息不足」，**不要靠想象补出一个好选题的分数**。
+4. 敢于给低档。一次评估里全部落在「高价值」以上，说明这次评估不合格 ——
+   库里本来就有一批选题是不该做的。
+
+**第二步：解释**（七维分数只用于说明好在哪、差在哪，不参与定档）
+- 制作成本：分越高表示成本越低、越省事。10=纯文字排版本地零成本；7=一张AI底图加文字；5=需真实素材截图并人工整理；2=多图精修加动效。
+- 合规风险：分越高越安全。10=纯干货无敏感；7=有争议观点但可控；5=涉品牌或平台负面；2=涉名人隐私/医疗法律断言/财经荐股。
+
+输出严格 JSON：
 {
   "选题标题": "具体的选题标题（不是热点原文）",
   "切入角度": "差异化切入角度",
   "目标人群": "...",
   "人群痛点": "...",
   "内容价值": "...",
+  "档位": "突破|高价值|有意思|低优先|噪音",
+  "事实": {"角度具体":true,"人群明确":true,"一手素材":false,"时效窗口":true,"标题结构":true,"合规无隐患":true},
   "评分": {"流量潜力":n,"账号匹配":n,"差异化":n,"时效性":n,"变现潜力":n,"制作成本":n,"合规风险":n},
-  "决策": "做|改方向|不做",
-  "理由": "一句话理由"
+  "理由": "一句话理由（若给低档或不稳定，要说明缺什么）"
 }
-评分说明：制作成本分越高表示成本越低、越省事；合规风险分越高表示越安全。
-制作成本锚点：10=纯文字排版，本地零成本；7=一张 AI 底图加文字；5=需要真实素材截图并人工整理；2=多图精修加动效、逐张调。
-合规风险锚点：10=纯干货无敏感；7=有争议观点但可控；5=涉及品牌或平台负面；2=涉名人隐私、医疗法律断言、财经荐股。
 不要输出 JSON 之外的文字。`;
 
 const MATRIX_SYSTEM = `你是内容策略专家。基于账号定位和已有选题，生成「内容支柱 × 内容格式」选题矩阵。
@@ -204,7 +245,7 @@ export class TopicService {
     const existingTitles = new Set(existing.map((t) => String(t.topic_title || '')));
 
     const results = [];
-    let created = 0, skipped = 0;
+    let created = 0, skipped = 0, unstable = 0;
 
     for (const trend of trends) {
       if (Date.now() - startedAt > budgetMs) {
@@ -218,64 +259,67 @@ export class TopicService {
       const dup = exactHit ? { exact: true } : await this._closestTitle(title, existing.map((t) => String(t.topic_title || '')));
       if (exactHit) { skipped++; results.push({ trend: title, skipped: true, reason: '与已有选题精确撞车' }); continue; }
 
-      const user = [
-        `热点标题：${title}`,
-        `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
-        `热度：${trend.heat_score || ''}`,
-        `摘要：${trend.summary || ''}`,
-        style ? `账号定位：${style.brand_positioning || ''}\n目标人群：${style.target_audience || ''}\n语气：${style.tone || ''}` : '',
-      ].filter(Boolean).join('\n');
-
-      let parsed = null;
       let lastErr = '';
       let emptyCount = 0;
-      // NIM 偶发返回空字符串（内容安全/波动）；先用完整提示词，再降级到精简提示词重试
-      const SIMPLE_SYSTEM = '输出一个 JSON：{"选题标题":"...","评分":{"流量潜力":n,"账号匹配":n,"差异化":n,"时效性":n,"变现潜力":n,"制作成本":n,"合规风险":n},"决策":"做|改方向|不做","理由":"..."}。各维度1-10分，只输出JSON。';
-      const simpleUser = `热点：${title}`;
-      for (let attempt = 0; attempt < 4 && !parsed; attempt++) {
-        const useSimple = attempt >= 2;
-        try {
-          const raw = await this.ai.text(
-            'topic_analysis',
-            useSimple ? SIMPLE_SYSTEM : EVAL_SYSTEM,
-            useSimple ? simpleUser : user,
-            // max_tokens 含「思考」开销，但现在思考默认是关的（见 adapters/llm/client.mjs）：
-            // 实测同一条打分 9.4s -> 1.6s、1333 token -> 40 token，
-            // 且不再出现"思考吃完预算、正文被 finish=length 截断成空串"。
-            // 关思考后正文只需 200 左右，给 1200 已是四倍余量；
-            // 原来那个 4000 是老模型思考链 1300 token 时的补丁，现在纯属白留。
-            // thinking:true 可临时开回思考（复盘分析这类要推理的任务再用）。
-            { max_tokens: 1200, thinking: false }
-          );
-          if (!String(raw || '').trim()) {
-            // 空正文在关思考后不该出现。真出现了说明不是预算问题，
-            // 而是上游内容安全拦截或短时故障 —— 重试同一提示词没有意义，
-            // 但换个"精简版"提示词还有救，所以这里只记数、不 break。
-            emptyCount++;
-            lastErr = 'AI 返回空正文';
-            continue;
-          }
-          parsed = this._parseJson(raw);
-        } catch (e) { lastErr = e.message; }
+      // 双评：同一选题独立评 SCORE_CALLS 次。
+      // 单次评分的方差大（模型对同一题的判断会漂），两次独立评能显著收窄，
+      // 也能把「模型自己拿不准」的题暴露出来（两次差 2 档以上 → 交人工）。
+      const callResults = [];
+      for (let call = 0; call < SCORE_CALLS; call++) {
+        const one = await this._evalOnce({ title, trend, style, emptyRef: () => emptyCount, bumpEmpty: () => { emptyCount++; } });
+        if (one.parsed) callResults.push(one.parsed);
+        else lastErr = one.error || lastErr;
       }
+      const parsed = callResults[0] || null;
       if (!parsed) {
         results.push({ trend: title, error: lastErr || 'AI 未返回可解析结果', empty: emptyCount });
         continue;
       }
 
+      // 定分口径换成档位驱动（不再是七维加权求和）。
+      // 两评各自的档位 + 档内位置 → mergeCalls 保守合并。
+      // 七维分数保留下来只做解释，不参与判过不过线。
       const scores = this._normalizeScores(parsed['评分'] || {});
-      const total = this._weightedTotal(scores);
-      const rawDecision = String(parsed['决策'] || '').trim();
-      const decision = total >= DECISION_THRESHOLD.do ? '做'
-        : total >= DECISION_THRESHOLD.redirect ? '改方向' : '不做';
+      const weighted = this._weightedTotal(scores);
+      const calls = callResults.map((p) => {
+        const rawTier = this._normalizeTier(p['档位']);
+        // 档内位置由 6 项事实算出，不读 AI 给的数字（它必然给 0.6）
+        const facts = this._normalizeFacts(p['事实']);
+        // 档位与事实自洽校验：AI 会给「噪音」档配一堆 true，或「高价值」配一堆 false，
+        // 结论和理由打架时以理由为准往下压
+        // 标题党检测要拿标题原文，塞进 facts._title 传给 reconcileTier
+        const rec = reconcileTier(rawTier, { ...facts, _title: title });
+        const posInfo = positionFromFacts(facts);
+        return { tier: rec.tier, pos: posInfo.pos, hits: posInfo.hits, misses: posInfo.misses,
+          adjusted: rec.adjusted, adjustWhy: rec.why, rawTier };
+      });
+      const merged = mergeCalls(calls);
+      const total = merged.tier ? merged.score : 0;
+      const decision = merged.tier === 'breakthrough' || merged.tier === 'high' ? '做'
+        : merged.tier === 'interesting' ? '改方向'
+        : merged.tier === 'low' ? '不做' : '不做';
 
-      if (total < minScore || decision === '不做') {
+      // 判过线（三条都满足）：
+      //   ① 两次评分稳定（或只拿到一次但档位够高）
+      //   ② 合并档位在「高价值」及以上 —— 「有意思」及以下不进库，
+      //      它们正是把 167 条稀释成流水账的那批
+      //   ③ 合并分数过 minScore
+      // 不稳定（两评差 ≥2 档）**不静默丢**，也不自动进库：单独列出交人工，
+      // 因为那是「模型自己都不确定」的题，可能是好题，只是难判。
+      if (!merged.stable && !merged.tier) {
+        unstable++;
+        results.push({ trend: title, unstable: true, total: 0, reason: merged.reason, calls });
+        continue;
+      }
+      const passTier = merged.tier === 'breakthrough' || merged.tier === 'high';
+      if (!passTier || total < minScore) {
         skipped++;
         // 标记热点为已忽略，避免下次重复评估
         if (!dryRun) {
           try { await update('trends', trend._record_id, { trend_status: encSelect('已忽略') }); } catch { /* 忽略 */ }
         }
-        results.push({ trend: title, total, decision, skipped: true });
+        results.push({ trend: title, total, decision, tier: merged.tier, tierLabel: tierLabel(merged.tier || ''),
+          weighted, skipped: true, reason: merged.reason });
         continue;
       }
 
@@ -288,11 +332,19 @@ export class TopicService {
         topic_title: topicTitle,
         // 七维明细存 topic_angle（文本字段），中文键，飞书里直接可读
         topic_angle: JSON.stringify({
-          七维评分: scores,
+          // 加权总分保留原名，但**现在是档位给的分数**，不是七维加权和。
+          // 七维加权和另存为 weightedForReference，方便对比新旧口径差距。
           加权总分: total,
+          档位: tierLabel(merged.tier || ''),
+          档位id: merged.tier || '',
+          评分稳定: merged.stable,
+          合并说明: merged.reason,
+          两评: calls.map((c) => ({ 档位: tierLabel(c.tier || '') || '无效', 档内位置: c.pos,
+            原始档位: tierLabel(c.rawTier || '') || '无效', 自洽调整: c.adjustWhy || '' })),
+          七维评分: scores,
+          七维加权参考: weighted,
           决策: decision,
           理由: parsed['理由'] || '',
-          原决策: rawDecision,
           // 撞车检测（吸收 Beav）：语义疑似撞车时标注，不自动不发，给人决策
           撞车提醒: dup?.similar ? `疑似与「${dup.hit}」相似（${dup.score}），建议差异化角度或跳过` : '',
         }, null, 0),
@@ -321,8 +373,9 @@ export class TopicService {
     // evaluated 数的是「AI 真的评过」的条数，不能用 created + skipped：
     // 那两个都只在 !dryRun 时自增，dry-run 跑一遍会报「已评 0」，
     // 而实际每条都稳稳出分了 —— 这个 0 曾让我误判成关思考把流程弄断。
+    // unstable 也算「评过」：模型确实评了，只是自己拿不准
     const evaluated = results.filter((r) => !r.error && !r.deferred).length;
-    return { evaluated, fetched: trends.length, created, skipped, topics: results };
+    return { evaluated, fetched: trends.length, created, skipped, unstable, topics: results };
   }
 
   /** 生成内容矩阵：支柱 × 格式 */
@@ -500,6 +553,101 @@ export class TopicService {
       }
     }
     throw new Error('AI 输出 JSON 解析失败：' + (lastErr?.message || '未知'));
+  }
+
+  /**
+   * 单次评估调用（含空正文降级重试）。
+   *
+   * 抽出来是为了双评能复用：两次评必须**各自独立走完整重试链**，
+   * 不能共享 parsed —— 否则第二次只是复制第一次的结果，双评毫无意义。
+   *
+   * @returns {{parsed:object|null, error:string}}
+   */
+  async _evalOnce({ title, trend, style }) {
+    const user = [
+      `热点标题：${title}`,
+      `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
+      `热度：${trend.heat_score || ''}`,
+      `摘要：${trend.summary || ''}`,
+      style ? `账号定位：${style.brand_positioning || ''}\n目标人群：${style.target_audience || ''}\n语气：${style.tone || ''}` : '',
+    ].filter(Boolean).join('\n');
+
+    // NIM 偶发返回空字符串（内容安全/波动）；先用完整提示词，再降级到精简提示词重试。
+    // 降级版也必须带档位，否则降级后拿到的分数和新口径不兼容。
+    const SIMPLE_SYSTEM = '判断这个热点值不值得做成内容。先归到一档：突破|高价值|有意思|低优先|噪音，'
+      + '再对 6 项事实回答 true/false：角度具体、人群明确、一手素材、时效窗口、标题结构、合规无隐患。'
+      + '输出 JSON：{"选题标题":"...","档位":"高价值",'
+      + '"事实":{"角度具体":true,"人群明确":true,"一手素材":false,"时效窗口":true,"标题结构":true,"合规无隐患":true},'
+      + '"评分":{"流量潜力":n,"账号匹配":n,"差异化":n,"时效性":n,"变现潜力":n,"制作成本":n,"合规风险":n},"理由":"..."}。只输出JSON。';
+
+    let lastErr = '';
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const useSimple = attempt >= 2;
+      try {
+        const raw = await this.ai.text(
+          'topic_analysis',
+          useSimple ? SIMPLE_SYSTEM : EVAL_SYSTEM,
+          useSimple ? `热点：${title}` : user,
+          { max_tokens: 1200, thinking: false }
+        );
+        if (!String(raw || '').trim()) {
+          lastErr = 'AI 返回空正文';
+          continue;
+        }
+        return { parsed: this._parseJson(raw), error: '' };
+      } catch (e) { lastErr = e.message; }
+    }
+    return { parsed: null, error: lastErr };
+  }
+
+  /**
+   * 事实归一化：把 AI 给的 6 项事实统一成 boolean。
+   *
+   * ⚠️ **必须精确匹配键名，不许模糊匹配前缀**（2026-12-08 踩的坑）：
+   * 曾用 `k.includes(cn.slice(0, 2))` 做容错，结果「时效窗口」的 2 字前缀「时效」
+   * 先匹配到了别的键，5 条完全不同的选题归一化后**事实一模一样、pos 全是 0.63**。
+   * 最坏的是它不报错、输出看着很稳定，让人误以为「模型判断一致」——
+   * 实际是容错逻辑把数据全串了。容错宁可不要，也不要在这种地方容错。
+   *
+   * 键认不出就当 false：少算一项只是分数偏低（保守），多算会把平庸题抬上来。
+   */
+  _normalizeFacts(raw) {
+    const obj = raw && typeof raw === 'object' ? raw : {};
+    const out = {};
+    const truthy = (v) => v === true || v === 'true' || v === 1 || v === '是' || v === '有';
+    POSITION_SIGNALS.forEach((sig) => {
+      // 只认两个精确键：英文 key 与 sig.field（**不是 label 切出来的**，见 score-spec 注释）
+      let v = obj[sig.key];
+      if (v == null) v = obj[sig.field];
+      out[sig.key] = truthy(v);
+    });
+    return out;
+  }
+
+  /**
+   * 档位归一化：模型会写「高价值」「高价值档」「high」「高」等各种花样。
+   * 认不出就回 null（→ mergeCalls 当无效评分处理，走保守路径），**不猜**。
+   */
+  _normalizeTier(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return null;
+    // 先按 id 直接匹配
+    const ids = ['breakthrough', 'high', 'interesting', 'low', 'noise'];
+    if (ids.includes(t.toLowerCase())) return t.toLowerCase();
+    // 再按中文标签 / 常见别名匹配
+    const map = {
+      突破: 'breakthrough', 突破级: 'breakthrough', 爆款: 'breakthrough', 顶级: 'breakthrough',
+      高价值: 'high', 高价值档: 'high', 高: 'high', 优质: 'high', 值得做: 'high',
+      有意思: 'interesting', 有兴趣: 'interesting', 中等: 'interesting', 一般: 'interesting', 可改: 'interesting',
+      低优先: 'low', 低: 'low', 低价值: 'low', 较弱: 'low',
+      噪音: 'noise', 噪声: 'noise', 无关: 'noise', 不做: 'noise',
+    };
+    // 长的先匹配：否则「高价值」会先命中「高」
+    const keys = Object.keys(map).sort((a, b) => b.length - a.length);
+    for (const k of keys) {
+      if (t.includes(k)) return map[k];
+    }
+    return null;
   }
 
   /** 同义字段名 → 标准七维（模型经常不按提示词原名输出） */
