@@ -21,6 +21,7 @@
  */
 
 import { createImageService } from '../services/image-service/index.mjs';
+import { coverPrompt, inlinePrompt } from '../services/image-service/prompts.mjs';
 import { list, loadConfig } from '../adapters/feishu/records.mjs';
 import { loadModels } from '../config/models/index.mjs';
 
@@ -76,7 +77,9 @@ async function main() {
       const content = await svc.getContent(coverId);
       if (!content) throw new Error(`内容不存在：${coverId}`);
       const title = content.content_title || content.platform_title || '自媒体内容';
-      prompt = `自媒体封面图，主题：${title}。简洁现代风格，明亮配色，适合小红书/抖音封面，无文字。`;
+      // 用统一的提示词模块：AI 只出纯净底图，文字后期由 overlay.mjs 叠上去。
+      // 「无文字」这种弱否定对中文模型几乎无效，必须从正向描述画面 + 强负向尾巴一起上。
+      prompt = coverPrompt(title, { platform: val('--platform') || 'xhs' });
       console.log(`自动生成提示词：${prompt}`);
     } else {
       prompt = next;

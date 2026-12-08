@@ -21,11 +21,20 @@ import { list, update, F, where, encDatetime } from '../../adapters/feishu/recor
 import { downloadBuffer } from '../../adapters/net/request.mjs';
 import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
+import { NO_TEXT_TAIL, coverPrompt } from './prompts.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CACHE_DIR = path.join(ROOT, 'local', 'cache');
 // 从顶部裁切的工具（纯标准库 Python，替代 sips 的居中裁）
 const CROP_PY = path.join(ROOT, 'services', 'image-service', 'crop_top.py');
+
+/**
+ * 提示词里是否已经带了「不要文字」的约束。
+ * 带了就不重复追加 —— 重复堆否定词反而会稀释指令，模型更容易乱画。
+ */
+function hasNoText(p) {
+  return /不得出现任何文字|不要出现任何文字|画面中不要出现任何文字|无文字字符/.test(String(p || ''));
+}
 
 export class ImageService {
   /**
@@ -57,7 +66,10 @@ export class ImageService {
       throw new Error('图片模型未配置：在 config.json 设 models.image_provider 指向带 KEY 的图像 provider（见 config/models/image-openai.provider.json）');
     }
 
-    const img = await this.ai.image('cover_image', { prompt, ...opts });
+    // 统一补「不得出现任何文字」的硬约束（同 generateInlineImages 的理由：
+    // 放在 service 层，任何调用方都绕不过去。文字一律后期由 overlay.mjs 叠）
+    const full = hasNoText(prompt) ? prompt : `${prompt}${NO_TEXT_TAIL}`;
+    const img = await this.ai.image('cover_image', { prompt: full, ...opts });
     const ref = img.url || (img.b64 ? `data:image/png;base64,${img.b64.slice(0, 64)}...` : '');
     if (!ref) throw new Error('图片生成无返回（url/b64 都为空）');
 
@@ -82,7 +94,10 @@ export class ImageService {
 
     const refs = [];
     for (const p of prompts) {
-      const img = await this.ai.image('inline_image', { prompt: p, ...opts });
+      // 统一补「不得出现任何文字」的硬约束。放在这一层而不是调用方，
+      // 是为了任何入口（CLI/定时任务/别的服务）都无法绕过 —— 文字一律后期叠。
+      const full = hasNoText(p) ? p : `${p}${NO_TEXT_TAIL}`;
+      const img = await this.ai.image('inline_image', { prompt: full, ...opts });
       const ref = img.url || (img.b64 ? `data:image/png;base64,${img.b64}` : '');
       if (ref) refs.push(ref);
     }
@@ -133,8 +148,9 @@ export class ImageService {
     const [tw, th] = config.target.split('x').map(Number);
     if (gh <= th || gw < tw) throw new Error(`generate 必须比 target 更高（${config.generate} → ${config.target}）`);
 
-    // 1. 生成大图
-    const img = await this.ai.image('cover_image', { prompt, size: config.generate });
+    // 1. 生成大图（同样统一补「不要文字」的硬约束 —— 文字后期叠，AI 只出纯净底图）
+    const fullPrompt = hasNoText(prompt) ? prompt : `${prompt}${NO_TEXT_TAIL}`;
+    const img = await this.ai.image('cover_image', { prompt: fullPrompt, size: config.generate });
     const url = img.url;
     if (!url) throw new Error('图片生成无 URL（裁切方案需要 URL）');
 
