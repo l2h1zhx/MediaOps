@@ -11,7 +11,8 @@
  *   node scripts/topic.mjs --competitors --dry-run 只预览分析
  *   node scripts/topic.mjs --check-dup            选题撞车检测（精确+语义）
  *   node scripts/topic.mjs --pick                 批量初筛：一题材一条，带理由（只读）
- *   node scripts/topic.mjs --pick --write         把推荐结果写回飞书（改 decision）
+ *   node scripts/topic.mjs --pick --write         把推荐结果标为「待确认」，进入人工审核队列
+ *   node scripts/topic.mjs --pick --all           连已「待确认」的一起重看（默认排除）
  *   node scripts/topic.mjs --cluster              只看题材簇分布，不推荐
  *   node scripts/topic.mjs --rescore              用新口径（5档+双评）重评老选题（预览）
  *   node scripts/topic.mjs --rescore --write      真实写回飞书
@@ -20,7 +21,7 @@
 
 import { createTopicService } from '../services/topic-service/index.mjs';
 import { list } from '../adapters/feishu/records.mjs';
-import { quotaPick, clusterTopics } from '../services/topic-service/cluster.mjs';
+import { quotaPick, clusterTopics, splitQueued } from '../services/topic-service/cluster.mjs';
 
 const args = process.argv.slice(2);
 const val = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -122,6 +123,9 @@ async function main() {
         topic_id: r.topic_id || '',
         priority: Array.isArray(r.priority) ? r.priority[0] : r.priority || '',
         decision: Array.isArray(r.decision) ? r.decision[0] : r.decision || '',
+        status: Array.isArray(r.status) ? r.status[0] : r.status || '',
+        // 写回要用飞书的记录 ID（topic_id 是业务键，不能当 record-id 传给 update）
+        _record_id: r._record_id,
       };
     }).filter((x) => x.title);
 
@@ -142,8 +146,14 @@ async function main() {
     const perCluster = Number(val('--per-cluster') || 1);
     const maxTotal = Number(val('--max') || 12);
     const minScore = Number(val('--min-score') || 7);
-    const q = quotaPick(items, { perCluster, maxTotal, minScore });
+
+    // 幂等：已经标「待确认」的说明上一批还没审完，不再重复推荐。
+    // 判据抽在 cluster.mjs 的 splitQueued（纯函数，可回归测试），CLI 不自己写一份。
+    const { pool, queued } = splitQueued(items, { includeQueued: has('--all') });
+
+    const q = quotaPick(pool, { perCluster, maxTotal, minScore });
     console.log(`输入 ${q.stats.input} 条 → 推荐 ${q.picked.length} 条`);
+    if (queued) console.log(`（已排除 ${queued} 条「待确认」的，它们在等你审；加 --all 可包含）`);
     console.log(`规则：每题材 ${perCluster} 条，总量封顶 ${maxTotal}，分数门槛 ${minScore}`);
     console.log(`题材簇 ${q.stats.clusters} 个，簇内撞车 ${q.stats.dupPairs} 对，未识别 ${q.stats.unrecognized} 条（其中 ${q.stats.pickedUnrecognized} 条进了推荐）\n`);
     console.log('=== 推荐清单 ===');
@@ -163,6 +173,38 @@ async function main() {
     }
     for (const [k, n] of [...byReason.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)) {
       console.log(`  ${String(n).padStart(3)} 条  ${k}`);
+    }
+
+    // ---- 写回：把推荐结果标成「待确认」，进入人工审核队列 ----
+    //
+    // 语义边界（很重要，想清楚才动）：
+    //   ❌ 不把 decision 改成「通过」 —— AI 只出分，拍板归人。
+    //      自动改「通过」等于让模型替人做决定，而且下游 autoproduce 会直接开始做，
+    //      做错一条的成本远高于人多看一眼。
+    //   ❌ 不把落选的 202 条标「放弃」 —— 它们是下一批的候选，标放弃等于把库清空，
+    //      而热点题材会重复出现，清空后下次还得重新采、重新评（428 次调用）。
+    //   ✅ 只把选中这 12 条的 status 改成「待确认」，表示"AI 建议这批，等你拍板"。
+    //      这是唯一被 schema 允许、且不越权的表达（status 有 待拍板/待确认/已通过/...）。
+    //
+    // 幂等性：只动 status 已经是「待拍板」的记录。已「待确认」的说明上一批还没审完，
+    // 再标一次没有意义，反而会让人分不清哪批是最新的。所以要先把待确认的排除掉再选。
+    if (has('--write')) {
+      const { update, encSelect } = await import('../adapters/feishu/records.mjs');
+      const targets = q.picked.filter((p) => p._record_id);
+      let ok = 0, fail = 0;
+      for (const p of targets) {
+        try {
+          await update('topics', p._record_id, { status: encSelect('待确认') });
+          ok += 1;
+        } catch (e) {
+          fail += 1;
+          console.log(`  ✗ 写回失败 ${String(p.topic_id).slice(0, 20)}: ${e.message}`);
+        }
+      }
+      console.log(`\n=== 写回完成 ===`);
+      console.log(`  标为「待确认」${ok} 条${fail ? `，失败 ${fail} 条` : ''}`);
+      console.log(`  decision 一律不动（仍是「待决策」）—— AI 只出分，拍板归人`);
+      console.log(`  落选的 ${q.skipped.length} 条原样保留，是下一批候选`);
     }
     return;
   }

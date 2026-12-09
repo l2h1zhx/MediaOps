@@ -372,6 +372,31 @@ export function clusterTopics(items, opts) {
  * @param {object} [opts] { perCluster?:number, maxTotal?:number, minScore?:number, dupThreshold?:number }
  * @returns {{ picked:Array, skipped:Array, stats:object }}
  */
+/**
+ * 从候选池里剔除「已在审核队列」的选题（status=待确认）。
+ *
+ * 为什么要有这一步（2026-12-09）：
+ *   `--pick --write` 把推荐的 12 条标成「待确认」后，如果不剔除它们，
+ *   下次再跑还是选同一批 12 条 —— 写回结果一样，清单看着没变化，
+ *   容易被误读成「写回没生效」，实际是「每次都推同一批」。
+ *   剔除后每跑一次就推进一批，库里的 202 条才真的流动起来。
+ *
+ * @param {Array} items 候选（需带 status 字段）
+ * @param {object} opts { includeQueued:false } 为 true 时不过滤（想重看当前批次时用）
+ * @returns {{pool:Array, queued:number}} queued = 被剔除的条数
+ */
+export function splitQueued(items, opts) {
+  var o = opts || {};
+  var arr = Array.isArray(items) ? items : [];
+  if (o.includeQueued) return { pool: arr, queued: 0 };
+  var pool = arr.filter(function (x) {
+    // status 可能读成数组（飞书单选），两种形态都要认
+    var s = x && (Array.isArray(x.status) ? x.status[0] : x.status);
+    return s !== '待确认';
+  });
+  return { pool: pool, queued: arr.length - pool.length };
+}
+
 export function quotaPick(items, opts) {
   var o = opts || {};
   var perCluster = typeof o.perCluster === 'number' ? o.perCluster : 1;

@@ -242,5 +242,41 @@ const noHeat = quotaPick([
 say(noHeat.picked.length === 2, '无热度不被淘汰');
 say(Number(noHeat.picked[0].heat) === 10, '无热度的排在有热度之后');
 
+console.log('\n[14] 已进审核队列的不重复推荐（--pick --write 的幂等）');
+// 2026-12-09 踩到的坑：`--pick --write` 把 12 条标「待确认」后，
+// 不剔除它们就会每次都推同一批 12 条 —— 写回结果一样、清单不变，
+// 看着像「写回没生效」，实际是「每次都推同一批」。剔除后每跑一次推进一批。
+{
+  const { splitQueued } = await import('../../services/topic-service/cluster.mjs');
+  const items = [
+    { title: '航展拍照，AI出片', score: 8.6, status: '待确认' },
+    { title: '副业搞钱亲测', score: 8.6, status: '待拍板' },
+    { title: '雪景拍摄，AI修图', score: 8.4, status: '待拍板' },
+  ];
+  const r = splitQueued(items, {});
+  say(r.pool.length === 2, `默认剔除待确认（剩 ${r.pool.length} 条）`);
+  say(r.queued === 1, 'queued 计数正确');
+  say(!r.pool.some(x => x.status === '待确认'), '剔除后池子里没有待确认的');
+
+  // status 读成数组（飞书单选的真实形态）也要认
+  const arrShape = splitQueued([
+    { title: 'A 文案', score: 8.6, status: ['待确认'] },
+    { title: 'B 文案', score: 8.6, status: ['待拍板'] },
+  ], {});
+  say(arrShape.pool.length === 1, 'status 是数组时也能正确剔除');
+
+  // --all 时不过滤（想重看当前批次）
+  const keepAll = splitQueued(items, { includeQueued: true });
+  say(keepAll.pool.length === 3 && keepAll.queued === 0, '--all 不过滤');
+
+  // 端到端：剔除后配额推荐不会选中已进队列的
+  const { quotaPick } = await import('../../services/topic-service/cluster.mjs');
+  const q2 = quotaPick(splitQueued(items, {}).pool, { perCluster: 1, maxTotal: 12 });
+  say(!q2.picked.some(x => x.status === '待确认'), '推荐清单里没有待确认的');
+  // 空输入不炸
+  say(splitQueued([], {}).pool.length === 0, '空输入安全');
+  say(splitQueued(null, {}).pool.length === 0, 'null 输入安全');
+}
+
 console.log(`\n${fail === 0 ? '全部通过' : '有失败'}：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
