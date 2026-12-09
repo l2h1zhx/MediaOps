@@ -2,24 +2,40 @@
  * AI 选题策划服务（吸收 Easel skill-topic-evaluator + content-matrix）
  *
  * 复用已有热点数据（trends 表）+ NIM，做三件事：
- *   1. evaluateTrends()    把新采集的热点按七维打分，产出「做/不做/改方向」建议 → 写 topics 表
+ *   1. evaluateTrends()    热点过门槛 → 过线的才改写选题 → 写 topics 表
  *   2. buildMatrix()       账号内容支柱 × 内容格式生成选题矩阵（蓝海/红海标注）
  *   3. analyzeCompetitors() 拆爆款规律 + 内容缺口（基于已有热点/内容数据）
  *
- * 七维评分（Easel 的 topic-evaluator）：
- *   流量潜力 / 账号匹配 / 差异化 / 时效性 / 变现潜力 / 制作成本 / 合规风险
- *   每维 1-10 分，加权总分；决策阈值：≥7 做，5-7 改方向，<5 不做。
+ * 两段流程（2026-12-09 重构，别按旧文档理解）：
+ *   第 1 段「热点门槛」：只看原热点，回答**能不能做**，AI 有否决权。
+ *     判据是 HOTSPOT_SIGNALS 四项（事件真实/人群关切/赛道相关/时效在场），
+ *     可做度 < HOTSPOT_MIN_USABILITY 直接出局，不进第 2 段。
+ *   第 2 段「选题改写」：只对过门槛的热点，产出标题/角度/人群。
+ *
+ * 为什么必须拆成两次调用（旧流程的结构性病灶）：
+ *   旧流程在**同一次 AI 调用**里先改写标题、再给改写结果打档位分。
+ *   模型照着自己的要求写标题，再评这个标题「角度具体」「人群明确」「标题结构」，
+ *   必然三项 true —— 214 条里 79.9% 恰好 pos=0.78，分数坍缩到 8.61，
+ *   94.9% 的选题「六项事实成立 ≥5 项」。那不是评分，是自我确认。
+ *   更根本的是旧流程没有「这条热点不该做」这个选项，于是
+ *   「金正恩逛天津麻花」→「用AI拆解金正恩天津行程」。
+ *
+ * 另外两道**代码级**兜底（提示词写了不等于生效，本项目已验证多次）：
+ *   - _checkAnchor()            改写是否还在说同一件事，跑题则退回原热点标题
+ *   - stripUnverifiedNumbers()  改写是否编造了原热点没有的数字，能剥则剥、否则退回原题
  *
  * 数据落在飞书 topics 表：
- *   - 现有字段：trend_score / account_fit_score / risk_score / priority / decision / status
- *   - 七维明细存 topic_angle（JSON 字符串，飞书文本字段，中文键）
+ *   - trend_score（档位分）/ account_fit_score（可做度）/ priority / decision / status
+ *   - 明细存 topic_angle（JSON 字符串，飞书文本字段，中文键），含热点原文与改写锚定结论
  * 选题由 AI 产出但「decision=通过」仍需人工确认——不自动进入内容生产。
  */
 
 import { list, create, update, F, where, encSelect, encNumber, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 import { classify, titleOverlap, subjectLabel } from './cluster.mjs';
-import { mergeCalls, scoreInTier, tierLabel, tierPromptBlock, SCORE_CALLS, positionFromFacts, POSITION_SIGNALS, reconcileTier } from './score-spec.mjs';
+import { mergeCalls, scoreInTier, tierLabel, tierPromptBlock, SCORE_CALLS, positionFromFacts, POSITION_SIGNALS, reconcileTier,
+  reconcileHotspotTier, hotspotUsability, normalizeHotspotFlags, HOTSPOT_MIN_USABILITY, stripUnverifiedNumbers,
+  markUnverifiedNumbers } from './score-spec.mjs';
 
 const DECISION_THRESHOLD = { do: 7, redirect: 5 };
 
@@ -68,6 +84,78 @@ const WEIGHTS = {
 };
 
 const BUDGET_MSG = '\u672c\u8f6e\u8bc4\u4f30\u9884\u7b97\u5df2\u7528\u5b8c\uff1b\u5269\u4f59\u70ed\u70b9\u987a\u5ef6\u5230\u4e0b\u4e00\u8f6e';
+
+// ============================================================
+// 第 1 段：热点门槛（只看原热点，能不能做）
+// ============================================================
+//
+// 旧流程没有这一步，导致所有热点都被强行包装成选题。
+// 这一段的核心是给 AI **否决权**，而且明确告诉它「拒绝是好事」——
+// 否则模型面对「这是热点」的默认倾向是「尽量找出可做的角度」。
+const GATE_SYSTEM = `你是自媒体主编，任务是**筛掉**不该做的热点，不是把每条热点都写成选题。
+
+你的账号定位会写在下面。请判断：**这条热点，这个号该不该做？**
+
+判断时先在心里问三个问题，任一答「否」就直接判不可做：
+1. 这条新闻跟账号赛道有关系吗？（时政、明星八卦、纯社会事故、军事外交、与我们人群无关的行业新闻 → 没有关系）
+2. 我们的读者（账号定位里的目标人群）会关心这件事吗？
+3. 这是真实发生的事，还是传闻/标题党/无信息量？
+
+**主动拒绝是本次评估的价值所在。** 一批 20 条热点里，通常只有 3~6 条真该做。
+如果你判了 15 条以上可做，说明你又在硬凑 —— 那是失职，不是勤奋。
+不要为了「凑满」而给明显跑题的热点找角度。宁可漏，不可滥。
+
+输出严格 JSON：
+{
+  "可做": true 或 false,
+  "档位": "突破|高价值|有意思|低优先|噪音",
+  "事实": {"事件真实":true/false,"人群关切":true/false,"赛道相关":true/false,"时效在场":true/false},
+  "理由": "一句话说明为什么可做/不可做（不可做要说清是哪里不对）"
+}
+不要输出 JSON 之外的文字。`;
+
+// ============================================================
+// 第 2 段：选题改写（只对过门槛的热点）
+// ============================================================
+//
+// 与第 1 段的分工必须清楚：
+//   第 1 段已确认「这件事该做」，第 2 段只解决「怎么做」。
+// 所以这里**不再打档位、不再评角度具体/标题结构**——
+// 那些是它自己刚写出来的，自评没有信息量（旧流程就栽在这）。
+const REWRITE_SYSTEM = `你是资深自媒体选题策划。这条热点已通过筛选，确认值得做。
+现在只做一件事：**把它变成一条我们账号能开工的选题。**
+
+**最硬的一条：改写后的标题必须锚定原热点。**
+读者看到标题要能认出"这就是那条新闻"。原热点里的人名、产品名、事件名，
+**必须出现在标题里**（或紧邻的上下文里），不许换成一类事。
+反例（绝对禁止）：
+  原热点「我装了20款AI浏览器扩展」→ 改成「用AI整理行业热点做选题库」← 换了件事，不是改写
+  原热点「银行下调存款利率」→ 改成「用AI整理行业报告」← 原热点消失了
+正例：
+  原热点「Qwen4开源首发」→「Qwen4 开源后，我在 32GB 卡上跑了三天…」← 主体还在
+
+账号风格设定会写在下面，必须贴合。输出要求：
+- 选题标题：锚定原热点 + 具体动作/数字。要有具体数字或具体动作，
+  **但不要为了凑数字编造**（没数字就不写数字，别写「30分钟」「3小时」这类空壳数字）。
+- 切入角度：这条热点里**我们能提供而别人提供不了**的部分；
+  如果确实没有独家优势，就诚实写「公开信息整理，无独家优势」，不要吹。
+- 目标人群：具体到可指认（职业/处境），不要写「职场人」。
+- 人群痛点：我们的读者在这件事上具体卡在哪。
+- 内容价值：读者看完能得到什么（可执行的方法/可复用的判断/被说清的困惑）。
+
+**不要为了贴账号定位而扭曲内容。** 如果这条热点本身与 AI 提效无关（如行业趋势、
+职业变化），就在角度里如实写清切入点，别硬加「我用AI做了X」。
+
+输出严格 JSON：
+{
+  "选题标题": "...",
+  "切入角度": "...",
+  "目标人群": "...",
+  "人群痛点": "...",
+  "内容价值": "..."
+}
+不要输出 JSON 之外的文字。`;
+
 /**
  * 选题评估提示词。
  *
@@ -266,9 +354,14 @@ export class TopicService {
   }
 
   /**
-   * 对热点做七维打分，产出选题写入 topics 表。
-   * @param {object} [opts] { limit, accountId, minScore, dryRun }
-   * @returns {Promise<object>} { evaluated, created, skipped, topics }
+   * 热点过门槛 → 过线的改写选题 → 写入 topics 表。
+   *
+   * 两段调用：门槛 2 次（SCORE_CALLS，任一次判不可做即出局）+ 改写 1 次（仅过线的）。
+   * 旧流程固定 2 次/条；实测 10 条真实库存里 9 条在门槛被拒，
+   * 净成本 2.1 次/条 —— 拒得越多越省，因为被拒的不再花改写的钱。
+   *
+   * @param {object} [opts] { limit, accountId, minScore, dryRun, budgetMs }
+   * @returns {Promise<object>} { evaluated, created, skipped, unstable, topics }
    */
   async evaluateTrends(opts = {}) {
     // minScore 默认 7：与 DECISION_THRESHOLD.do 对齐，只有「做」档进选题库。
@@ -302,36 +395,69 @@ export class TopicService {
 
       let lastErr = '';
       let emptyCount = 0;
-      // 双评：同一选题独立评 SCORE_CALLS 次。
-      // 单次评分的方差大（模型对同一题的判断会漂），两次独立评能显著收窄，
-      // 也能把「模型自己拿不准」的题暴露出来（两次差 2 档以上 → 交人工）。
-      const callResults = [];
+
+      // ===== 第 1 段：热点门槛 =====
+      //
+      // 旧流程直接进双评（对同一次调用里 AI 自己写出的标题打分），
+      // 结果 214 条里 79.9% 分数坍缩到 8.61，且时政新闻被硬套成「AI 提效选题」。
+      // 现在先过门槛：只看原热点，回答「这个号该不该做」。
+      //
+      // 双评同样用在门槛上：门槛判断会漂，两次都放行才继续。
+      // 为什么是 2 次而不是 1 次：单次判断里「这条新闻好像能蹭个角度」的倾向太强，
+      // 两次独立评里只要有一次判不可做就出局 —— 用「宁可漏」压住「硬凑」。
+      const gateResults = [];
       for (let call = 0; call < SCORE_CALLS; call++) {
-        const one = await this._evalOnce({ title, trend, style, emptyRef: () => emptyCount, bumpEmpty: () => { emptyCount++; } });
-        if (one.parsed) callResults.push(one.parsed);
-        else lastErr = one.error || lastErr;
+        const g = await this._gateOnce({ title, trend, style });
+        gateResults.push(g);
+        if (!g.parsed) lastErr = g.error || lastErr;
       }
-      const parsed = callResults[0] || null;
-      if (!parsed) {
-        results.push({ trend: title, error: lastErr || 'AI 未返回可解析结果', empty: emptyCount });
+      const gatesOk = gateResults.filter((g) => g.parsed);
+      if (!gatesOk.length) {
+        results.push({ trend: title, error: lastErr || '门槛判断失败', empty: emptyCount });
         continue;
       }
 
-      // 定分口径换成档位驱动（不再是七维加权求和）。
-      // 两评各自的档位 + 档内位置 → mergeCalls 保守合并。
-      // 七维分数保留下来只做解释，不参与判过不过线。
-      const scores = this._normalizeScores(parsed['评分'] || {});
-      const weighted = this._weightedTotal(scores);
-      const calls = callResults.map((p) => {
-        const rawTier = this._normalizeTier(p['档位']);
-        // 档内位置由 6 项事实算出，不读 AI 给的数字（它必然给 0.6）
-        const facts = this._normalizeFacts(p['事实']);
-        // 档位与事实自洽校验：AI 会给「噪音」档配一堆 true，或「高价值」配一堆 false，
-        // 结论和理由打架时以理由为准往下压
-        // 标题党检测要拿标题原文，塞进 facts._title 传给 reconcileTier
-        const rec = reconcileTier(rawTier, { ...facts, _title: title });
-        const posInfo = positionFromFacts(facts);
-        return { tier: rec.tier, pos: posInfo.pos, hits: posInfo.hits, misses: posInfo.misses,
+      // 门槛判定：**任一次判不可做 → 出局**（保守，宁可漏）。
+      // 理由取「判不可做」那条的，它更能说明问题。
+      const anyReject = gatesOk.find((g) => !g.usable);
+      const gateUsability = Math.min(...gatesOk.map((g) => g.usability));
+      if (anyReject) {
+        skipped++;
+        if (!dryRun) {
+          // 出局的热点标「已忽略」，不再参与后续评估。
+          // 注意：只能用 schema 登记过的选项，见下方 unstable 分支的长注释。
+          try { await update('trends', trend._record_id, { trend_status: encSelect('已忽略') }); } catch { /* 忽略 */ }
+        }
+        results.push({
+          trend: title, skipped: true, gateRejected: true,
+          usability: gateUsability, sourceTier: sourceTierOf(trend.source_id),
+          reason: anyReject.reason || `可做度 ${gateUsability}，未过门槛`,
+        });
+        continue;
+      }
+
+      // ===== 第 2 段：选题改写（已确认该做，只解决怎么写）=====
+      const rw = await this._rewriteOnce({ title, trend, style });
+      if (!rw.parsed) {
+        results.push({ trend: title, error: rw.error || '选题改写失败', empty: emptyCount });
+        continue;
+      }
+
+      // 档位仍用第 1 段门槛判断给的（那是对「热点本体」的判断，不是对改写结果的），
+      // 这样档位和分数都不再受改写质量影响 —— 旧流程的自评问题就出在这里。
+      const calls = gatesOk.map((g) => {
+        const rawTier = g.parsed ? this._normalizeTier(g.parsed['档位']) : null;
+        // 热点判据换算成 0~1 的可做度当「档内位置」。
+        // 为什么可以这么映射：可做度衡量「这条热点有多适合我们」，
+        // 档内位置衡量「同档里排多前」，语义一致，且完全由原热点决定、可复现。
+        // 不再用「一手素材」那 6 项 —— 那是为「选题」设计的，而且一手素材在选题阶段恒为 false。
+        //
+        // ⚠️ 用 reconcileHotspotTier 而不是 reconcileTier：
+        //    后者按 6 项选题判据统计 hitCount，喂它 4 项热点判据会让 4 项全是 undefined，
+        //    hitCount=1 触发「自相矛盾」压到低优先。实测误杀了
+        //    「Claude Code 新增子代理编排」这类正该做的技术更新。
+        const rec = reconcileHotspotTier(rawTier, { ...g.flags, _title: title });
+        return { tier: rec.tier, pos: g.usability, hits: g.hits, misses: g.misses,
           adjusted: rec.adjusted, adjustWhy: rec.why, rawTier };
       });
       const merged = mergeCalls(calls);
@@ -375,22 +501,54 @@ export class TopicService {
           try { await update('trends', trend._record_id, { trend_status: encSelect('已忽略') }); } catch { /* 忽略 */ }
         }
         results.push({ trend: title, total, decision, tier: merged.tier, tierLabel: tierLabel(merged.tier || ''),
-          weighted, sourceTier: srcTier, floor, skipped: true,
+          sourceTier: srcTier, floor, skipped: true,
           reason: merged.reason || (total < floor ? `${srcTier} 来源门槛 ${floor}` : '') });
         continue;
       }
 
       const topicId = `t_${Date.now()}_${this._slug(title).slice(0, 20)}`;
-      const topicTitle = String(parsed['选题标题'] || title).slice(0, 120);
+
+      // 改写校验两道关，顺序不能反：先判「是不是同一件事」，再判「有没有编数字」。
+      //   ① 锚定：AI 会把「20款浏览器扩展」改成「整理行业热点做选题库」—— 换了件事。
+      //   ② 数字：AI 会在改写里补「我测了3天，每天省出约1小时」—— 原热点没有这些数。
+      // 顺序理由：锚定失败时整个标题退回原题，原题的数字都自带出处，根本没有「编造」可言；
+      // 反过来先查数字，就会去修一个马上要被丢弃的标题，白做功。
+      const rawNew = String(rw.parsed['选题标题'] || '');
+      const anchor = this._checkAnchor(title, rawNew);
+
+      // 数字真实性：提示词已明令「不要为了凑数字编造」，实测仍会编（规律：提示词写了不等于生效）。
+      // 处理分两级：
+      //   - 能剥：只删掉含未证实数字的子句，标题主干保留（「…只留下这7款：我测了3天…」→「…只留下这7款」）
+      //   - 剥完只剩半句（degraded）：退回原热点标题，不为一个残句买单
+      const numCheck = anchor.anchored
+        ? stripUnverifiedNumbers(title, rawNew)
+        : { title: rawNew, removed: [], degraded: false };
+      const anchoredTitle = anchor.anchored ? (numCheck.degraded ? title : numCheck.title) : title;
+
+      // 改写结论落一条可读记录，飞书里能直接看出「为什么是这个标题」
+      const rewriteNote = !anchor.anchored
+        ? `跑题退回原题（保留率 ${anchor.ratio}）`
+        : numCheck.degraded
+          ? `编造数字过多，退回原题（删 ${numCheck.removed.join('、')}）`
+          : numCheck.removed.length
+            ? `锚定，剥离未证实数字（删 ${numCheck.removed.join('、')}）`
+            : '锚定';
+
+      const topicTitle = String(anchoredTitle).slice(0, 120);
       const fields = {
         topic_id: topicId,
         trend_ids: encSelect([String(trend.trend_id || '')]),
         account_id: accountId || style?.account_id || '',
         topic_title: topicTitle,
-        // 七维明细存 topic_angle（文本字段），中文键，飞书里直接可读
+        // 明细存 topic_angle（文本字段），中文键，飞书里直接可读。
+        //
+        // 这里的字段含义和旧流程不同，改结构时别照抄：
+        //   档位/加权总分 —— 来自**第 1 段对原热点的判断**，不受改写质量影响。
+        //   展开度       —— 可做度（0~1），4 项热点判据加权，可复现。
+        //   热点判据     —— 那 4 项的 true/false 原文，人能看出分是怎么来的。
+        //   热点原文     —— 保留原热点标题，才能对照「改写成什么了」。
+        //                   旧流程没存这个，导致后来查模板化问题时要反查 trends 表。
         topic_angle: JSON.stringify({
-          // 加权总分保留原名，但**现在是档位给的分数**，不是七维加权和。
-          // 七维加权和另存为 weightedForReference，方便对比新旧口径差距。
           加权总分: total,
           档位: tierLabel(merged.tier || ''),
           档位id: merged.tier || '',
@@ -399,19 +557,31 @@ export class TopicService {
           合并说明: merged.reason,
           两评: calls.map((c) => ({ 档位: tierLabel(c.tier || '') || '无效', 档内位置: c.pos,
             原始档位: tierLabel(c.rawTier || '') || '无效', 自洽调整: c.adjustWhy || '' })),
-          七维评分: scores,
-          七维加权参考: weighted,
+          可做度: gateUsability,
+          热点判据: gatesOk[0].flags,
+          热点原文: title,
+          改写锚定: rewriteNote,
+          切入角度: String(rw.parsed['切入角度'] || ''),
           决策: decision,
-          理由: parsed['理由'] || '',
+          理由: String(rw.parsed['理由'] || gatesOk[0].reason || ''),
           // 撞车检测（吸收 Beav）：语义疑似撞车时标注，不自动不发，给人决策
           撞车提醒: dup?.similar ? `疑似与「${dup.hit}」相似（${dup.score}），建议差异化角度或跳过` : '',
         }, null, 0),
-        target_audience: String(parsed['目标人群'] || ''),
-        audience_pain: String(parsed['人群痛点'] || ''),
-        content_value: String(parsed['内容价值'] || ''),
-        trend_score: encNumber(scores['流量潜力'] || 0),
-        account_fit_score: encNumber(scores['账号匹配'] || 0),
-        risk_score: encNumber(scores['合规风险'] || 0),
+        target_audience: String(rw.parsed['目标人群'] || ''),
+        audience_pain: String(rw.parsed['人群痛点'] || ''),
+        // 内容价值要单独过一遍数字校验。
+        // 实测漏点（2026-12-09）：标题里的编造数字剥干净了，
+        // content_value 里却原样写着「真实的耗时对比数据（8 小时 vs 22 分钟）」——
+        // 同一批假数字从另一个字段漏出去。人审核只看到标题干净、却从「内容价值」
+        // 得知这是「真实的」数据，放行后内容环节就要去圆这个谎。
+        // 处理：正文类字段不做「删子句」（会读不成句），改成给数据打上待核实标记。
+        content_value: markUnverifiedNumbers(title, String(rw.parsed['内容价值'] || '')),
+        // 七维评分已停用（旧口径产物，新版两段流程不再产出）。
+        // 这三个字段保留写入「档位分」，让飞书的排序/筛选仍有数可用；
+        // 不再写「流量潜力/账号匹配/合规风险」，那些数已无来源，硬填等于造数据。
+        trend_score: encNumber(total),
+        account_fit_score: encNumber(gateUsability),
+        risk_score: null,
         priority: encSelect(total >= 8 ? '高' : total >= 6 ? '中' : '低'),
         decision: encSelect('待决策'),   // AI 只建议，人工确认
         status: encSelect('待拍板'),
@@ -430,7 +600,8 @@ export class TopicService {
       // 早先只在 skipped 分支赋了值，进库的不带 —— 同一份结果对象字段不一致，
       // 是这类「日志少一列」最常见的来源。
       results.push({ trend: title, topic_id: topicId, topic_title: topicTitle, total, decision,
-        tier: merged.tier, tierLabel: tierLabel(merged.tier || ''), sourceTier: srcTier, floor, scores });
+        tier: merged.tier, tierLabel: tierLabel(merged.tier || ''), sourceTier: srcTier, floor,
+        usability: gateUsability });
     }
 
     // evaluated 数的是「AI 真的评过」的条数，不能用 created + skipped：
@@ -616,6 +787,187 @@ export class TopicService {
       }
     }
     throw new Error('AI 输出 JSON 解析失败：' + (lastErr?.message || '未知'));
+  }
+
+  /**
+   * 校验改写后的标题是否还锚定原热点。
+   *
+   * 为什么要代码校验而不只靠提示词（2026-12-09 实测）：
+   *   提示词里写了「必须锚定原热点」并给了正反例，AI 仍然会把
+   *   「我装了20款AI浏览器扩展」改成「用AI整理行业热点做选题库」——
+   *   主体完全换了。这是本项目验证过多次的规律：**提示词写了不等于生效**。
+   *
+   * 判据取「原热点里的实体词是否出现在新标题里」：
+   *   抽原热点里长度≥2 的连续中文/英文/数字片段，看新标题命中了多少。
+   *   命中率 < 0.34 视为跑题（三条里一条都没留下，基本就是换了件事）。
+   *
+   * 命中率阈值为什么是 0.34 而不是更高：
+   *   改写本来就会换措辞（「装了20款…只留下7款」→「20款扩展到7款」），
+   *   要求全留会把正常改写也判掉。只要「有一个实体还在」就算锚住了。
+   *
+   * @returns {{anchored:boolean, kept:string[], lost:string[], ratio:number}}
+   */
+  _checkAnchor(origTitle, newTitle) {
+    const norm = (s) => String(s || '').replace(/[\s\u3000]+/g, '');
+    const orig = norm(origTitle), neu = norm(newTitle);
+    if (!orig) return { anchored: true, kept: [], lost: [], ratio: 1 };
+    if (!neu) return { anchored: false, kept: [], lost: [], ratio: 0 };
+
+    // 抽「实体段」：按标点切成语义段，每段整体作为一个实体。
+    //
+    // 前两版分词都不对，记下来免得再走：
+    //   ① `match(/[\u4e00-\u9fa5]{2,}/g)` → 「本地部署显存实测」整段当一个 token，
+    //      合理改写（写成「32GB 显卡跑了三天」）失配 → 误判跑题。
+    //   ② 段内取 3 字滑窗 → 切出「开源首」「源首发」这种跨词边界的碎片，
+    //      一个都没命中，比例被稀释到 0.11 → 还是误判跑题。
+    // 实质问题：**中文没有词边界，靠切分算比例本身走不通**。切得越细，越容易切错词。
+    //
+    // 改成「整段命中」：一段之内只要有 2 字以上的连续片段命中，就算这段锚住。
+    //   「Qwen4开源首发」这段，新标题里有「Qwen4」或「开源」即算命中 ——
+    //   一个实体还在，就说明「说的还是那件事」，不求全文覆盖。
+    const segs = orig.split(/[，。、：；！？,.:;!?（）()【】\[\]「」《》""''\-—~\/|]+/).filter(Boolean);
+    if (!segs.length) return { anchored: true, kept: [], lost: [], ratio: 1 };
+
+    // 虚词段不参与判定（「我们」「如何」这类在哪儿都出现）。
+    // 另外要挡掉**无区分力的高频词**：英文短词「AI」「GPT」这种每条热点都带的，
+    // 一旦算作命中，「用AI整理行业热点」这种换了件事的标题也会被判成锚定。
+    // 实测：第 1 条反例正是靠「AI」这个 2 字片段蒙混过关的（保留率 0.5）。
+    // 判据不是「长度」而是「是否是我们赛道里的通用词」—— 通用词证明不了主体。
+    const STOP = /^(我们|你们|他们|这个|那个|可以|如何|怎么|什么|为什么|已经|还是|就是|一个|没有|因为|所以|但是|而且|如果|这样|那样|现在|今天|最近|背后|之后|最后)/;
+    const GENERIC = /^(AI|ai|Ai|GPT|gpt|LLM|API|App|app)$/;
+
+    const kept = [], lost = [];
+    for (const seg of segs) {
+      // 段内取候选片段：英文/数字全长 + 每个 2 字相邻组合。
+      // 2 字是最低可信单位：「开源」「部署」「显存」「Qwen」都比「一个」「可以」具体。
+      const frags = new Set();
+      for (const m of seg.match(/[A-Za-z]{2,}[0-9]*|[0-9]{2,}/g) || []) frags.add(m);
+      for (const cn of seg.match(/[\u4e00-\u9fa5]+/g) || []) {
+        if (cn.length <= 2) { frags.add(cn); continue; }
+        for (let i = 0; i + 2 <= cn.length; i++) frags.add(cn.slice(i, i + 2));
+      }
+      const meaningful = [...frags].filter((x) => !STOP.test(x) && !GENERIC.test(x));
+      if (!meaningful.length) continue;   // 整段都是虚词/通用词，跳过不计
+      if (meaningful.some((x) => neu.includes(x))) kept.push(seg);
+      else lost.push(seg);
+    }
+
+    const total = kept.length + lost.length;
+    const ratio = total ? kept.length / total : 1;
+    return { anchored: ratio >= 0.34, kept, lost, ratio: Math.round(ratio * 100) / 100 };
+  }
+
+  /**
+   * 第 1 段：热点门槛。只看原热点，判断能不能做。
+   *
+   * 与 _evalOnce 的区别（别混）：
+   *   _evalOnce 评的是「一条已经写好的选题」，含「标题结构/角度具体」这类
+   *   依赖改写质量的事实项 —— 让 AI 给自己的改写打分，是旧流程的核心病灶。
+   *   _gateOnce 评的是「一条原热点」，此时标题没写、角度没定，
+   *   只问事件真实/人群关切/赛道相关/时效在场，全是看热点本身就能回答的。
+   *
+   * 双评同样适用：门槛判断也会漂，两次都放行才算过。
+   *
+   * @returns {{parsed:object|null, usable:boolean, usability:number, flags:object, hits:string[], misses:string[], error:string}}
+   */
+  async _gateOnce({ title, trend, style }) {
+    const lane = [
+      style ? `账号定位：${style.brand_positioning || '（未设置）'}` : '',
+      style ? `目标人群：${style.target_audience || '（未设置）'}` : '',
+      // 负面清单：旧流程没有这一项，AI 不知道什么该拒，只能硬套。
+      // compliance_rules 是文本字段，暂时承载「不做题材」清单，
+      // 没有单独字段时这是最小的落点（不新加 schema，升级表结构成本更高）。
+      style && style.compliance_rules ? `不做题材：${style.compliance_rules}` : '',
+    ].filter(Boolean).join('\n');
+
+    const user = [
+      `热点标题：${title}`,
+      `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
+      `热度：${trend.heat_score || ''}`,
+      `摘要：${trend.summary || ''}`,
+      '',
+      lane,
+    ].filter(Boolean).join('\n');
+
+    // 降级版：NIM 偶发空正文时用。必须同样带「可做」与 4 项事实，否则降级后数据不兼容。
+    const SIMPLE_GATE = '判断这条热点该不该做成自媒体内容。先回答 4 项事实 true/false：'
+      + '事件真实（不是传闻/标题党）、人群关切（25-40岁职场人会关心）、'
+      + '赛道相关（属 AI 提效/职场效率/相关行业变化，不含时政/明星八卦/纯社会事故）、'
+      + '时效在场（现在做还有意义）。'
+      + '然后判断可做：4 项里「赛道相关」或「人群关切」为 false 就必须判不可做。'
+      + '输出 JSON：{"可做":true,"档位":"高价值",'
+      + '"事实":{"事件真实":true,"人群关切":true,"赛道相关":true,"时效在场":true},"理由":"..."}。只输出JSON。';
+
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const useSimple = attempt >= 2;
+      try {
+        const raw = await this.ai.text(
+          'topic_analysis',
+          useSimple ? SIMPLE_GATE : GATE_SYSTEM,
+          useSimple ? `热点：${title}\n${lane}` : user,
+          { max_tokens: 600, thinking: false }
+        );
+        if (!String(raw || '').trim()) { lastErr = 'AI 返回空正文'; continue; }
+        const parsed = this._parseJson(raw);
+        if (!parsed) { lastErr = 'AI 未返回可解析 JSON'; continue; }
+
+        const flags = normalizeHotspotFlags(parsed['事实']);
+        const u = hotspotUsability(flags);
+        // 「可做」以 AI 明说的为准，但**同时要过可做度门槛** ——
+        // 只信 AI 的自述会退回「模型说什么就是什么」；
+        // 只信公式则会让 AI 的理由（它可能发现了我们没预料的问题）失效。
+        // 两者都要过：AI 说不做 → 不做；AI 说做但赛道/人群缺失 → 也不做。
+        const saidOk = parsed['可做'] === true || parsed['可做'] === 'true' || parsed['可做'] === '是';
+        const usable = saidOk && u.usability >= HOTSPOT_MIN_USABILITY;
+
+        let reason = String(parsed['理由'] || '').trim();
+        if (saidOk && !usable) {
+          reason = `AI 判可做但可做度仅 ${u.usability}（缺：${u.misses.join('、')}）`;
+        } else if (!saidOk && !reason) {
+          reason = `AI 判不可做（缺：${u.misses.join('、') || '未说明'}）`;
+        }
+
+        return {
+          parsed, usable, usability: u.usability, flags,
+          hits: u.hits, misses: u.misses, reason, error: '',
+        };
+      } catch (e) { lastErr = e.message; }
+    }
+    // 三次都失败：**不放行**。宁可不做，也不能把没判过的热点塞进选题库 ——
+    // 旧流程在这里是当「可做」继续往下走的，等于把失败转成污染。
+    return { parsed: null, usable: false, usability: 0, flags: {}, hits: [], misses: [], reason: lastErr || '门槛判断失败', error: lastErr };
+  }
+
+  /**
+   * 第 2 段：选题改写。只对已过门槛的热点调用。
+   *
+   * 不含档位、不含事实项 —— 档位在第 1 段已定，这里只解决「怎么写」。
+   * @returns {{parsed:object|null, error:string}}
+   */
+  async _rewriteOnce({ title, trend, style }) {
+    const user = [
+      `热点标题：${title}`,
+      `摘要：${trend.summary || ''}`,
+      style ? `账号定位：${style.brand_positioning || ''}` : '',
+      style ? `目标人群：${style.target_audience || ''}` : '',
+      style ? `语气：${style.tone || ''}` : '',
+      style ? `标题套路：${style.title_patterns || ''}` : '',
+    ].filter(Boolean).join('\n');
+
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const raw = await this.ai.text('topic_analysis', REWRITE_SYSTEM, user, {
+          max_tokens: 800, thinking: false,
+        });
+        if (!String(raw || '').trim()) { lastErr = 'AI 返回空正文'; continue; }
+        const parsed = this._parseJson(raw);
+        if (!parsed) { lastErr = 'AI 未返回可解析 JSON'; continue; }
+        return { parsed, error: '' };
+      } catch (e) { lastErr = e.message; }
+    }
+    return { parsed: null, error: lastErr };
   }
 
   /**

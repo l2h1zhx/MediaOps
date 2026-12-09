@@ -14,9 +14,13 @@
  *   node scripts/topic.mjs --pick --write         把推荐结果标为「待确认」，进入人工审核队列
  *   node scripts/topic.mjs --pick --all           连已「待确认」的一起重看（默认排除）
  *   node scripts/topic.mjs --cluster              只看题材簇分布，不推荐
- *   node scripts/topic.mjs --rescore              用新口径（5档+双评）重评老选题（预览）
- *   node scripts/topic.mjs --rescore --write      真实写回飞书
+ *   node scripts/topic.mjs --rescore              ⚠️ 旧路径：只评「已有选题写得好不好」
+ *   node scripts/topic.mjs --rescore --write      同上，真实写回飞书
  *   node scripts/topic.mjs --rescore --limit 20   分批跑（断点续跑，已评过的自动跳过）
+ *
+ * ⚠️ --rescore 判不了「这条热点该不该做」：
+ *   它走旧的单次自评路径，给不出 A 方案（两段流程）的热点门槛结论。
+ *   要让存量选题按 A 口径重判，得重采热点后跑 --evaluate。
  */
 
 import { createTopicService } from '../services/topic-service/index.mjs';

@@ -121,6 +121,222 @@ export function detectClickbait(title) {
   return { clickbait: severe || hits.length >= 2, hits: hits, severe: severe };
 }
 
+/* ============================================================
+ * 数字真实性校验
+ * ============================================================
+ *
+ * 为什么必须有这一段（2026-12-09 实测）：
+ *   REWRITE_SYSTEM 里已明令「不要为了凑数字编造，没数字就不写数字」，
+ *   端到端跑出来仍然是：
+ *     原热点「我装了20款AI浏览器扩展，只留下这7款」
+ *     改写  「…只留下这7款：我测了3天，每天省出约1小时」  ← 3天、1小时是编的
+ *     原热点「Qwen4开源首发：本地部署显存实测」
+ *     改写  「…我用 24GB 显存本地跑通了」                  ← 24GB 是编的
+ *   这是本项目反复验证的规律：**提示词写了不等于生效**。
+ *   选题标题带一个编造的实测数据，等于逼着后面内容环节去圆谎 ——
+ *   而内容环节只会把它当成真实素材往下写。必须在选题入口就掐掉。
+ *
+ * 判据刻意保守：只认**新标题出现、原热点没有**的数字。
+ *   不判「数字对不对」，只判「这个数字有没有出处」。前者需要事实核查，
+ *   后者纯字符串比对就能做 —— 而编造正是「没出处」这一种。
+ */
+
+var CN_DIGIT = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+var CN_UNIT = { 十: 10, 百: 100, 千: 1000, 万: 10000 };
+
+/** 中文数字串转数值（只处理「二十」「三百」「十五」这类常规写法，认不出返回 null） */
+function cnToNum(s) {
+  var str = String(s || '');
+  if (!str) return null;
+  var total = 0, section = 0, num = 0, seen = false;
+  for (var i = 0; i < str.length; i++) {
+    var ch = str[i];
+    if (CN_DIGIT[ch] != null) { num = CN_DIGIT[ch]; seen = true; continue; }
+    var u = CN_UNIT[ch];
+    if (u == null) return null;
+    seen = true;
+    if (u === 10000) { section = (section + (num || 0)) * u; total += section; section = 0; }
+    else { section += (num || (u === 10 ? 1 : 0)) * u; }
+    num = 0;
+  }
+  if (!seen) return null;
+  return total + section + num;
+}
+
+/**
+ * 抽标题里的「带单位数字」，归一成数值字符串集合。
+ *
+ * 为什么中文数字只在**紧跟量词**时才认：
+ *   「一」在「一站式」「一起」「一些」里到处都是，不跟量词就抽会疯狂误报；
+ *   「三天」「二十款」「一小时」才是数据。阿拉伯数字没有这个问题，全抽。
+ */
+var NUM_UNIT = '天|日|年|个月|月|小时|分钟|分钟|秒|倍|款|个|次|条|万|亿|GB|G|MB|KB|元|块|行|步|张|台|篇|页|期|周|人|点|档|成|折|岁|公里|米|克|斤';
+function extractNumbers(title) {
+  var t = String(title || '');
+  var out = [];
+  var push = function (v) {
+    var n = Number(v);
+    if (!isFinite(n)) return;
+    var key = String(Math.round(n * 100) / 100);
+    if (out.indexOf(key) < 0) out.push(key);
+  };
+  // ① 阿拉伯数字（含小数）。
+  //    但要跳过**型号标识符里的数字**：Qwen4、GPT4o、iPhone15 里的数字是名字的一部分，
+  //    不是「数据」。不跳过的话 orig 会把「Qwen4」抽成 ['4']，
+  //    后面新标题里任何地方的 4 都被当成「有出处」，校验就漏了。
+  var reNum = /(^|[^A-Za-z0-9.])([0-9]+(?:\.[0-9]+)?)/g;
+  var nm;
+  while ((nm = reNum.exec(t)) !== null) push(nm[2]);
+  // ② 中文数字 + 量词：「三天」「二十款」「一小时」
+  var re = new RegExp('([零一二两三四五六七八九十百千万]+)(?=\\s*(?:' + NUM_UNIT + '))', 'g');
+  var m;
+  while ((m = re.exec(t)) !== null) {
+    var n = cnToNum(m[1]);
+    if (n != null) push(n);
+  }
+  return out;
+}
+
+/**
+ * 判新标题里有没有**原热点没有的数字**。
+ *
+ * @returns {{fabricated:boolean, added:string[], orig:string[], neu:string[]}}
+ */
+export function detectFabricatedNumbers(origTitle, newTitle) {
+  var orig = extractNumbers(origTitle);
+  var neu = extractNumbers(newTitle);
+  var added = neu.filter(function (x) { return orig.indexOf(x) < 0; });
+  return { fabricated: added.length > 0, added: added, orig: orig, neu: neu };
+}
+
+/**
+ * 剥离未证实数字：把含编造数字的**子句**删掉，尽量保住句子结构。
+ *
+ * 为什么不「把数字换成 XX」：
+ *   「我测了XX天，每天省出约XX小时」读起来像表单占位符，比没有更糟。
+ *
+ * 切分粒度用「，：；、」这类**子句**级标点，不用「。」：
+ *   实测「只留下这7款：我测了3天，每天省出约1小时」要能切成四段，
+ *   只删后两段、保住「7款」这一段（它是原热点里真有的）。
+ *
+ * ⚠️ 但「删子句」不是无脑删 —— 实测发现位置决定安全性：
+ *   A「装了20款…只留下这7款，每天节省约1小时」   删末尾 → 主干完整 ✓
+ *   B「AI狂飙4年，我实测过的12个提效流程，哪些还能用」删中间 → 「AI狂飙4年，哪些还能用」✗
+ *     钩子（我实测过12个流程）被删掉了，剩下的是个空洞的半句 —— 比原题还没吸引力。
+ * 所以：
+ *   - **末尾**的子句含编造数字 → 直接删（那是 AI 补的「可信度尾巴」，删掉不损失信息）
+ *   - **中间/开头**的子句含编造数字 → 不删。它是标题的钩子，删了就散了。
+ *     宁可整条退回原热点标题（原题至少是真实事件），也不要一个空洞残句。
+ *
+ * @returns {{title:string, removed:string[], degraded:boolean}}
+ *   removed 为被删子句原文（带编造数字），留档可查
+ *   degraded = true 表示「修不了」，调用方应退回原热点标题
+ */
+export function stripUnverifiedNumbers(origTitle, newTitle) {
+  var neu = String(newTitle || '');
+  if (!neu) return { title: neu, removed: [], degraded: true };
+  // 保留分隔符一起切割，便于原样重连
+  var parts = neu.split(/([，,：:；;、])/);
+  var segs = [];   // [{ text, sepBefore }]
+  var pendingSep = '';
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    if (/^[，,：:；;、]$/.test(p)) { pendingSep = p; continue; }
+    if (!p.trim()) continue;
+    segs.push({ text: p, sepBefore: pendingSep });
+    pendingSep = '';
+  }
+  if (!segs.length) return { title: neu, removed: [], degraded: true };
+
+  var removed = [];
+  var keep = segs.map(function (s) { return true; });
+
+  for (var k = segs.length - 1; k >= 0; k--) {
+    var fab = detectFabricatedNumbers(origTitle, segs[k].text);
+    if (!fab.fabricated) continue;
+    // 只有末尾子句可以删。倒序扫，删掉末尾后新的末尾才允许继续删 ——
+    // 「A，我测了3天，每天省1小时」这两段连着的尾巴都该删。
+    if (k === segs.length - 1 || !keep.slice(k + 1).some(Boolean)) {
+      keep[k] = false;
+      removed.unshift(segs[k].text.trim() + '（' + fab.added.join('/') + '）');
+      continue;
+    }
+    // 中间/开头含编造数字：不能删，判修不了。
+    // 不硬删的原因见函数头注释 B 例：删完剩「AI狂飙4年，哪些还能用」，钩子没了。
+    // 也要把这一段记进 removed —— 否则 degraded 但 removed 为空，
+    // 飞书上只看到「退回原题」却看不出是哪个数字惹的，等于没法追。
+    removed.unshift(segs[k].text.trim() + '（' + fab.added.join('/') + '·非末尾不能删）');
+    return { title: neu, removed: removed, degraded: true };
+  }
+
+  // 重连：保住原分隔符，第一个保留段不带前置分隔符
+  var title = '';
+  var first = true;
+  for (var j = 0; j < segs.length; j++) {
+    if (!keep[j]) continue;
+    if (!first && segs[j].sepBefore) title += segs[j].sepBefore;
+    title += segs[j].text;
+    first = false;
+  }
+  title = title
+    .replace(/[，,：:；;、]{2,}/g, function (s) { return s[s.length - 1]; })
+    .replace(/^[，,：:；;、]+/, '')
+    .replace(/[，,：:；;、]+$/, '')
+    .trim();
+
+  // 降级判定：删完之后要是只剩半句，也别硬用残句。
+  //   实测「Qwen4 开源后，我用 32GB 显卡跑了三天，vLLM 比 Ollama 快 4 倍」
+  //   三个子句有两个含编造数字，删完只剩「Qwen4 开源后」—— 这不是标题，是半句话。
+  // 判据：剩下的不到原题一半长，或不到 8 个字 → 判「修不了」。
+  // 不在这里直接返回 origTitle，是因为「退回原题」是本流程的明确策略（与锚定失败同一处理），
+  // 由主流程统一决定，比藏在校验函数里好追踪。
+  var origLen = String(origTitle || '').replace(/\s+/g, '').length;
+  var keptLen = title.replace(/\s+/g, '').length;
+  var degraded = !title || keptLen < 8 || (origLen > 0 && keptLen < origLen * 0.5);
+
+  return { title: title, removed: removed, degraded: degraded };
+}
+
+/**
+ * 给正文类字段里的未证实数字**打标记**（不删，正文删了就读不成句）。
+ *
+ * 为什么标题用删、正文用标：
+ *   标题不能带假数字 —— 假数字是标题的钩子，删掉不影响语义完整（「我测了3天」删掉，
+ *   「只留下这7款」照样成立）。正文是说明性文字，「真实的耗时对比数据（8小时 vs 22分钟）」
+ *   删掉后半句就读不通，只能就地标注，让人一眼看到「这几个数得自己核」。
+ *
+ * 实测漏点（2026-12-09）：标题的编造数字剥干净了，content_value 里
+ * 「真实的耗时对比数据（8 小时 vs 22 分钟）」原样漏出 —— 同一批假数字换了个字段跑掉。
+ *
+ * ⚠️ 正文的误报率比标题高得多，判据必须更严：标题里的数字几乎都是「承诺的收益」，
+ *   正文里的数字大量是「写法说明」（附 3 个示例、分 2 步、5 个要点）—— 那不是数据。
+ *   所以这里只对**带度量单位的数字**报警：8 小时、22 分钟、3 天、4 倍、32GB、20 万、4500 元、90%。
+ *   不带单位的裸数字（附 3 个示例、分 2 步）放过 —— 它们是结构描述，不是可验证的事实主张。
+ *
+ * @returns {string} 命中时在原文字前面加提示；不命中原样返回
+ */
+var MEASURED_UNIT = /(小时|分钟|秒钟|秒|天|周|个月|年|倍|GB|MB|KB|TB|元|万元|亿美元|亿|万|%|％|个百分点)/;
+export function markUnverifiedNumbers(origTitle, text) {
+  var s = String(text || '');
+  if (!s) return s;
+  var orig = extractNumbers(origTitle);
+  // 抽「数字+紧跟单位」的度量表达，只有这类才算数据主张
+  var measured = [];
+  var re = /([0-9]+(?:\.[0-9]+)?)\s*([^\s，。、；：）)]{0,3})/g;
+  var m;
+  while ((m = re.exec(s)) !== null) {
+    var n = Number(m[1]);
+    if (!isFinite(n)) continue;
+    // 数字后面紧跟的那一小段里出现了度量单位，才当作数据
+    var tail = m[2] || '';
+    if (!MEASURED_UNIT.test(tail)) continue;
+    var key = String(Math.round(n * 100) / 100);
+    if (orig.indexOf(key) < 0 && measured.indexOf(key) < 0) measured.push(key);
+  }
+  if (!measured.length) return s;
+  return '⚠️ 含未核实数字（' + measured.join('/') + '，原热点无此数据，需自行验证）：' + s;
+}
+
 /**
  * 档位与事实的**自洽约束**。
  *
@@ -175,6 +391,60 @@ export function reconcileTier(tierId, flags) {
   // 「突破」档必须四项以上成立且含一手素材（突破的门槛是别人做不到）
   if (t.id === 'breakthrough' && (!flags.material || hitCount < 5)) {
     return { tier: 'high', adjusted: true, why: '突破档要求一手素材且事实基本全立，降为高价值' };
+  }
+  return { tier: t.id, adjusted: false, why: '' };
+}
+
+/**
+ * 热点阶段的档位自洽约束（与 reconcileTier 分开，别混用）。
+ *
+ * 为什么必须单独一份（2026-12-09 端到端实测抓到的 bug）：
+ *   第 1 段判完热点后，主流程拿 `g.flags`（4 项**热点**判据）去调 `reconcileTier`，
+ *   而 `reconcileTier` 是按 6 项**选题**判据统计 hitCount 的。
+ *   `angle/material/structure/risk/timeWindow` 全是 undefined → hitCount=1 →
+ *   触发「hitCount<=2 却给了高档 = 自相矛盾」→ 压到低优先 → 被 passTier 判死。
+ *   实测病例：「Claude Code 新增子代理编排，长任务可拆成并行分支」
+ *   4 项热点判据全立、可做度 1.0，却输出「不做 / 低优先 / 5.9」。
+ *   一个赛道正中、读者关心、事件真实的 AI 工具更新，在自洽约束这一步被误杀。
+ *
+ *   根因不是某一项判据写错，而是**两套判据的字段名重叠了一部分（audience）、
+ *   语义又不同**（选题的「人群明确」问的是「这条选题有没有写清给谁看」，
+ *   热点的「人群关切」问的是「这类读者会不会关心这件事」）。
+ *   共享一个校验函数就必然串味。
+ *
+ * 热点阶段的自洽逻辑比选题阶段简单得多 —— 因为此时只有 4 项，且都直接可答：
+ *   - 赛道不相关却给了高档 → 自相矛盾，压到低优先（这是最要命的一条）
+ *   - 人群不关心却给了高档 → 压到「有意思」
+ *   - 事件不真实（传闻/标题党）→ 直接压到噪音
+ *   - 「突破」档要求 4 项全立（热点阶段没有「一手素材」可言，不拿它卡突破）
+ *
+ * @param {string} tierId AI 给的档位
+ * @param {object} flags normalizeHotspotFlags 后的 4 项
+ * @returns {{tier:string, adjusted:boolean, why:string}}
+ */
+export function reconcileHotspotTier(tierId, flags) {
+  var t = TIER_BY_ID[tierId];
+  if (!t) return { tier: null, adjusted: false, why: '档位无效' };
+  var f = flags || {};
+
+  var isHigh = t.id === 'breakthrough' || t.id === 'high';
+
+  // ① 事件不真实：传闻/标题党 → 噪音。这条压得最狠，先判。
+  if (!f.real) {
+    return { tier: 'noise', adjusted: true, why: '事件不真实（传闻/标题党），压到噪音档' };
+  }
+  // ② 赛道不相关却给高档：自相矛盾。赛道是账号定位的根，跑偏必须到底。
+  if (!f.lane && isHigh) {
+    return { tier: 'low', adjusted: true, why: '赛道不相关，不支撑高档' };
+  }
+  // ③ 人群不关心却给高档：压一档到「有意思」
+  if (!f.audience && isHigh) {
+    return { tier: 'interesting', adjusted: true, why: '人群关切不成立，压到有意思档' };
+  }
+  // ④ 「突破」要求 4 项全立。热点阶段不查「一手素材」——
+  //    那是选题阶段的概念，此时标题还没写，问了也只会拿到 false。
+  if (t.id === 'breakthrough' && (!f.real || !f.audience || !f.lane || !f.window)) {
+    return { tier: 'high', adjusted: true, why: '突破档要求 4 项热点判据全立，降为高价值' };
   }
   return { tier: t.id, adjusted: false, why: '' };
 }
@@ -338,3 +608,102 @@ export function tierPromptBlock() {
     return '- ' + t.label + '（' + t.min + '~' + t.max + '）：' + t.anchor;
   }).join('\n');
 }
+
+// ============================================================
+// 两阶段：热点门槛 + 选题改写
+// ============================================================
+//
+// 为什么拆（2026-12-09 诊断，实测证据）：
+//   旧流程在同一次 AI 调用里做两件事：**先改写标题、再给改写结果打分**。
+//   输出 JSON 里 `选题标题` 和 `档位` 一起出来。这等于让模型给自己的作业打分 ——
+//   它照着自己的要求写标题，再评这个标题「角度具体」「人群明确」「标题结构」，
+//   必然三项都 true。实测 214 条里 94.9% 的 6 项事实成立 ≥5 项，
+//   79.9% 恰好是 pos=0.78（只缺「一手素材」），分数塌缩到 8.61。
+//
+//   更严重的是**流程里没有否决权**：AI 的任务是「把这条热点包装成我们的选题」，
+//   没有「这条热点不该做」这个选项。于是库里出现了
+//     「金正恩逛天津麻花」→「用AI拆解金正恩天津行程：30分钟生成商业分析报告」
+//     「中国从法国追索被盗文物」→「AI 追文物：用 4 个提示词…」
+//   这些新闻和「AI 提效」账号毫无关系，却被硬套成选题。
+//
+// 拆成两段：
+//   第 1 段「热点门槛」：只看原热点，回答「这个号能不能做」+ `可做(true/false)`。
+//     不可做的直接出局，**不做改写** —— 这是旧流程缺的那个否决权。
+//   第 2 段「选题改写」：只对过门槛的热点，产出标题/角度/人群。
+//
+// 第二段不再评「角度具体/标题结构」—— 那些是它自己写出来的，自评没有信息量。
+// 评的是「这条热点的可利用素材够不够」，这是客观的、不由改写质量决定的。
+
+/**
+ * 热点级判据（第 1 段用）。
+ *
+ * 与 POSITION_SIGNALS 的区别（别混用）：
+ *   POSITION_SIGNALS 评的是「**一条选题**值不值得做」，所以有「标题结构」「角度具体」——
+ *   这些在选题已成形时才有意义。
+ *   HOTSPOT_SIGNALS 评的是「**一条原热点**能不能被这个号用」，此时标题还没写、
+ *   角度还没定，所以判的是素材本体：事件是否真实、是否有可指的读者关切、
+ *   是否在账号赛道内、是否有时效。
+ *
+ * 每项都必须是**看热点本身就能回答**的，不能依赖「我们打算怎么写」。
+ */
+export var HOTSPOT_SIGNALS = [
+  { key: 'real', field: '事件真实', label: '事件真实（有明确主体和事实，不是传闻/标题党）', weight: 0.25 },
+  { key: 'audience', field: '人群关切', label: '人群关切（我们的读者会关心这件事）', weight: 0.30 },
+  { key: 'lane', field: '赛道相关', label: '赛道相关（能落在账号定位的题材范围内）', weight: 0.30 },
+  { key: 'window', field: '时效在场', label: '时效在场（现在做还有意义）', weight: 0.15 },
+];
+
+/**
+ * 按热点判据算「可做度」。
+ *
+ * 用途不是为了排序（排序靠档位+热度），而是**给否决一个量化依据**：
+ * `lane`（赛道相关）权重 0.30 + `audience`（人群关切）0.30 合计 0.60，
+ * 意味着「赛道不相关」或「读者不关心」任一项为 false，最高只有 0.70，
+ * 达不到 0.8 的准入门槛 —— 这是刻意设计的「一票否决」效果。
+ *
+ * @returns {{usability:number, hits:string[], misses:string[]}}
+ */
+export function hotspotUsability(flags) {
+  var f = flags || {};
+  var score = 0, hits = [], misses = [];
+  HOTSPOT_SIGNALS.forEach(function (s) {
+    if (f[s.key]) { score += s.weight; hits.push(s.label); }
+    else misses.push(s.label);
+  });
+  return {
+    usability: Math.round(Math.min(1, score) * 100) / 100,
+    hits: hits,
+    misses: misses,
+  };
+}
+
+/**
+ * 热点准入门槛：可做度低于这个值直接淘汰，不进第 2 段。
+ *
+ * 0.8 的来由：4 项权重和 = 1.0，
+ *   - 全立 = 1.00 → 进
+ *   - 缺时效(0.15) = 0.85 → 进（热点稍旧但仍可做）
+ *   - 缺真实(0.25) = 0.75 → **出局**（传闻/标题党不该做）
+ *   - 缺人群关切(0.30) = 0.70 → **出局**
+ *   - 缺赛道(0.30) = 0.70 → **出局**
+ * 即：真实/人群/赛道 三项任一缺失即出局，只有「时效」是宽容项。
+ * 这个分配是刻意的 —— 时序会自己解决（旧热点下次采集不再进来），
+ * 而赛道跑偏做出来的内容会直接伤害账号定位。
+ */
+export var HOTSPOT_MIN_USABILITY = 0.8;
+
+/** 热点事实归一化（与 _normalizeFacts 同一套保守规则：认不出当 false） */
+export function normalizeHotspotFlags(raw) {
+  var obj = raw && typeof raw === 'object' ? raw : {};
+  var out = {};
+  var truthy = function (v) {
+    return v === true || v === 'true' || v === 1 || v === '是' || v === '有';
+  };
+  HOTSPOT_SIGNALS.forEach(function (sig) {
+    var v = obj[sig.key];
+    if (v == null) v = obj[sig.field];
+    out[sig.key] = truthy(v);
+  });
+  return out;
+}
+

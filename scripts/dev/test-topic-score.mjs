@@ -10,6 +10,8 @@ import {
   TIERS, TIER_JITTER, SCORE_CALLS, MAX_TIER_GAP,
   tierOf, tierOfScore, tierLabel, scoreInTier, mergeCalls,
   positionFromFacts, POSITION_SIGNALS, tierPromptBlock, reconcileTier, detectClickbait,
+  HOTSPOT_SIGNALS, hotspotUsability, HOTSPOT_MIN_USABILITY, normalizeHotspotFlags,
+  reconcileHotspotTier, detectFabricatedNumbers, stripUnverifiedNumbers, markUnverifiedNumbers,
 } from '../../services/topic-service/score-spec.mjs';
 
 let pass = 0, fail = 0;
@@ -211,6 +213,189 @@ console.log('\n[12] 热度做次级排序（档位之后、分数之前）');
   const q3 = quotaPick(mixed, { perCluster: 2, maxTotal: 12, minScore: 0 });
   say(q3.picked[0].heat === 99999999, '同档内热度优先于分数（分数已失真）');
   // 但跨档时档位仍压过一切，见 test-topic-dup.mjs [13]
+}
+
+console.log('\n[13] 热点判据：权重、可做度、一票否决门槛');
+{
+  // 这组钉住 2026-12-09 的两段流程改造：
+  // 旧流程让 AI 在同一次调用里「改写标题 + 给改写结果打分」，
+  // 它照自己的要求写标题再评这个标题，必然三项 true —— 214 条里 79.9% 恰好 pos=0.78。
+  // 拆成两段后，第 1 段只判原热点「能不能用」，判据必须是看热点本身就能回答的。
+  say(HOTSPOT_SIGNALS.length === 4, '4 项热点判据');
+  say(HOTSPOT_SIGNALS.every((s) => s.key && s.field && s.label && s.weight > 0), '每项都有 key/field/label/weight');
+  const wsum = HOTSPOT_SIGNALS.reduce((a, s) => a + s.weight, 0);
+  say(Math.abs(wsum - 1) < 1e-9, `权重和 = 1（实为 ${wsum}）`);
+  // 与 POSITION_SIGNALS 必须区分开：后者为「已成形选题」设计，含「角度具体」「一手素材」
+  // 「标题结构」—— 这三项在热点阶段要么答不了（标题还没写），要么恒为 false（一手素材
+  // 选题阶段必然不存在，正是 79.9% 塌缩到 pos=0.78 的直接原因）。
+  // 允许重叠的只有 audience（人群），两边语义一致，都是「读者关不关心」。
+  const badKeys = ['angle', 'material', 'structure'];
+  const leaked = HOTSPOT_SIGNALS.filter((s) => badKeys.indexOf(s.key) >= 0);
+  say(leaked.length === 0, `不继承选题阶段的 ${badKeys.join('/')}（实泄漏 ${leaked.map((s) => s.key).join('/') || '无'}）`);
+  const shared = HOTSPOT_SIGNALS.filter((s) => POSITION_SIGNALS.some((p) => p.key === s.key)).map((s) => s.key);
+  say(shared.length === 1 && shared[0] === 'audience', `只与 POSITION_SIGNALS 共享 audience（实为 ${shared.join('/')}）`);
+  // 判据字段名不能借用「标题结构」这类措辞。注意别用 /标题/ 粗筛：
+  // 「不是传闻/标题党」里的「标题」是正当用途，会被误伤。
+  say(!HOTSPOT_SIGNALS.some((s) => /标题结构|角度具体|一手素材/.test(s.field + s.label)),
+    '热点判据不含「标题结构/角度具体/一手素材」措辞');
+
+  // 门槛行为实测表：只有「时效」缺失能通过，真实/人群/赛道 任一缺失即出局
+  const all = { real: true, audience: true, lane: true, window: true };
+  say(hotspotUsability(all).usability === 1, '全立 = 1.00');
+  say(hotspotUsability({ ...all, window: false }).usability === 0.85, `缺时效 = 0.85（仍进）`);
+  say(hotspotUsability({ ...all, real: false }).usability === 0.75, '缺真实 = 0.75（出局）');
+  say(hotspotUsability({ ...all, audience: false }).usability === 0.7, '缺人群 = 0.70（出局）');
+  say(hotspotUsability({ ...all, lane: false }).usability === 0.7, '缺赛道 = 0.70（出局）');
+  say(HOTSPOT_MIN_USABILITY === 0.8, '门槛 0.8');
+  say(hotspotUsability(all).usability >= HOTSPOT_MIN_USABILITY, '全立能进');
+  say(hotspotUsability({ ...all, window: false }).usability >= HOTSPOT_MIN_USABILITY, '缺时效能进（时序会自己解决）');
+  say(hotspotUsability({ ...all, lane: false }).usability < HOTSPOT_MIN_USABILITY, '缺赛道不能进（跑偏伤账号定位）');
+  say(hotspotUsability({ ...all, real: false }).usability < HOTSPOT_MIN_USABILITY, '缺真实不能进（传闻不该做）');
+  say(hotspotUsability({}).usability === 0, '全不立 = 0');
+  say(hotspotUsability({}).misses.length === 4, '全不立时 4 项都记为缺失');
+  say(hotspotUsability(null).usability === 0, 'null 输入安全');
+
+  // 归一化：认不出当 false（与 _normalizeFacts 同一套保守规则）
+  say(normalizeHotspotFlags({ real: true, audience: '是', lane: 1, window: 'true' }).window === true,
+    '『true』字符串认作 true');
+  say(normalizeHotspotFlags({ 事件真实: true, 人群关切: false }).real === true, '中文键名也认');
+  say(normalizeHotspotFlags({ real: 'maybe' }).real === false, '认不出当 false');
+  say(normalizeHotspotFlags(null).real === false, 'null 归一化安全');
+}
+
+console.log('\n[14] 改写锚定校验（代码级兜底，提示词约束不可靠）');
+{
+  // _checkAnchor 是 TopicService 的实例方法，不导出。构造实例不需要真实网关
+  // （构造只存 opts，不发请求），所以能直接调。
+  const { TopicService } = await import('../../services/topic-service/index.mjs');
+  const svc = new TopicService({});
+  const cases = [
+    // [原热点, 改写, 应锚定?, 说明]
+    ['我装了20款AI浏览器扩展，只留下这7款', '用AI整理行业热点做选题库', false, '换了件事 → 判跑题'],
+    ['银行下调存款利率', '用AI整理行业报告', false, '原热点消失 → 判跑题'],
+    ['Qwen4开源首发：本地部署显存实测', 'Qwen4 开源后，我在 32GB 卡上跑了三天…', true, '主体还在 → 判锚定'],
+    ['我装了20款AI浏览器扩展，只留下这7款', '装了20款AI浏览器扩展，只留下这7款：我测了3天', true, '同义改写 → 判锚定'],
+  ];
+  for (const [o, n, want, why] of cases) {
+    const r = svc._checkAnchor(o, n);
+    say(r.anchored === want, `${why}（保留率 ${r.ratio}）`);
+  }
+  // 边界
+  say(svc._checkAnchor('', '任意标题').anchored === true, '原题空 → 视为锚定（无可锚之物）');
+  say(svc._checkAnchor('有原题', '').anchored === false, '新题空 → 判跑题');
+}
+
+console.log('\n[15] 数字真实性：拦截 AI 编造的空壳数字');
+{
+  // 实测病例：「我装了20款AI浏览器扩展，只留下这7款」
+  //   → 「…只留下这7款：我测了3天，每天省出约1小时」← 3天/1小时 是编的
+  // 提示词已明令禁止仍出现，必须代码算。
+  const o1 = '我装了20款AI浏览器扩展，只留下这7款';
+  const n1 = '装了20款AI浏览器扩展，只留下这7款：我测了3天，每天省出约1小时';
+  const d1 = detectFabricatedNumbers(o1, n1);
+  say(d1.fabricated === true, '识别出编造数字');
+  say(d1.added.includes('3') && d1.added.includes('1'), `新增数字含 3 和 1（实为 ${d1.added.join('/')}）`);
+  say(d1.orig.includes('20') && d1.orig.includes('7'), '原热点数字 20/7 有出处');
+
+  // 型号标识符里的数字不算「数据」：Qwen4 的 4 不是数字证据。
+  // 不排除会漏判 —— orig 抽到 ['4'] 后，新标题里任何 4 都被当成「有出处」。
+  say(detectFabricatedNumbers('Qwen4开源首发：本地部署显存实测', 'Qwen4 开源首发：本地部署显存实测').orig.length === 0,
+    'Qwen4 型号里的 4 不被当成数字');
+  say(detectFabricatedNumbers('GPT-4发布，推理成本降了90%', 'GPT-4 发布').orig.includes('90') === true,
+    '但真的百分比 90 会抽出来');
+  say(detectFabricatedNumbers('iPhone15 续航实测', 'iPhone15 续航实测').fabricated === false,
+    '型号一致时不算编造');
+
+  // 剥离：只删含编造数字的子句，主干和真数字保住
+  const s1 = stripUnverifiedNumbers(o1, n1);
+  say(s1.title === '装了20款AI浏览器扩展，只留下这7款', `剥离后主干完整（实为「${s1.title}」）`);
+  say(s1.removed.length === 2, '删掉 2 个含编造数字的子句');
+  say(s1.degraded === false, '主干够长，不降级');
+
+  // 中文数字 + 量词才认：「三天」「一小时」是数据，「一站式」「一起」不是
+  const d2 = detectFabricatedNumbers('某工具更新', '某工具更新：一站式搞定，迭代二十款模板');
+  say(d2.added.includes('20'), '「二十款」识别为数字 20');
+  const d3 = detectFabricatedNumbers('某工具更新', '某工具更新：一站式搞定，一起来看');
+  say(d3.fabricated === false, '「一站式」「一起」不误判为数字');
+
+  // 降级：删完只剩半句时判 degraded，调用方退回原题
+  const n4 = 'Qwen4 开源后，我用 32GB 显卡跑了三天，vLLM 比 Ollama 快 4 倍';
+  const s4 = stripUnverifiedNumbers('Qwen4开源首发：本地部署显存实测', n4);
+  say(s4.degraded === true, '删完只剩「Qwen4 开源后」→ 判降级（不为残句买单）');
+
+  // 位置决定能不能删 —— 2026-12-09 真实库存实测发现的坑。
+  //   A：末尾子句含编造数字 → 删，主干完整。这类多是 AI 补的「可信度尾巴」。
+  //   B：中间子句含编造数字 → **不能删**，那是钩子。删完剩「AI狂飙4年，哪些还能用」，
+  //      句子散了、比原题还没吸引力。这时宁可整条退回原热点。
+  const sA = stripUnverifiedNumbers('我装了20款AI浏览器扩展，只留下这7款',
+    '装了20款AI浏览器扩展，只留下这7款，每天节省约1小时');
+  say(sA.degraded === false && sA.title === '装了20款AI浏览器扩展，只留下这7款', '末尾编造数字：可剥，主干完整');
+
+  const sB = stripUnverifiedNumbers('AI狂飙的4年都发生了什么', 'AI 狂飙4年，我实测过的12个提效流程，哪些还能用');
+  say(sB.degraded === true, '中间编造数字：判降级（钩子不能删）');
+  say(sB.removed.length > 0 && /非末尾/.test(sB.removed[0]), '降级时也要记下是哪个数字惹的（可追踪）');
+  say(sB.title === 'AI 狂飙4年，我实测过的12个提效流程，哪些还能用', '降级时不动标题（由主流程决定退回原题）');
+
+  // 开头子句同理不能删
+  const sC = stripUnverifiedNumbers('某AI浏览器更新', '我用三天实测，某AI浏览器更新：加载速度提升 3 倍');
+  say(sC.degraded === true, '开头编造数字：判降级');
+
+  // 连续多段尾巴都要能删
+  const sD = stripUnverifiedNumbers('银行下调存款利率', '银行下调存款利率，我测了3天，每天省1小时');
+  say(sD.degraded === false && sD.title === '银行下调存款利率', '连续尾巴子句全删，主干保住');
+
+  // 无编造时不改动
+  const s5 = stripUnverifiedNumbers('银行下调存款利率', '银行下调存款利率');
+  say(s5.title === '银行下调存款利率' && s5.removed.length === 0, '无编造数字时标题不变');
+  say(stripUnverifiedNumbers('x', '').degraded === true, '空标题判降级');
+}
+
+console.log('\n[16] 热点档位自洽约束（必须与 reconcileTier 分开）');
+{
+  // 2026-12-09 端到端实测抓到的真 bug：
+  //   主流程拿 g.flags（4 项热点判据）去调 reconcileTier（按 6 项选题判据统计 hitCount），
+  //   angle/material/structure/risk/timeWindow 全 undefined → 直接命中「合规有隐患」分支
+  //   → 压到低优先 → 被 passTier 判死。
+  //   实测病例「Claude Code 新增子代理编排，长任务可拆成并行分支」：4 项全立、可做度 1.0，
+  //   却输出「不做 / 低优先 / 5.9」。一个正该做的 AI 工具更新被误杀。
+  const all = { real: true, audience: true, lane: true, window: true };
+  const old = reconcileTier('high', all);
+  say(old.tier === 'low', `旧函数喂热点判据会误杀（实压到 ${old.tier}）—— 这就是必须分开的理由`);
+
+  const R = reconcileHotspotTier;
+  say(R('high', all).tier === 'high', '全立给高档 → 保持');
+  say(R('breakthrough', all).tier === 'breakthrough', '4 项全立 → 突破保留（不拿「一手素材」卡它）');
+  say(R('high', { ...all, lane: false }).tier === 'low', '赛道不相关却给高档 → 压到低优先');
+  say(R('high', { ...all, audience: false }).tier === 'interesting', '人群不关心却给高档 → 压到有意思');
+  say(R('high', { ...all, real: false }).tier === 'noise', '事件不真实 → 压到噪音');
+  say(R('high', { ...all, window: false }).tier === 'high', '缺时效不压档（它是宽容项）');
+  say(R('breakthrough', { ...all, window: false }).tier === 'high', '突破但缺时效 → 降高价值');
+  say(R('low', all).tier === 'low', '低档不被抬升（只降不升）');
+  say(R('noise', all).tier === 'noise', '噪音给全立也不抬升');
+  say(R('bogus', all).tier === null, '无效档位 → null');
+  say(R('high', null).tier === 'noise', 'null flags → 当全不立（最保守）');
+}
+
+console.log('\n[17] 正文数字标注（标题用删，正文只能就地标注）');
+{
+  // 实测漏点（2026-12-09）：标题里剥离了编造数字，content_value 里
+  // 「真实的耗时对比数据（8 小时 vs 22 分钟）」原样漏出 —— 同一批假数字换字段跑掉了。
+  // 正文不能用「删子句」（删了读不成句），只能就地标注。
+  // 但正文的数字误报率远高于标题：大量数字是「写法说明」而非数据主张，
+  // 所以只对**带度量单位**的数字报警。
+  const o = 'Claude Code 新增子代理编排，长任务可拆成并行分支';
+  const M = markUnverifiedNumbers;
+  say(M(o, '真实的耗时对比数据（8 小时 vs 22 分钟）').startsWith('⚠️'), '带单位的编造数据 → 报警');
+  say(M(o, '效率提升 4 倍，省下 90% 时间').startsWith('⚠️'), '倍数/百分比 → 报警');
+  say(M(o, '在 32GB 显存上跑通').startsWith('⚠️'), '带容量单位 → 报警');
+  say(M(o, '存 20 万三年少拿 4500 元').startsWith('⚠️'), '金额 → 报警');
+  // 这几条是关键：不能把「写法说明」当数据
+  say(!M(o, '讲清怎么用，附 3 个示例').startsWith('⚠️'), '「附 3 个示例」不算数据（写法说明）');
+  say(!M(o, '分成 2 步：先拆任务，再合并').startsWith('⚠️'), '「分 2 步」不算数据');
+  say(!M(o, '读 5 个要点的清单').startsWith('⚠️'), '「5 个要点」不算数据');
+  // 有出处的不报
+  say(!M('我装了20款AI浏览器扩展，只留下这7款', '从 20 款里挑出 7 款').startsWith('⚠️'), '数字在原热点里有出处 → 不报');
+  say(M(o, '').startsWith('⚠️') === false, '空正文安全');
 }
 
 console.log(`\n${fail ? '有失败：' : '全部通过：'}${pass} 通过 / ${fail} 失败`);

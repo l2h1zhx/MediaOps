@@ -1,5 +1,17 @@
 /**
- * 选题批量重评：把库里「待决策」的老选题用新口径（5 档 + 双评）重新评一遍。
+ * 选题批量重评：把库里「待决策」的老选题用 5 档 + 双评口径重新评一遍。
+ *
+ * ⚠️ 2026-12-09 状态说明（A 方案上线后，别按旧理解用这个命令）：
+ *   主流程已改成**两段**（热点门槛 → 选题改写），第 1 段判原热点、第 2 段写标题。
+ *   本文件走的是**旧的单次自评**路径（`_evalOnce`）：拿一条已经写好的选题，
+ *   让 AI 在同一调用里给档位 + 6 项事实。它无法判定「这条热点当初该不该做」，
+ *   因为存量选题的 topic_angle 里大多没有「热点原文」（只有新版流程才写这个字段）。
+ *
+ *   所以：
+ *   - 对**存量 214 条**做「按 A 重评」→ 不能用本命令。正确做法是重采热点后走
+ *     `evaluateTrends`（它会重新过门槛）。本命令只能给出「这条已有选题写得好不好」，
+ *     给不出「这条热点本身值不值得做」。
+ *   - 本命令仍有用的场景：规则微调后，想快速看存量选题在新档位规则下的分布变化。
  *
  * 为什么需要（2026-12-08 实测）：
  *   评分规则换了两轮（七维加权 → 5 档分档 + 双评），但库里 214 条待决策选题全是**旧口径**
@@ -154,7 +166,11 @@ export async function rescoreTopics(opts = {}) {
     try {
       await update('topics', rec._record_id, {
         topic_angle: JSON.stringify(mergedAngle),
-        trend_score: encNumber(scores['流量潜力'] || 0),
+        // trend_score 统一存「档位分」（与 evaluateTrends 新流程同口径）。
+        // 老代码这里写的是 scores['流量潜力'] —— 那是七维口径的 1~10 分，
+        // 和新流程的 7.6~8.9 档位分混在同一列，飞书里排序会完全失真。
+        // 七维分不丢，存在 topic_angle.七维评分 里，只作解释用。
+        trend_score: encNumber(merged.score),
         account_fit_score: encNumber(scores['账号匹配'] || 0),
         risk_score: encNumber(scores['合规风险'] || 0),
         priority: encSelect(merged.score >= 8.2 ? '高' : merged.score >= 7.0 ? '中' : '低'),
