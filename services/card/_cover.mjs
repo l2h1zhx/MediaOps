@@ -25,18 +25,37 @@ export function renderCover(page, size, th, scale) {
   var contentW = size.w - pad * 2;
   var out = shell(page, size, th, scale);
 
-  var maxSize = Math.round(88 * scale);
-  var minSize = Math.round(44 * scale);
+  // 标题字号必须**按画高**取，不能按画宽取。
+  //
+  // 踩过的坑（2026-12-09）：原实现是 `88 * scale`，scale = w/1080 ——
+  // 这是「以 1080 宽为基准的绝对像素」，跟画高毫无关系。
+  // 在 3:4（1440 高）上 88px 还算能看；补上抖音 9:16（1792 高）后同一字号
+  // 只占 4.9% 画高，缩略图里标题直接读不清，下方还空着 45% 的画面。
+  //
+  // 改成与 services/card/cover-spec.mjs 同一口径：以画高 8% 为下限、
+  // 11% 为起点 —— 两种画幅都能落在爆款规格内，缩略图可读。
+  // 唯一额外约束是**每行至少放得下 5 个字**，否则 9:16 窄画布上
+  // 标题会被顶成一行一个字，比小字号更糟。
+  var byHeight = Math.round(size.h * 0.105);
+  var byWidth = Math.round(contentW / 5);
+  var maxSize = Math.min(byHeight, byWidth);
+  var minSize = Math.round(size.h * 0.08);
+  if (minSize > maxSize) minSize = maxSize;
   var tSize = maxSize;
-  var tLines = wrapBalanced(page.title, Math.max(6, Math.floor(contentW / tSize)));
-  while (tLines.length > 4 && tSize > minSize) {
-    tSize -= Math.round(4 * scale);
-    tLines = wrapBalanced(page.title, Math.max(6, Math.floor(contentW / tSize)));
+  var tLines = wrapBalanced(page.title, Math.max(5, Math.floor(contentW / tSize)));
+  while (tLines.length > 3 && tSize > minSize) {
+    tSize -= Math.round(size.h * 0.006);
+    tLines = wrapBalanced(page.title, Math.max(5, Math.floor(contentW / tSize)));
   }
-  if (tLines.length > 4) tLines = tLines.slice(0, 3).concat([tLines.slice(0, 3).join('').slice(0, Math.floor(contentW / tSize) - 1) + '…']);
+  // 3 行仍放不下：允许到 4 行，仍不截断语义（截断=标题意思变了）
+  if (tLines.length > 4) {
+    var cap4 = Math.max(5, Math.floor(contentW / tSize));
+    tLines = wrapBalanced(page.title, cap4);
+  }
 
   var tLh = Math.round(tSize * 1.16);
-  var hookSize = page.hook ? Math.round(34 * scale) : 0;
+  // hook 同样按画高取（原 34*scale 在 9:16 上只有 1.9% 画高，几乎看不见）
+  var hookSize = page.hook ? Math.round(size.h * 0.034) : 0;
   var hookLh = page.hook ? Math.round(hookSize * 1.55) : 0;
   var hAll = page.hook ? wrapText(page.hook, Math.max(6, Math.floor(contentW / hookSize))) : [];
   // 超过 3 行不硬切，先退回完整小句再折行，避免封面留一句没说完的话
@@ -44,14 +63,18 @@ export function renderCover(page, size, th, scale) {
     ? wrapText(trimToClause(hAll.slice(0, 3)), Math.max(6, Math.floor(contentW / hookSize))).slice(0, 3)
     : hAll;
 
-  // 标题 + 短线 + 钩子作为一个整体，在 0.20h~0.78h 之间垂直居中；
-  // 封面允许留白，但留白不能全压在底下，重心会掉
+  // 标题 + 短线 + 钩子作为一个整体，在留白区内垂直居中。
+  //
+  // 区间由画高比例决定（不写死 0.20~0.78）：9:16 的 1792px 画布上，
+  // 0.20~0.78 是 1039px 高，文字块只有 300px，居中后上下各空 370px，
+  // 看着像「内容忘了填」。改为按画高 0.16~0.72 —— 略偏上、下方留呼吸位，
+  // 抖音图文的实际显示区也在上方（底部是标题/音乐信息条）。
   var blockH = tLines.length * tLh + Math.round(size.h * 0.05) + Math.round(size.h * 0.03) +
     (hLines.length ? Math.round(size.h * 0.05) + hLines.length * hookLh : 0);
-  var zoneTop = Math.round(size.h * 0.20);
-  var zoneBot = Math.round(size.h * 0.78);
+  var zoneTop = Math.round(size.h * 0.16);
+  var zoneBot = Math.round(size.h * 0.72);
   var topY = zoneTop + Math.max(0, Math.round((zoneBot - zoneTop - blockH) / 2));
-  topY = Math.max(Math.round(size.h * 0.17), topY - Math.round(tLh * 0.26));
+  topY = Math.max(Math.round(size.h * 0.14), topY - Math.round(tLh * 0.26));
   for (var i = 0; i < tLines.length; i++) {
     out.push(tx(pad, topY + (i + 1) * tLh - Math.round(tLh * 0.26), tSize, th.title, 300, tLines[i]));
   }

@@ -1,5 +1,5 @@
 // 流量采集：只读自己创作者后台的数据，每天一次。按作品 ID 匹配（标题在平台上可能改过）。
-import { evaluate, withTab, sleep } from './driver.mjs';
+import { evaluate, withTab, sleep, send, onEvent } from './driver.mjs';
 import { SITE } from './site.mjs';
 
 const J = JSON.stringify;
@@ -35,13 +35,155 @@ export const collectors = {
   },
   async xhs({ url, p }) {
     const id = idOf(url, /explore\/(\w+)/);
-    const n = await withTab('https://creator.xiaohongshu.com/new/note-manager', (t) => evaluate(t, `(()=>{const c=[...document.querySelectorAll('.note-card')].find(c=>{let i='';try{i=JSON.parse(c.getAttribute('data-impression')).noteTarget.value.noteId}catch(e){};return (${J(id)}&&i===${J(id)})||((c.querySelector('.note-card__title')||{}).innerText||'').trim()===${J(p.title)}});return c?[...c.querySelectorAll('.note-card__stat')].map(e=>e.innerText.trim()):null})()`), { wait: 12000 });
+    // ✅ 拦截流（2026-12-10 改）：让页面自己去请求，我只把它的响应抄下来。
+    //
+    // 为什么不直接 fetch 那个接口：
+    //   `/api/galaxy/v2/creator/note/user/posted` 带 `X-S-Common` / `X-t` 动态签名，
+    //   签名由页面 JS 现算。我在控制台里直接 fetch 同一个地址，返回 `{code, success}` 但没有 data
+    //   —— 缺签名头被服务端判为无效请求。自己复现签名算法 = 逆向，平台一改就废，不碰。
+    //
+    // 为什么不用原来的 DOM 抓法（`.note-card` 里按顺序读 5 个 stat 图标）：
+    //   - 图标没有文字标签，靠「页面顺序」猜哪个是播放/哪个是赞，版式一调整就读串
+    //   - class 名可能带构建 hash，发版就失效（抖音就是这么坏的：改版后 `video-card-info` 页面上 0 个）
+    //   - 万级数字要走「1.2万」这种文案解析，接口直接给数字
+    //
+    // 拦截拿的是平台自己的响应体：字段名（view_count/likes/collected_count）是接口契约，
+    // 不随样式改版变；数字是原始整数，不经格式化文案。
+    //
+    // 顺序很关键：**必须先 Network.enable，再 navigate**，否则请求在监听装上之前就发完了。
+    const n = await withTab('https://creator.xiaohongshu.com/new/note-manager', async (t) => {
+      // 事件表：requestWillBeSent 里记 requestId，responseReceived 到达表示响应体可读
+      const seen = new Map();   // requestId -> url
+      let off = null;
+      try {
+        off = await onEvent(t, (m) => {
+          const p2 = m.params || {};
+          if (m.method === 'Network.requestWillBeSent' && /note\/user\/posted/.test(p2.request?.url || '')) {
+            seen.set(p2.requestId, p2.request.url);
+          } else if (m.method === 'Network.responseReceived' && seen.has(p2.requestId)) {
+            seen.set(p2.requestId, seen.get(p2.requestId) + '\0ready');
+          }
+        });
+        await send(t, 'Network.enable', {});
+      } catch (e) {
+        // 老驱动 / 插件模式没有事件分发：直接放弃拦截，走 DOM 兜底
+        if (off) off();
+        return null;
+      }
+
+      try {
+        // 等页面自己发出并完成 posted 请求（最多 25 秒）
+        let reqId = '';
+        for (let i = 0; i < 25 && !reqId; i++) {
+          await sleep(1000);
+          for (const [rid, url] of seen) {
+            if (url.endsWith('\0ready')) { reqId = rid; break; }
+          }
+          // 页面若已加载完但没自动请求，主动刷一次（仍是页面自己发，签名由它算）
+          if (!reqId && i === 8) {
+            await evaluate(t, `(location.href = location.href, 1)`).catch(() => {});
+          }
+        }
+        if (!reqId) return null;
+
+        const body = await send(t, 'Network.getResponseBody', { requestId: reqId }).catch(() => null);
+        if (!body || !body.body) return null;
+        let j;
+        try { j = JSON.parse(body.body); } catch { return null; }
+        const arr = (j.data && (j.data.notes || j.data.list)) || j.notes || [];
+        if (!Array.isArray(arr) || !arr.length) return null;
+        const hit = arr.find((a) => (id && String(a.id) === id)
+          || String(a.display_title || a.title || '').trim() === String(p.title || '').trim())
+          || arr[0];
+        return {
+          views: hit.view_count,
+          likes: hit.likes,
+          comments: hit.comments_count,
+          favorites: hit.collected_count,
+          shares: hit.shared_count,
+        };
+      } finally {
+        if (off) off();
+      }
+    }, { wait: 6000 });
+
+    if (n && (n.views != null || n.likes != null)) return n;
+
+    // 兜底：DOM（拦截失败时用，口径与旧版一致）
+    const d = await withTab('https://creator.xiaohongshu.com/new/note-manager', (t) => evaluate(t, `(()=>{const c=[...document.querySelectorAll('.note-card')].find(c=>{let i='';try{i=JSON.parse(c.getAttribute('data-impression')).noteTarget.value.noteId}catch(e){};return (${J(id)}&&i===${J(id)})||((c.querySelector('.note-card__title')||{}).innerText||'').trim()===${J(p.title)}});return c?[...c.querySelectorAll('.note-card__stat')].map(e=>e.innerText.trim()):null})()`), { wait: 12000 });
     // 图标没有文字标签，按页面顺序：浏览、评论、点赞、收藏、分享
-    return n && n.length >= 5 && { views: num(n[0]), comments: num(n[1]), likes: num(n[2]), favorites: num(n[3]), shares: num(n[4]) };
+    return d && d.length >= 5 && { views: num(d[0]), comments: num(d[1]), likes: num(d[2]), favorites: num(d[3]), shares: num(d[4]) };
   },
   async douyin({ url, p }) {
     const id = idOf(url, /video\/(\d+)/);
-    const st = await withTab('https://creator.douyin.com/creator-micro/content/manage', async (t) => { for (let i = 0; i < 15 && !(await evaluate(t, `document.querySelectorAll('[class*=video-card-info]').length`).catch(() => 0)); i++) await sleep(2000); await sleep(1500); return evaluate(t, `(()=>{for(const c of document.querySelectorAll('[class*=video-card-info]')){const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));let f=c[k];for(let i=0;i<25&&f;i++,f=f.return){const pr=f.memoizedProps;if(!pr)continue;const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);if(v){if((${J(id)}&&v.aweme_id===${J(id)})||v.item_title===${J(p.title)})return v.statistics||null;break;}}}return null})()`); }, { wait: 6000 });
+    // ✅ 接口流（2026-12-10 改成这个，替代原来的 DOM 抓取）
+    //
+    // 为什么换（这轮最大的教训）：
+    //   原来的做法是遍历 `[class*=video-card-info]`，再从 React fiber 里捞 statistics。
+    //   抖音改版后那个 class **页面上 0 个**，采集器空等 30 秒 → 返回 null → 报「抖音：没读到」。
+    //   而且 class 名带构建 hash（`manage-v2-card-MbTCsG` / `creator-work-card-iYKGor`），
+    //   每次发版都可能变 —— 这条路每改版一次就要修一次，是**结构性脆弱**。
+    //
+    //   接口流不依赖任何 DOM：页面自己就是靠 `/janus/douyin/creator/pc/work_list` 拿列表的。
+    //   在页面上下文里 fetch 这个地址（带 credentials），签名/cookie 由浏览器自己带，
+    //   拿回的是结构化 JSON，字段名（aweme_id / statistics.play_count）是平台契约，不随样式改版变。
+    //
+    //   实测优于 DOM：同一时刻 DOM 显示播放 41，接口返回 42 —— 接口是数据源，DOM 是渲染结果。
+    //
+    // 与 B 站采集器同一套思路（bilibili 早就是 fetch('/x/web/archives')），保持一致。
+    //
+    // 兜底：接口挂了（改路径 / 加校验）就回落到 DOM 抓取，不至于整条链路全瞎。
+    const byApi = await withTab('https://creator.douyin.com/creator-micro/content/manage', async (t) => {
+      // 等页面自身完成一次 work_list 请求，确保 cookie/上下文就绪
+      for (let i = 0; i < 10; i++) {
+        const hit = await evaluate(t, `performance.getEntriesByType('resource')
+          .some(e => e.name.includes('/janus/douyin/creator/pc/work_list'))`).catch(() => false);
+        if (hit) break;
+        await sleep(1500);
+      }
+      return evaluate(t, `fetch('/janus/douyin/creator/pc/work_list?status=0&count=20&max_cursor=0&scene=star_atlas&device_platform=android&aid=1128', {credentials:'include'})
+        .then(r=>r.json())
+        .then(j=>{
+          const arr = j.aweme_list || (j.data && j.data.aweme_list) || [];
+          const hit = arr.find(a => (${J(id)} && String(a.aweme_id)===${J(id)}) || a.desc===${J(p.title)});
+          return hit ? (hit.statistics || null) : null;
+        })
+        .catch(()=>null)`);
+    }, { wait: 8000 });
+
+    if (byApi && byApi.play_count != null) {
+      return {
+        views: byApi.play_count, likes: byApi.digg_count, comments: byApi.comment_count,
+        favorites: byApi.collect_count, shares: byApi.share_count,
+      };
+    }
+
+    // 兜底：DOM（选择器同时兼容新旧两套，见下）
+    const CARD_SEL = 'article[class*=creator-work-card], [class*=creator-work-card], [class*=video-card-info]';
+    const st = await withTab('https://creator.douyin.com/creator-micro/content/manage', async (t) => {
+      for (let i = 0; i < 10 && !(await evaluate(t, `document.querySelectorAll('${CARD_SEL}').length`).catch(() => 0)); i++) await sleep(2000);
+      await sleep(1500);
+      return evaluate(t, `(()=>{
+        const seen=new Set();
+        for(const c of document.querySelectorAll('${CARD_SEL}')){
+          const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));
+          if(!k) continue;
+          let f=c[k];
+          for(let i=0;i<30&&f;i++,f=f.return){
+            const pr=f.memoizedProps;
+            if(!pr) continue;
+            const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);
+            if(v){
+              if(seen.has(v.aweme_id)) break;
+              seen.add(v.aweme_id);
+              if((${J(id)}&&String(v.aweme_id)===${J(id)})||v.item_title===${J(p.title)}) return v.statistics||null;
+              break;
+            }
+          }
+        }
+        return null;
+      })()`);
+    }, { wait: 6000 });
     return st && { views: st.play_count, likes: st.digg_count, comments: st.comment_count, favorites: st.collect_count, shares: st.share_count };
   },
   async channels({ p }) {

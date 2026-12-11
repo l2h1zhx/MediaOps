@@ -31,6 +31,8 @@ import {
 import { platformCN, providerCN, promptCN } from '../../adapters/feishu/labels.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 import { inferScene } from '../image-service/scene.mjs';
+import { PLATFORMS, len } from '../publisher/core/project.mjs';
+import { detectFabricatedNumbers, stripUnverifiedNumbers } from '../topic-service/score-spec.mjs';
 
 /** 生成一个稳定 content_id（母版用 topic 派生，平台版本加平台后缀） */
 function contentIdFor(topicId, platform) {
@@ -39,6 +41,13 @@ function contentIdFor(topicId, platform) {
 }
 
 const PROMPT_VERSION = 'v1';
+
+/**
+ * 标题上限的平台级覆盖：内容链路只产图文，抖音视频口径（30）不适用。
+ * 与 publisher/core/project.mjs 的 KIND_FIELDS['douyin:image'] = 20 保持同源。
+ */
+const TITLE_MAX_OVERRIDE = { douyin: 20 };
+
 
 export class ContentService {
   /**
@@ -212,10 +221,19 @@ export class ContentService {
     // 粘连结果，发到平台上是明显的重复内容。这里做一次去重：
     // 从第 2 行起扫，遇到「和标题完全相同」或「和第一段正文完全相同」的行就截断。
     const rawLines = body.split('\n').map((l) => l.trim()).filter(Boolean);
-    const platformTitle =
-      rawLines[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
+    const rawTitle =
+      (rawLines[0] || '').replace(/^#+\s*/, '') ||
       master.platform_title ||
-      master.content_title;
+      master.content_title ||
+      '';
+
+    // 标题必须卡在平台的**真实上限**内，不能按 120 字硬截。
+    //
+    // 实测（2026-12-09）：原来 `.slice(0, 120)` 等于没限，小红书生成 22 字、
+    // 抖音图文生成 26 字，而两者上限都是 20。这两个数字都超过平台硬限，
+    // 发布时会被静默截断 —— 人以为发出去了，实际标题被砍掉半句。
+    // 现在按 PLATFORMS 的 (平台, kind) 规格截，超了就在这里断句，不留半截词。
+    const platformTitle = this._fitTitle(rawTitle, platform);
 
     const bodyStart = rawLines.slice(1);
     const cut = [];
@@ -227,6 +245,22 @@ export class ContentService {
       // 第一段正文再次出现 → 同样视为复述开头
       if (i > 2 && firstPara && bodyStart[i] === firstPara) break;
       cut.push(bodyStart[i]);
+    }
+
+    // 标题**粘在末行尾部**的情况，上面那个按整行比对的逻辑抓不到。
+    // 实测（2026-12-09 抖音版本）：末行是
+    //   「点关注，一起研究AI开发。用AI开发APP，零代码也能上手」
+    // 后半句正是标题，粘在正文最后一句后面 —— 整行不等于标题，所以没被截断，
+    // 发出去就是正文里原地复述一遍标题。这里按「行尾以标题结束」再扫一遍。
+    const titleKey = (s) => String(s || '').replace(/[\s\u3000]+/g, '');
+    const tKey = titleKey(rawTitle);
+    for (let i = cut.length - 1; i >= 0 && tKey; i--) {
+      const lineKey = titleKey(cut[i]);
+      if (!lineKey.endsWith(tKey)) continue;
+      // 去掉行尾的标题（按原长度回推，避免归一化后长度不一致）
+      const kept = cut[i].slice(0, cut[i].length - rawTitle.trim().length).replace(/[\s，。,.]*$/, '');
+      if (kept) cut[i] = kept; else cut.splice(i, 1);
+      break;   // 只处理最后一次出现
     }
 
     const rest = cut.join('\n') || body;
@@ -248,6 +282,26 @@ export class ContentService {
       const inf = await inferScene(this.ai, platformTitle, { platform, body: rest });
       scene = inf.scene;
       if (inf.source !== 'ai') console.log(`  ⚠️ ${platform} 画面描述走了规则兜底`);
+    }
+
+    // 正文数字真实性：母版正文里出现、但选题原文没有的带单位数字，逐条报出来。
+    //
+    // 实测（2026-12-09）：选题阶段已经把「12天/8天」这类编造数字剥离了，
+    // 内容阶段模型又从「回归真实耗时」这个空位重新编了一遍 ——
+    // 母版写着「真实耗时 12 天，其中 8 天花在调试」，热点原文里根本没有这些数。
+    // 之前这里没有任何校验，编出来的数字会原样发到平台。
+    //
+    // 为什么不自动删：正文是段落，删掉含数字的句子往往把核心卖点一起删掉，
+    // 比留着更糟（标题层能只删末尾子句，正文没有这个安全边界）。
+    // 所以只报不改：警示打到控制台 + 返回结果里带 warnings，由人审时决定。
+    // 真正的防线在提示词（见 _masterSystemPrompt 第 4 条），这里是兜底。
+    const srcText = [topic?.topic_title, master.platform_title, topic?.content_value]
+      .filter(Boolean).join(' ');
+    const fab = detectFabricatedNumbers(srcText, rest);
+    if (fab.added.length) {
+      const warn = `⚠️ ${platformRules.cn}正文含原热点没有的数字：${fab.added.join('、')}`;
+      console.log(warn);
+      console.log(`   原文：${rest.slice(0, 120)}`);
     }
 
     const final = {
@@ -302,10 +356,23 @@ export class ContentService {
       '1. 第一行是标题（不带 # 号），2-5 行是正文。',
       '2. 正文必须贴合上述风格设定，不要写通用鸡汤。',
       '3. 涉及禁用词一律不用；内容要有信息增量，不空谈。',
+      // 第 4 条是 2026-12-09 实测补的：模型被「真实耗时」「避坑 N 个」这类
+      // 空位强烈诱导去填一个具体数字（实测填了「真实耗时 12 天，其中 8 天」），
+      // 而热点原文里没有任何耗时数据。编造数字发出去比不写数字危险得多：
+      // 读者按这个时间去估工期，做不出来就是砸号。
+      '4. **不许编造任何数字**：耗时几天、花了多少钱、试了几个工具、分几步、',
+      '   涨了多少粉、月入多少 —— 只有下面「参考事实」里明确出现的数字才能用。',
+      '   没有可靠数字时，改用「花了几个周末」「反复调了两三次」这类定性描述，',
+      '   或直接不写数字。宁可少一个数字，也不要编一个。',
+      '5. 明确区分「我实测过的」与「通常情况」：自己的经历才用第一人称断言，',
+      '   没跑过的一律写成建议或推测，不要冒充亲历。',
     ].join('\n');
   }
 
   _masterUserPrompt(topic, contentType) {
+    // 把选题阶段**剥离后**的标题和正文价值带上，作为唯一的数字事实来源。
+    // 选题阶段已经做过一轮编造数字剥离（stripUnverifiedNumbers），
+    // 这里的数字是过了校验的；模型再往外扩就是在编。
     return [
       `请围绕下面这个选题，创作一篇${contentType}内容：`,
       `- 选题标题：${topic.topic_title || ''}`,
@@ -315,14 +382,60 @@ export class ContentService {
       `- 内容价值：${topic.content_value || ''}`,
       topic.trend_ids?.length ? `- 关联热点：${topic.trend_ids.join('、')}` : '',
       '',
+      '参考事实（**只能用这里出现过的数字**；这里没有的数据一律不要编）：',
+      `- 标题里出现的数字：${(String(topic.topic_title || '').match(/[0-9]+(?:\.[0-9]+)?/g) || []).join('、') || '（无）'}`,
+      `- 内容价值里出现的数字：${(String(topic.content_value || '').match(/[0-9]+(?:\.[0-9]+)?/g) || []).join('、') || '（无）'}`,
+      '',
       '直接输出内容，不要输出任何解释。',
     ].join('\n');
   }
 
+  /**
+   * 把标题截到平台的真实上限内。
+   *
+   * 上限来源是 publisher 的 PLATFORMS（和发布校验、发布驱动共用同一份规格），
+   * 不在这里另写一套 —— 两处各写一份，迟早一处改了一处没改，
+   * 生成过审、发布被截，就是之前那样「人以为发出去了」。
+   *
+   * 截断优先在标点处断，避免「用AI零代码开发AP」这种砍掉半个词的结果。
+   */
+  _fitTitle(title, platform) {
+    const max = this._platformRules(platform).titleMax;
+    const t = String(title || '').trim();
+    if (len(t) <= max) return t;
+
+    const chars = [...t];
+    const head = chars.slice(0, max).join('');
+
+    // ① 在 head 里找最后一个标点，从标点处断（保住完整句子）
+    const lastPunct = Math.max(
+      ...['，', '。', '！', '？', '、', '：', '；', ',', '.', '!', '?', ';', ' ']
+        .map((p) => head.lastIndexOf(p))
+    );
+    if (lastPunct >= Math.max(6, max * 0.4)) {
+      return head.slice(0, lastPunct).trim();
+    }
+
+    // ② 没有合适标点：硬截到 max。
+    // 不能因为「怕砍词」就退回原题 —— 原题本身超限，发出去一样被平台截，
+    // 而且是被平台在未知位置截，比我们这里截更不可控。
+    return head;
+  }
+
   _platformRules(platform) {
+    // 字数上限取自 PLATFORMS（发布侧同一份规格），不手写。
+    // 实测踩过：这里手写过「标题 20 字内更有爆款率」这种软约束，
+    // 模型当建议看，生成 22/26 字，发布侧被静默截断。
+    //
+    // ⚠️ 抖音要按**图文**口径取上限：PLATFORMS.douyin 的 30 字是视频口径，
+    //    图文页标题框实测只有 20（见 publisher/core/project.mjs 的 KIND_FIELDS）。
+    //    内容链路只产图文（不产视频），所以这里必须用 20，用 30 会生成超限标题。
+    const P = PLATFORMS[platform] || {};
+    const tMax = TITLE_MAX_OVERRIDE[platform] || P.fields?.title?.[1] || 40;
+    const bMax = P.fields?.body?.[1] || 1000;
     const rules = {
-      xhs: { cn: '小红书', maxTags: 5, note: '小红书正文要口语化、带 emoji、用「#」话题，标题 20 字内更有爆款率。' },
-      douyin: { cn: '抖音', maxTags: 3, note: '抖音是短视频口播稿，短句、钩子开头、结尾引导关注。' },
+      xhs: { cn: '小红书', maxTags: 5, note: '正文口语化、带 emoji、末尾用「#」话题。' },
+      douyin: { cn: '抖音', maxTags: 3, note: '图文/短视频文案：短句、钩子开头、结尾引导关注。' },
       bilibili: { cn: 'B站', maxTags: 5, note: 'B站偏长文/视频简介，正式但可带梗，标题吸引点击。' },
       channels: { cn: '视频号', maxTags: 0, note: '视频号文案简短，微信生态，注意引导。' },
       'wechat-mp': { cn: '公众号', maxTags: 0, note: '公众号长文，标题 + 小标题结构，排版清晰。' },
@@ -332,7 +445,8 @@ export class ContentService {
       threads: { cn: 'Threads', maxTags: 0, note: 'Threads 短文，口语化，像朋友圈。' },
       zsz: { cn: '知识站', maxTags: 3, note: '知识站偏专业长文，结构化，可信度高。' },
     };
-    return rules[platform] || { cn: platform, maxTags: 3, note: '' };
+    const base = rules[platform] || { cn: platform, maxTags: 3, note: '' };
+    return { ...base, titleMax: tMax, bodyMax: bMax };
   }
 
   _platformSystemPrompt(style, rules, master) {
@@ -341,10 +455,16 @@ export class ContentService {
       '你负责把一篇母版内容改写成指定平台的版本。',
       `目标平台：${rules.cn}`,
       `平台特性：${rules.note}`,
+      // 硬上限写成硬约束，并给出「超了会怎样」，不是「更有爆款率」这种软建议。
+      // 平台是硬截断：超一个字就被砍掉句尾，发出去是残句。
+      `**标题硬上限 ${rules.titleMax} 字，超过会被平台直接截断成残句，一个字都不能超。**`,
+      `正文硬上限 ${rules.bodyMax} 字。`,
       '保留母版核心信息与风格，但按平台习惯重组。',
       '输出格式：第一行平台标题（不带 #），第二行起正文。',
+      // 和母版同一个约束：母版里的数字是过了校验的，改写时不许新增。
+      '**不许新增母版里没有的数字**（耗时/花费/个数/步骤数/收入）；母版没有就用定性描述。',
       s.tone ? `整体语气贴合账号设定：${s.tone}` : '',
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   /** 从正文里提取 #话题 标签 */

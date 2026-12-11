@@ -15,6 +15,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { list, F, where, encSelect, encDatetime, create, update, fmtDate } from '../adapters/feishu/records.mjs';
 import { createTopicService } from './topic-service/index.mjs';
+import { sourceMetaOf, filterByRegion, countByRegion, REGION_LABEL } from './topic-service/source-meta.mjs';
+import { compareTopics } from './topic-service/score-spec.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, 'local', 'reports');
@@ -24,8 +26,13 @@ const one = (v) => Array.isArray(v) ? String(v[0] || '') : String(v || '');
 const day = (d) => String(d || '').slice(0, 10);
 
 export class DailyReportService {
-  constructor() {
+  /**
+   * @param {object} [opts]
+   * @param {string} [opts.region] 选题建议的地区筛选：'CN' | 'GLOBAL' | 'all'（默认 all 混排）
+   */
+  constructor(opts = {}) {
     this.ts = createTopicService();
+    this.region = String(opts.region || 'all');
   }
 
   /** 聚合日报数据 */
@@ -60,12 +67,56 @@ export class DailyReportService {
     const pendingReview = contents.filter((c) => one(c.review_status) === '待审核');
     const pendingDecision = topics.filter((t) => one(t.decision) === '待决策');
 
-    // 选题建议：按 priority 排（高→中→低）
-    const pr = { '高': 0, '中': 1, '低': 2 };
-    const suggestions = pendingDecision
-      .map((t) => ({ topic_id: t.topic_id, title: String(t.topic_title || ''), priority: one(t.priority) || '中', score: t.trend_score || 0 }))
-      .sort((a, b) => (pr[a.priority] ?? 9) - (pr[b.priority] ?? 9) || (b.score - a.score))
-      .slice(0, 8);
+    // 选题建议：混排 + 三条标注（2026-12-10 调整）
+    //
+    // 为什么不再按 priority 排：priority 只有高/中两值（门槛 minScore=7 只放
+    // high 档和 interesting 上半段进来），拿它排序等于没排。
+    // 排序改为 trend_score 主序 + compareTopics 的二级信号破并列
+    // （可做度 → 新鲜度 → 信源可信度），见 score-spec.compareTopics 的长注释。
+    //
+    // 为什么混排而不是按支柱分组：3 个支柱（AI工具/效率方法/副业实操）交叉严重，
+    // 同一条选题常常同时属于工具和副业，硬分组会让它无处安放。
+    // 改成混排 + 每条标注「来源地区 / 来源平台 / 信源档位」，
+    // 人一眼看出「这条是微博热搜、那条是 HN 技术资讯」，自己决定要不要跨平台比
+    // —— 系统不替人预设「国内优先」还是「海外优先」。
+    //
+    // 筛选（region）在返回前做，不写成飞书视图：视图是静态条件，
+    // 建「按地区」视图等于暗示「应该分组看」，与混排理念冲突。
+    const trendById = new Map(trends.map((t) => [String(t.trend_id || ''), t]));
+    const allSuggestions = pendingDecision
+      .map((t) => {
+        const ids = Array.isArray(t.trend_ids) ? t.trend_ids : (t.trend_ids ? [t.trend_ids] : []);
+        const tr = ids.length ? trendById.get(String(ids[0])) : null;
+        const meta = sourceMetaOf(tr ? tr.source_id : '');
+        return {
+          topic_id: t.topic_id,
+          title: String(t.topic_title || ''),
+          priority: one(t.priority) || '中',
+          score: t.trend_score || 0,
+          account_fit_score: t.account_fit_score,
+          published_at: tr ? tr.published_at : null,
+          source_id: tr ? String(tr.source_id || '') : '',
+          // ---- 三个标注 ----
+          region: meta.region,                 // ① 来源地区：CN / GLOBAL / unknown
+          region_label: meta.region_label,     //    给人看的「中国 / 海外 / 未归类」
+          platform: meta.platform,             // ② 来源平台：微博 / HN / 少数派 …
+          source_tier: meta.tier,              // ③ 信源档位：T1 / T2
+          meta_known: meta.known,              //    源是否在表里登记过（false 说明要补表）
+        };
+      })
+      .sort(compareTopics);
+
+    const regionCount = countByRegion(allSuggestions);
+    // 名次：在**全部待决策**里排，不受地区筛选影响。
+    // 为什么要有这个（2026-12-11 修 priority 全「高」）：
+    //   33 条待决策分数全在 7.67~8.9，即全落在「高价值」档（7.6~8.9），
+    //   所以 priority 按档位映射必然全是「高」—— 这不是 bug，是分数分布的事实。
+    //   但「高」看着像「有人核验过」，实际只是「AI 粗判它属于第二档」。
+    //   补一个真实名次（#3/33），人一眼知道它到底在什么位置，
+    //   而不是被一个只有单一取值的标签误导。名次不参与任何自动决策。
+    const total = allSuggestions.length;
+    allSuggestions.forEach((s, i) => { s.rank = i + 1; s.rank_total = total; });
+    const suggestions = filterByRegion(allSuggestions, this.region).slice(0, 8);
 
     // 撞车提醒（新选题 vs 历史）
     let dupAlerts = [];
@@ -93,6 +144,8 @@ export class DailyReportService {
         pendingReview: pendingReview.slice(0, 8).map((c) => ({ title: String(c.content_title || c.content_id || ''), id: c.content_id })),
       },
       suggestions,
+      regionCount,
+      regionFilter: this.region,
       dupAlerts,
       hotTrends,
     };
@@ -130,7 +183,44 @@ export class DailyReportService {
     L.push('## 🎯 今日选题建议');
     L.push('');
     if (d.suggestions.length) {
-      for (const s of d.suggestions) L.push(`- [${s.priority}] ${s.title}（分 ${s.score}）`);
+      // 混排：按分数从高到低，不按地区/支柱分组。
+      // 每行末尾的方括号是三个标注：地区 · 平台 · 档位
+      //   地区回答「这条新闻发生在哪个语境」
+      //   平台回答「这条是热榜八卦还是垂直技术资讯」
+      //   档位回答「这条一手编辑把关过，还是平台热度掺水的」
+      // 有了这三个标注，人自己就能判断要不要跨平台比 —— 系统不替他排。
+      const rc = d.regionCount || {};
+      if (rc.total) {
+        L.push(`> 共 ${rc.total} 条待决策：中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
+          (rc.unknown ? ` · 未归类 ${rc.unknown}` : '') +
+          (d.regionFilter && d.regionFilter !== 'all'
+            ? `（当前只看${REGION_LABEL[d.regionFilter] || d.regionFilter}）` : '')
+          + '');
+        L.push('');
+      }
+      for (const s of d.suggestions) {
+        const tags = [s.region_label || '未归类', s.platform || '未知来源', s.source_tier || 'T2'].join(' · ');
+        // 名次 + 分数 + 档位标签 + 三条标注
+        // 名次放最前面：它是唯一「有区分度」的位置信息（33 条里第几）
+        const rankTxt = s.rank ? `#${s.rank}/${s.rank_total} · ` : '';
+        L.push(`- ${rankTxt}${s.title}（${s.score} 分 · ${s.priority}）\`${tags}\``);
+      }
+      // 说清 priority 的局限：只在「全库都在同一档」时才会显示这句
+      const prSet = new Set(d.suggestions.map((s) => s.priority));
+      if (prSet.size === 1 && d.suggestions.length >= 3) {
+        L.push('');
+        L.push(`> ℹ️ 上面 ${d.suggestions.length} 条 priority 都是「${[...prSet][0]}」，` +
+          `因为待决策选题的分数集中在同一档区间内 —— **「${[...prSet][0]}」只代表 AI 粗判它属于这一档，不代表有人核验过**。` +
+          `看名次「#几」比看这个标签有用。`);
+      }
+      if (d.regionCount && d.regionCount.unknown) {
+        L.push('');
+        L.push(`> ⚠️ 有 ${d.regionCount.unknown} 条选题的来源不在 source-meta.mjs 表里，` +
+          `地区标成了「未归类」。请把这些 source_id 补进 SOURCE_META。`);
+      }
+    } else if (this.region && this.region !== 'all') {
+      L.push(`- 当前筛选「只看${REGION_LABEL[this.region] || this.region}」下没有待决策选题。`);
+      L.push('- 去掉筛选看全部：`npm run daily-report -- --region all`');
     } else {
       L.push('- 暂无待决策选题，可跑 `npm run topic -- --evaluate` 从热点生成');
     }
@@ -189,6 +279,6 @@ export class DailyReportService {
   }
 }
 
-export function createDailyReportService() {
-  return new DailyReportService();
+export function createDailyReportService(opts = {}) {
+  return new DailyReportService(opts);
 }

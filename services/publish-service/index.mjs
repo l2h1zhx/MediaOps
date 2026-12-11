@@ -22,6 +22,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { list, get, update, create, upsertByKey, F, where, encSelect, encNumber, encDatetime, fmtDateTime, fmtDate, parseDatetime } from '../../adapters/feishu/records.mjs';
@@ -62,7 +63,12 @@ const PLATFORM_SECTION = {
  */
 const COVER_RATIO = {
   xhs: '3x4',
-  douyin: '3x4',
+  // 抖音图文首图即封面，用 9:16 而不是 3x4。
+  //
+  // 早先写 '3x4' 是因为它复用了「视频封面弹窗的竖版页签」——那是视频通道的事。
+  // 图文通道没有封面弹窗，首图就是封面，而抖音图文的信息流容器是 9:16，
+  // 3:4 的图进去上下会被裁掉，标题常常正好被裁掉一半。
+  douyin: '9x16',
   bilibili: '4x3',
   channels: '4x3',
   kuaishou: '4x3',
@@ -71,12 +77,14 @@ const COVER_RATIO = {
 };
 const COVER_NAMES = {
   '3x4': 'cover-3x4.png',
+  '9x16': 'cover-9x16.png',
   '4x3': 'cover-4x3.png',
   '16x9': 'cover-16x9.jpg',
 };
 /** 宽高比目标值，用来判断封面比例是否对得上 */
 const COVER_TARGET = {
   'cover-3x4.png': 3 / 4,
+  'cover-9x16.png': 9 / 16,
   'cover-4x3.png': 4 / 3,
   'cover-16x9.jpg': 16 / 9,
 };
@@ -88,13 +96,62 @@ const COVER_TARGET = {
  */
 function pickCoverRef(token, ratio) {
   const s = String(token || '');
-  if (!/(^|,)\s*(3x4|4x3|16x9)\s*:/.test(s)) return null;
+  if (!/(^|,)\s*(3x4|9x16|4x3|16x9)\s*:/.test(s)) return null;
   const map = {};
   for (const part of s.split(',')) {
-    const m = /^\s*(3x4|4x3|16x9)\s*:\s*(.+)$/.exec(part);
+    const m = /^\s*(3x4|9x16|4x3|16x9)\s*:\s*(.+)$/.exec(part);
     if (m) map[m[1]] = m[2].trim();
   }
   return map[ratio] || null;
+}
+
+/** 字节像不像 HTML（登录页兜底判断；不能只看后缀，后缀是 .png 也可能是 HTML） */
+function looksLikeHtml(buf) {
+  if (!buf || buf.length < 8) return false;
+  const head = buf.slice(0, 200).toString('utf8').toLowerCase();
+  return head.indexOf('<!doctype html') >= 0 || head.indexOf('<html') >= 0;
+}
+
+/** 字节像不像图片（看魔数，不信后缀 —— 智谱返回 JPEG 却写 .png 就踩过） */
+function looksLikeImage(buf) {
+  if (!buf || buf.length < 12) return false;
+  const b = buf;
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return true;  // PNG
+  if (b[0] === 0xff && b[1] === 0xd8) return true;                                     // JPEG
+  if (b.slice(0, 4).toString('ascii') === 'RIFF' &&
+      b.slice(8, 12).toString('ascii') === 'WEBP') return true;                        // WebP
+  if (b.slice(0, 3).toString('ascii') === 'GIF') return true;                          // GIF
+  return false;
+}
+
+/**
+ * 用飞书 file_token 取真实图片字节。
+ *
+ * 为什么必须有这条路：cover_file_token 早先存的是「组织内可阅读」页面链接，
+ * 机器 fetch 回来是一整页登录 HTML（HTTP 200，看着像成功）。存 token 才是正解，
+ * lark drive download 走的是应用/OAuth 鉴权，不依赖浏览器登录态。
+ */
+function downloadByFileToken(token, outPath) {
+  try {
+    // ⚠️ 参数是 --output + --overwrite（不是 --out；写错会静默不产出文件）
+    execFileSync(LARK, ['drive', '+download', '--file-token', String(token),
+      '--output', outPath, '--overwrite', '--format', 'json'], { stdio: 'pipe' });
+    if (!fs.existsSync(outPath)) return { ok: false, hint: `飞书下载未产出文件（token=${token}）` };
+    const buf = fs.readFileSync(outPath);
+    if (!looksLikeImage(buf)) {
+      // 留在盘上会一路传到平台，必须删掉并明确报错
+      try { fs.unlinkSync(outPath); } catch { /* ignore */ }
+      return {
+        ok: false,
+        hint: `飞书 token ${token} 下载到的不是图片（${buf.length} 字节）：` +
+          (looksLikeHtml(buf) ? '内容是 HTML（多半是鉴权失败页）' : '魔数不匹配'),
+      };
+    }
+    return { ok: true, path: outPath };
+  } catch (e) {
+    const msg = String(e.stderr || e.message || '').slice(0, 200);
+    return { ok: false, hint: `飞书下载失败（token=${token}）：${msg}` };
+  }
 }
 
 export class PublishService {
@@ -343,21 +400,41 @@ export class PublishService {
     let buf = null;
     if (coverRef.startsWith('local:')) {
       src = coverRef.slice(6);
-      if (!fs.existsSync(src)) return { status: 'local_missing', hint: `本地封面不存在：${src}（重跑 npm run image -- --crop）` };
+      if (!fs.existsSync(src)) return { status: 'local_missing', hint: `本地封面不存在：${src}（重跑 npm run image -- --crop / npm run overlay）` };
     } else if (/^data:image\//i.test(coverRef)) {
       const m = String(coverRef).match(/^data:image\/(\w+);base64,(.+)$/s);
       if (!m) return { status: 'invalid_data_url', hint: 'data URL 格式不正确' };
       buf = Buffer.from(m[2], 'base64');
     } else if (/^https?:\/\//i.test(coverRef)) {
+      // ⚠️ 飞书的「组织内可阅读」链接**不能用 fetch 直接下**：
+      //    它返回的是一整页登录 HTML，状态码还是 200，看着像成功。
+      //    实测两个封面都成了 92KB 的 HTML 却被存成 cover-3x4.png，
+      //    要不是 sips 读不出尺寸，这张 HTML 就一路传给平台了。
+      //    真链接一定带 /file/ 且是 feishu 域名 → 直接拒绝，改用 token。
+      if (/feishu\.cn\/file\//i.test(coverRef)) {
+        const tok = (coverRef.match(/\/file\/([A-Za-z0-9]+)/) || [])[1];
+        return {
+          status: 'need_token',
+          hint: `cover_file_token 存的是飞书页面链接（${tok || '?'}），机器下载会拿到登录页。` +
+            '改存 file_token，或把封面图放到 封面/ 目录',
+        };
+      }
       try {
         const res = await fetch(coverRef);
         if (!res.ok) return { status: 'fetch_failed', hint: `封面下载失败 HTTP ${res.status}` };
+        const ct = String(res.headers.get('content-type') || '');
         buf = Buffer.from(await res.arrayBuffer());
+        if (!/^image\//i.test(ct) || looksLikeHtml(buf)) {
+          return { status: 'not_image', hint: `封面链接返回的不是图片（content-type=${ct || '空'}）` };
+        }
       } catch (e) {
         return { status: 'fetch_failed', hint: `封面下载失败：${e.message}` };
       }
     } else {
-      return { status: 'token', hint: 'cover_file_token 是飞书 token，需从飞书导出封面图放到 封面/ 目录' };
+      // 纯 file_token → 走飞书 drive 下载接口（带 OAuth，无需浏览器登录态）
+      const got = downloadByFileToken(coverRef, path.join(dir, '封面', '_tok' + path.extname(target)));
+      if (!got.ok) return { status: 'token_failed', hint: got.hint };
+      src = got.path;
     }
 
     const wantExt = path.extname(target).toLowerCase();
@@ -376,6 +453,33 @@ export class PublishService {
         fs.copyFileSync(tmp, target);
       }
       try { fs.unlinkSync(tmp); } catch (e) { /* 临时文件删不掉不影响出图 */ }
+    }
+
+    // token 下载下来的 _tok.* 是中间产物，复制完就删掉。
+    // 不删会在 封面/ 里留一张陌生文件，而发布助手按文件名扫封面 ——
+    // 多一张来路不明的图只会让人怀疑「到底用的是哪张」。
+    if (src && /_tok\.[a-z]+$/i.test(src)) {
+      try { fs.unlinkSync(src); } catch { /* ignore */ }
+    }
+
+    // 最终门禁：写进 封面/ 的文件必须是真图片。
+    //
+    // 这条检查是 2026-12-09 的事故换来的：两个封面都是 92KB 的飞书登录页 HTML，
+    // 只因为后缀叫 .png 就一路通过，直到 sips 读不出尺寸才露出马脚。
+    // 而 sips 读不出尺寸那里是 `catch 忽略` —— 也就是说没有这层门禁，
+    // 这张 HTML 会原样被上传到小红书/抖音，发布必然失败还查不出原因。
+    try {
+      const finalBuf = fs.readFileSync(target);
+      if (!looksLikeImage(finalBuf)) {
+        try { fs.unlinkSync(target); } catch { /* ignore */ }
+        return {
+          status: 'bad_cover',
+          hint: `封面落盘后不是图片（${finalBuf.length} 字节）：` +
+            (looksLikeHtml(finalBuf) ? '内容是 HTML 登录页，说明下载走了未鉴权链接' : '魔数不匹配'),
+        };
+      }
+    } catch (e) {
+      return { status: 'bad_cover', hint: `封面落盘校验失败：${e.message}` };
     }
 
     // 比例不对不会报错，但平台会裁切或压扁，所以这里主动比一次
@@ -418,7 +522,13 @@ export class PublishService {
     const images = [];
     for (const [ix, ref] of tokens.entries()) {
       const out = path.join(imgDir, `img_${String(ix + 1).padStart(2, '0')}.png`);
-      if (fs.existsSync(out) && fs.statSync(out).size > 0) { images.push(out); continue; }
+      // 复用条件必须含「是不是真图片」——
+      // 早先只看文件存在且 size>0，于是一份缓存下来的 HTML 登录页会被永远复用，
+      // 每次发布都用它，报错还查不出原因。
+      if (fs.existsSync(out) && fs.statSync(out).size > 0 && looksLikeImage(fs.readFileSync(out))) {
+        images.push(out);
+        continue;
+      }
       if (/^https?:\/\//i.test(ref)) {
         const tokMatch = ref.match(/\/file\/([A-Za-z0-9]+)/);
         // 飞书云盘链接必须走 lark-cli 下载（需要 OAuth 身份），不能裸 fetch
@@ -440,7 +550,14 @@ export class PublishService {
           execFileSync(LARK, ['drive', '+download', '--file-token', ref, '--output', out, '--overwrite'], { stdio: 'pipe' });
         } catch (e) { /* 下面统一判空 */ }
       }
-      if (fs.existsSync(out) && fs.statSync(out).size > 0) images.push(out);
+      if (!fs.existsSync(out)) continue;
+      const buf = fs.readFileSync(out);
+      if (!looksLikeImage(buf)) {
+        // 不是图片就不能留在 配图/，否则会被当成首图传上去
+        try { fs.unlinkSync(out); } catch { /* ignore */ }
+        continue;
+      }
+      images.push(out);
     }
     return { images, tokens: tokens.length };
   }
@@ -524,6 +641,108 @@ export class PublishService {
     };
   }
 
+  /**
+   * 抖音图文通道。有图就返回结果；没图返回 null 让调用方回落视频通道。
+   *
+   * 与小红书图文的两个关键差别（2026-12-09 实测）：
+   *   ① **首图即封面** —— 抖音图文没有独立封面位，「编辑封面」只是重新指定
+   *      哪张图当封面。所以封面必须是图片列表的**第一张**，
+   *      放在 封面/ 目录里抖音根本不读（douyin.mjs 用 ctx.image() 拿 images[]）。
+   *   ② 标题上限 20 字（图文口径），比视频的 30 字紧，超了会被平台截成残句。
+   *
+   * @param {object} prepared prepareProject 的返回
+   * @param {object} opts { dryRun }
+   * @returns {Promise<object|null>}
+   */
+  async _tryPublishDouyinImage(prepared, opts = {}) {
+    const dir = prepared.dir;
+    const pj = prepared.publishJson || {};
+    if (!pj.platforms?.douyin) return null;
+
+    const content = await this.getContent(prepared.contentId).catch(() => null);
+    const { images, tokens } = await this._downloadImages(content, dir);
+    if (!tokens && !images.length) {
+      // 没有图 → 交给视频通道（它自己会报「需要成片」）
+      return null;
+    }
+    if (!images.length) {
+      return {
+        taskId: pj.id, stage: 'blocked', dir,
+        reason: `抖音图文需要图片，但一张都没下下来（image_file_tokens=${tokens} 条）`,
+      };
+    }
+
+    // 9:16 封面当首图：抖音图文的首图就是读者看到的那张。
+    //
+    // ⚠️ 去重不能只比路径 —— _downloadImages 会把 cover_file_token 也当配图源下到
+    //    配图/img_01.png，与 封面/cover-9x16.png 是**同一个文件的两个副本**（MD5 相同）。
+    //    只比 path 时两张都在，结果是「首屏一张封面，第二张又是同一张封面」，
+    //    观众一划就发现重复，非常廉价。
+    const coverPath = path.join(dir, '封面', this._coverNameFor('douyin'));
+    const coverBuf = fs.existsSync(coverPath) ? fs.readFileSync(coverPath) : null;
+    const coverOk = coverBuf && looksLikeImage(coverBuf);
+    const coverMd5 = coverOk ? crypto.createHash('md5').update(coverBuf).digest('hex') : '';
+
+    let ordered = [];
+    for (const p of images) {
+      if (coverMd5) {
+        let same = false;
+        try {
+          same = crypto.createHash('md5').update(fs.readFileSync(p)).digest('hex') === coverMd5;
+        } catch { same = false; }
+        if (same) continue;   // 与封面重复的那份丢掉
+      }
+      ordered.push(p);
+    }
+    if (coverOk) ordered = [coverPath].concat(ordered);
+    if (!ordered.length) {
+      return {
+        taskId: pj.id, stage: 'blocked', dir,
+        reason: '抖音图文没有可用图片（封面也读不出来）',
+      };
+    }
+
+    if (opts.dryRun) {
+      return {
+        taskId: pj.id, stage: 'ready', dryRun: true, dir,
+        channel: 'douyin-image', images: ordered.length,
+        note: '抖音图文通道校验完成（首图=封面），未碰 Chrome',
+      };
+    }
+
+    const pj2 = JSON.parse(JSON.stringify(pj));
+    pj2.kind = 'image';
+    pj2.images = ordered.map((p) => path.relative(dir, p));
+    pj2.platforms = { douyin: { ...pj.platforms.douyin, images: pj2.images } };
+
+    console.log(`[publish] 走抖音图文通道（native）：${ordered.length} 张图，首图=封面`);
+    let r;
+    try {
+      const { publishProject } = await import('../publisher/index.mjs');
+      r = await publishProject(dir, { platforms: ['douyin'], data: pj2 });
+    } catch (e) {
+      return {
+        taskId: pj.id, stage: 'failed', dir, channel: 'douyin-image',
+        error: String(e.message || e).slice(0, 800),
+        note: '抖音图文通道出错',
+      };
+    }
+
+    const st = r.states?.douyin;
+    return {
+      taskId: pj.id,
+      stage: r.stage === 'awaiting_user' ? 'awaiting_user' : r.ok ? 'prepared' : 'failed',
+      dir, channel: 'douyin-image',
+      images: ordered.length,
+      tabId: st?.tabId,
+      hubOut: (st?.logs || []).map((l) => `[${l.kind}] ${l.msg}`).join('\n').slice(0, 2000),
+      error: r.error || (st?.logs || []).filter((l) => l.kind === 'err').map((l) => l.msg).join('；') || undefined,
+      note: r.stage === 'awaiting_user'
+        ? '抖音图文已填好（标题/正文/首图），等待人工点发布（不自动确认）'
+        : undefined,
+    };
+  }
+
   // ---------- 执行发布 ----------
   /**
    * 执行发布。
@@ -576,12 +795,20 @@ export class PublishService {
       };
     }
 
-    // 载体分流：小红书图文走独立通道。
+    // 载体分流：小红书 / 抖音图文走独立通道。
     // 插件的 xhs 适配器只有视频通道（url 硬编码 target=video，fillForm 只注入 ctx.video），
     // 图文的正确页面是 target=image —— 走视频页会得到「检测到视频文件无视频流信息」
     // → 「找不到编辑封面」。所以目标是 xhs 时先试图文通道，没图才回落视频。
+    //
+    // 抖音同理且更容易踩：图文通道是 default-tab=3（accept image/*），
+    // 视频通道是 default-tab=1。走错了不是报错，而是把图片塞进视频上传框，
+    // 卡在「上传过程中」3 分钟后超时 —— 看着像网络问题。
     if (!opts.only || opts.only === 'xhs') {
       const routed = await this._tryPublishXhsImage(prepared, opts);
+      if (routed) return routed;
+    }
+    if (!opts.only || opts.only === 'douyin') {
+      const routed = await this._tryPublishDouyinImage(prepared, opts);
       if (routed) return routed;
     }
 
@@ -808,6 +1035,57 @@ export class PublishService {
       // 早先只回 status/url/time，这里恒取不到，platform_post_id 永远是 null。
       if (link.id) patch.platform_post_id = String(link.id);
       written = true;
+
+      // ⚠️ 状态必须跟着一起推进（2026-12-10 端到端实测踩到）：
+      //   拿到 url = 作品在平台上真实存在了，`publish_status` 却还停在「等待人工确认」。
+      //   而 metrics-service 的 findPublishedRecords 只捞 publish_status='已发布'，
+      //   于是「链接回读成功 → 采集器查到 0 条 → 数据永远回不来」这条闭环断在半路。
+      //   这不是采集器的错：它按状态查是对的，是这里该把状态改过来。
+      //   判据只认适配器明确回报的「已发布 / 定时」，审核中不动状态。
+      const linkStatus = String(link.status || '');
+      if (/已发布|定时/.test(linkStatus)) {
+        patch.publish_status = encSelect('已发布');
+        // 平台给了发布时间就用平台的；抖音回的是毫秒时间戳，小红书回的是 'YYYY-MM-DD HH:mm'
+        const publishedAt = parseDatetime(
+          typeof link.time === 'number' ? new Date(link.time) : link.time
+        );
+        patch.published_at = encDatetime(publishedAt || new Date());
+        // 日历同步推「已完成」，否则工作台里这条任务永远显示待发布
+        try {
+          await update('content_calendar', task._record_id, {
+            status: encSelect('已完成'),
+            actual_published_at: encDatetime(publishedAt || new Date()),
+          });
+        } catch { /* 日历更新失败不影响链接落库 */ }
+
+        // ⚠️ 必须同时在 hub 的本地库登记 episode + task（2026-12-10 端到端实测踩到）。
+        //    采集链路是：metrics-service → hub.mjs metrics <工程目录名> → 查 hub SQLite 的
+        //    `tasks WHERE state='published'`。而发布服务**从来没往这个库写过任何东西**，
+        //    库里只有一条 12-04 的旧记录 → collectMetrics 拿到空 tasks → 直接 return null
+        //    → 上层报「采集无数据」。看着像「浏览器抓不到指标」，实际是**根本没登记**。
+        //
+        //    飞书 publish_records 和 hub SQLite 是两套平行状态，必须在这里搭桥：
+        //    飞书是给人看的工作台，hub 库是采集器的输入。少写一边，闭环就断。
+        try {
+          const { upsertEpisode, setTask } = await import('../../adapters/publisher/core/db.mjs');
+          const episodeId = String(taskId).replace(/^p_/, '');
+          upsertEpisode({
+            id: episodeId,
+            episode: 0,
+            name: task.task_title || task.title || taskId,
+            dir,
+            schedule: task.scheduled_at ? fmtDateTime(parseDatetime(task.scheduled_at) || new Date()) : null,
+          });
+          setTask(episodeId, platform, 'published', '', {
+            url: link.url,
+            publishedAt: fmtDateTime(publishedAt || new Date()),
+            publishedTitle: task.task_title || '',
+          });
+        } catch (e) {
+          // 登记失败要显式报出来，不能静默 —— 否则又变成「链接有了但采不到数据」
+          console.log(`  ⚠️ hub 库登记失败（采集会取不到数据）：${e.message}`);
+        }
+      }
     }
     if (!written && link && link.matched === false) {
       patch.error_message = link.reason || '';

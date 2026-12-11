@@ -186,11 +186,29 @@ function extractNumbers(title) {
   //    后面新标题里任何地方的 4 都被当成「有出处」，校验就漏了。
   var reNum = /(^|[^A-Za-z0-9.])([0-9]+(?:\.[0-9]+)?)/g;
   var nm;
-  while ((nm = reNum.exec(t)) !== null) push(nm[2]);
+  while ((nm = reNum.exec(t)) !== null) {
+    // 序数 / 列表序号不算数据：「第 3 条」「3.5 步」「① 」这类是结构，不是事实主张。
+    // 判据：前一个字是「第」就跳过（「第 3 天」是时间点不是数据主张）。
+    var before = t.slice(Math.max(0, nm.index - 1), nm.index);
+    if (before === '第') continue;
+    push(nm[2]);
+  }
   // ② 中文数字 + 量词：「三天」「二十款」「一小时」
+  //
+  // ⚠️ 必须排除序数：「第一步」「第二点」「第 3 条」里的数字是**结构序号**，不是数据。
+  //    实测（2026-12-09）：正文里「第一步/第二步/第三步」被抽成 1/2/3，
+  //    全被当成「编造数字」报警 —— 而这三步本身一个数据都没有，属于纯误报。
+  //    负向断言写在对**前一个字符**的判断上，因为量词（步/条/点）本身要在数字后面。
   var re = new RegExp('([零一二两三四五六七八九十百千万]+)(?=\\s*(?:' + NUM_UNIT + '))', 'g');
   var m;
   while ((m = re.exec(t)) !== null) {
+    if (m.index > 0 && t[m.index - 1] === '第') continue;   // 序数，跳过
+    // 泛指词不算数据：「一个功能」「一件事」是口语虚指，不是数量主张。
+    // 「个 / 件 / 些」前面带「一」时几乎总是泛指；「一小时」「一款」才可能真是数据，
+    // 所以只排这几个组合，不整类排掉「一+量词」。
+    var unit = t.slice(m.index + m[1].length).match(new RegExp('^\\s*(' + NUM_UNIT + ')'));
+    var isGeneric = (m[1] === '一' || m[1] === '两') && unit && /^(个|件|些|点|样)$/.test(unit[1]);
+    if (isGeneric) continue;
     var n = cnToNum(m[1]);
     if (n != null) push(n);
   }
@@ -707,3 +725,229 @@ export function normalizeHotspotFlags(raw) {
   return out;
 }
 
+/**
+ * 档内位置：**由热度排名决定，与门槛解耦**。
+ *
+ * 为什么必须换掉「拿可做度当档内位置」（2026-12-10 实测诊断）：
+ *   原实现 `pos = g.usability`（热点可做度），而可做度同时是**准入门槛**（>=0.8 才进）。
+ *   4 项判据权重 real .25 / audience .30 / lane .30 / window .15 加起来正好 1.00，
+ *   穷举 16 种组合后，**能过 0.8 门槛的只有两种**：
+ *     0.85 = real+audience+lane（缺时效）
+ *     1.00 = 全立
+ *   于是 pos 恒为 0.85 或 1.00，映射到「高价值」档（7.6~8.9）后只剩 **8.71 / 8.9** 两个值。
+ *   实测库里 27 条：8.9 有 8 条、8 有 4 条、7 有 14 条、5 有 1 条 —— 分数彻底失去区分度，
+ *   人没法从分数看出该先做哪条。
+ *
+ *   根因是**一个量承担了两个职责**：门槛要的是「过/不过」（天然二值），
+ *   档内位置要的是「同档里排多前」（必须有分布）。用二值量当连续量，必然坍缩。
+ *   这跟最初七维加权「方差压缩」是同一类错误的不同表现：都指望一个被压缩的量提供排序信息。
+ *
+ * 换成**排名分位**（percentile rank），不假设分布：
+ *   热度分从 28 万到 2731 万，跨两个数量级且严重右偏，线性归一化会让 90% 的题挤在底部；
+ *   排名分位只用「比多少条高」，天然均匀铺满 0~1，且同一批输入必然同一输出（可复现）。
+ *
+ * @param {number} heat 本条热度分
+ * @param {Array<number>} pool 同批参与评估的全部热度分
+ * @returns {number} 0~1，0=本批最冷 1=本批最热；数据不足时回 0.5（中性，不惩罚）
+ */
+export function positionFromHeat(heat, pool) {
+  var h = Number(heat);
+  var arr = (Array.isArray(pool) ? pool : []).map(Number).filter(function (v) {
+    return isFinite(v) && v > 0;
+  });
+  // 只有一条或没有热度数据：给中性位置，不要编造区分度
+  if (!isFinite(h) || h <= 0 || arr.length < 2) return 0.5;
+  var below = 0, equal = 0;
+  for (var i = 0; i < arr.length; i++) {
+    if (arr[i] < h) below += 1;
+    else if (arr[i] === h) equal += 1;
+  }
+  // 并列取平均位次，避免同热度因遍历顺序不同得到不同分
+  var pos = (below + equal / 2) / arr.length;
+  return Math.round(Math.max(0, Math.min(1, pos)) * 100) / 100;
+}
+
+/**
+ * 按「新鲜度」算档内位置 —— 给**没有热度字段**的源用（RSS 资讯流）。
+ *
+ * 为什么需要另一把尺子（2026-12-10 实测）：
+ *   RSS 2.0 / Atom 标准里**没有热度字段**，sspai / ithome / HN 三个源
+ *   采回来 heat_score 恒为 null（实测 80 条里 0 条有热度）。
+ *   这类选题原来一律落到 positionFromHeat 兜底的 0.5 → 全部挤在同一个分 8.25，
+ *   半个选题库（17/34 条）在排序上等于没有信息。
+ *
+ *   但 RSS 有一条可靠且真实的信号：`published_at`。资讯的价值本就在于时效，
+ *   「3 小时前发的」确实该排在「3 天前发的」前面。用它不编造、有依据。
+ *
+ * 口径：越新 → 位置越高。并列按名次均分，保证可复现。
+ *
+ * @param {string|number} publishedAt ISO 时间串或毫秒时间戳
+ * @param {Array<string|number>} pool 同源参与评估的全部发布时间
+ * @returns {number} 0~1，1=最新；数据不足时回 0.5（中性，不惩罚）
+ */
+export function positionFromRecency(publishedAt, pool) {
+  var t = _toMs(publishedAt);
+  var arr = (Array.isArray(pool) ? pool : [])
+    .map(_toMs)
+    .filter(function (v) { return isFinite(v) && v > 0; });
+  if (!isFinite(t) || t <= 0 || arr.length < 2) return 0.5;
+  var below = 0, equal = 0;
+  for (var i = 0; i < arr.length; i++) {
+    if (arr[i] < t) below += 1;
+    else if (arr[i] === t) equal += 1;
+  }
+  // 比它旧的越多 → 它越新 → 位置越高。
+  // ⚠️ 符号别写反：旧 = arr[i] < t，所以「更新的数量」= 池里比它小的个数即 below 的对立面。
+  //    正确写法就是 below/arr.length —— below 统计的是「比它旧的条数」，
+  //    旧条数越多说明它越新，位置越高。第一版写成 (length - below) 正好把方向翻反，
+  //    最新一条拿到 0.1、最旧一条拿到 0.9（[P] 组断言当场抓到）。
+  var pos = (below + equal / 2) / arr.length;
+  return Math.round(Math.max(0, Math.min(1, pos)) * 100) / 100;
+}
+
+function _toMs(v) {
+  if (v == null || v === '') return NaN;
+  if (typeof v === 'number') return v;
+  var s = String(v).trim();
+  if (!s) return NaN;
+  // 飞书日期字段返回毫秒数或 ISO 串，两种都要吃
+  if (/^\d+$/.test(s)) return Number(s);
+  var d = Date.parse(s);
+  return isFinite(d) ? d : NaN;
+}
+
+/**
+ * 合并「热度分位」与「可做度」得到最终档内位置。
+ *
+ * ⚠️ 这里踩过一次坑，记下来（2026-12-10 自测抓到的）：
+ *   第一版写 `pos = 热度分位*0.8 + 可做度归一*0.2`，结果出现**倒挂**：
+ *   热度 p25 但可做度 0.85 的题（pos 0.17）排到了
+ *   热度 p0 但可做度 1.0 的题（pos 0.24）后面 —— 更热的反而靠后。
+ *   根因：可做度的 0.2 权重**大于**相邻两名之间的排名间距（1/池大小），
+ *   于是它能把一条题跨过好几名。而「先做哪条」这个决策里，热度是主序，可做度只能是并列时的次序。
+ *
+ * 修法：让可做度的贡献**严格小于一个名次间距**，它就只能在「热度相同/极近」时才起作用。
+ *   tieBreak = (名次间距) * 0.5 * 可做度归一
+ *   → 可做度为 1.0 时最多提升半个名次，永远不会跨过下一个人。
+ *   这样既保证「热度优先」不倒挂，又保留「同样热的两条，判据更全的靠前」。
+ *
+ * @param {number} heatPos positionFromHeat 的结果
+ * @param {number} usability 热点可做度（0~1，门槛 0.8）
+ * @param {number} poolSize 本批热度条目数（决定名次间距 1/poolSize）
+ */
+export function blendPosition(heatPos, usability, poolSize) {
+  var hp = Math.max(0, Math.min(1, Number(heatPos) || 0));
+  var u = Number(usability);
+  // 可做度归一到「过门槛之后」的区间：0.8 → 0，1.0 → 1
+  var un = isFinite(u) ? Math.max(0, Math.min(1, (u - HOTSPOT_MIN_USABILITY) / (1 - HOTSPOT_MIN_USABILITY))) : 0;
+  var n = Number(poolSize);
+  var gap = (isFinite(n) && n > 1) ? 1 / n : 0;
+  // 最多半个名次，保证不倒挂
+  var pos = hp + gap * 0.5 * un;
+  return Math.round(Math.max(0, Math.min(1, pos)) * 100) / 100;
+}
+
+
+/**
+ * 档位 → 飞书 priority 选项（只能是 高/中/低）。
+ *
+ * 为什么单独抽出来（2026-12-10 实测）：
+ *   原写法 `priority = total >= 8 ? '高' : total >= 6 ? '中' : '低'`，
+ *   但「高价值」档的分值区间是 7.6~8.9，>=8 占 76% ——
+ *   实测库里 34/34 条全是「高」，字段等于没有。
+ *   根因还是同一个：**用连续量去切语义档**，阈值必然随分布漂移。
+ *
+ *   档位是语义判断（突破/高价值/有意思/低价值），priority 就该直接映射，
+ *   不再经过分数这个中间量。
+ */
+export var PRIORITY_BY_TIER = {
+  breakthrough: '高',
+  high: '高',
+  interesting: '中',
+  low: '低',
+  noise: '低',
+};
+
+/** 反向映射，只给「老数据只有 priority」的重算脚本用 */
+export var TIER_BY_PRIORITY = { 高: 'high', 中: 'interesting', 低: 'low' };
+
+/**
+ * 打破并列的二级排序（2026-12-10，治「4 条并列第 1」）。
+ *
+ * 问题：`trend_score` 是「档位 + 档内位置(0~1)」映射出来的。
+ *   档内位置用的是**按源分池的排名分位**（上午修的跨平台混池 bug），
+ *   于是「微博第 1 名」和「HN 第 1 名」分位都是 1.0 → 都是 8.9 → 4 条并列第一。
+ *   这是分池修法的必然代价：公平了（不比绝对值），但顶部会撞。
+ *
+ * 行业做法（yonatangross/prioritization skill，303 star）：
+ *   「Everything is top priority」的修法是 **Force ranking, no ties**，
+ *   但**不许回到跨目标比较**（"Only compare within the same objective"）。
+ *
+ * 所以这里不用「热度绝对值」（那正是上午修掉的 bug：微博 28 万 vs 头条 2731 万），
+ * 而用三个**同维度、可解释、已有数据**的信号依次比较：
+ *   ① 可做度（account_fit_score）—— 同样热的两条，判据更全的先做
+ *   ② 新鲜度（published_at）      —— 同样可做，更新的先做
+ *   ③ 信源可信度（T1 > T2）        —— 前两项都相同，一手源优先于热榜聚合
+ *
+ * 三项都是「这条内容本身的属性」，不是「它所在平台有多大」，所以不会重蹈混池覆辙。
+ *
+ * @param {object} a 选题（需含 trend_score / account_fit_score / published_at / source_tier）
+ * @param {object} b 同上
+ * @returns {number} 负数 a 在前（降序排序用 b - a）
+ */
+/**
+ * account_fit_score 的量纲归一（2026-12-11）。
+ *
+ * 这一列历史上混过两种口径，`compareTopics` 直接比数字会得出相反结论：
+ *   ① 老数据（rescore.mjs 七维流程）：存的是**账号匹配 1~10 分**，越大越好
+ *   ② 新数据（evaluateTrends 两段流程）：存的是**可做度 0~1**（gateUsability），越大越好
+ * 两者都是「越大越好」，但 0~1 里的 1 是满分，1~10 里的 1 是最低分 ——
+ * 实测前四条 `fit=1`（可做度 100%，该排前面）与后两条 `fit=7`（账号匹配 7 分，中等）
+ * 放在一起直比，1 < 7，「满分的」被排到「中等的」后面，破并列逻辑直接反了。
+ *
+ * 判据（不做模型调用，纯确定性）：
+ *   - 值在 0~1 之间 → 可做度口径，直接用它
+ *   - 值 > 1        → 1~10 口径，除以 10 归一到 0~1
+ *   - 缺失/非数     → 0（排最后，不假装知道）
+ *
+ * ⚠️ 边界：恰好等于 1 时按可做度解释（1.0 = 满分）。1~10 口径下的 1 分是极低分，
+ *    但那种选题本来就不会进库（minScore=7），所以这里取「可做度满分」是无害的偏保守选择。
+ */
+function _fitValue(v) {
+  var n = Number(v);
+  if (!isFinite(n) || n <= 0) return 0;
+  if (n <= 1) return n;          // 可做度口径（0~1）
+  return Math.min(1, n / 10);    // 账号匹配口径（1~10）
+}
+
+export function compareTopics(a, b) {
+  // 字段名兼容：trend_score 是权威字段名，score 是日报/看板的展示名。
+  // 2026-12-11 踩过一次坑：调用方 map 出 `score`，这里只读 `trend_score`，
+  // 于是两边都是 0 → 主序失效 → 排序退化成「按可做度、新鲜度」，
+  // 高分选题被排到低分后面（8.51 掉到第 6，7.86 排第 1）。加回退后再不会静默失效。
+  var sa = Number(a && (a.trend_score != null ? a.trend_score : a.score)) || 0;
+  var sb = Number(b && (b.trend_score != null ? b.trend_score : b.score)) || 0;
+  if (sa !== sb) return sb - sa;                       // ① 主序：分数
+
+  var ua = _fitValue(a && a.account_fit_score);
+  var ub = _fitValue(b && b.account_fit_score);
+  if (ua !== ub) return ub - ua;                       // ② 可做度
+
+  var ta = _toMs(a && a.published_at);
+  var tb = _toMs(b && b.published_at);
+  if (isFinite(ta) && isFinite(tb) && ta !== tb) return tb - ta;   // ③ 新鲜度
+  if (isFinite(ta) && !isFinite(tb)) return -1;        // 有时间的优先于没时间的
+  if (!isFinite(ta) && isFinite(tb)) return 1;
+
+  var ra = (a && a.source_tier) === 'T1' ? 1 : 0;      // ④ 信源可信度
+  var rb = (b && b.source_tier) === 'T1' ? 1 : 0;
+  if (ra !== rb) return rb - ra;
+
+  // 全同：按标题稳定排序，避免同一批数据每次排出不同顺序（可复现）
+  // 字段名兼容同 trend_score/score：选题记录叫 topic_title，日报里叫 title。
+  // 2026-12-11 实测：只读 topic_title 时，日报传的是 title，两边都取到空串，
+  // localeCompare('','') === 0 → 这一层兜底完全不干活，排序结果随输入顺序漂移。
+  var la = String((a && (a.topic_title || a.title)) || '');
+  var lb = String((b && (b.topic_title || b.title)) || '');
+  return la.localeCompare(lb);
+}

@@ -88,8 +88,15 @@ export class MetricsService {
   async collectForPublish(publish, opts = {}) {
     const rec = typeof publish === 'string' ? await this.getPublishRecord(publish) : publish;
     if (!rec) throw new Error(`发布记录不存在：${typeof publish === 'string' ? publish : '空对象'}`);
-    if (rec.publish_status !== PUBLISHED && !opts.mock && !opts.manual) {
-      throw new Error(`发布记录未发布（${rec.publish_status}）：${rec.publish_id}`);
+    // ⚠️ 必须用 first() 取值：飞书 SELECT 字段读回来是**数组** `["已发布"]`，
+    //    直接 `rec.publish_status !== '已发布'` 永远为真 →
+    //    明明已发布却抛「发布记录未发布」，采集永远 0 条。
+    //    实测（2026-12-10）：findPublishedRecords 靠服务端 filter 能查到记录，
+    //    但这里客户端比较用错了类型，整条采集链路断在最后一步。
+    //    同一个字段在「查询」和「校验」两处必须用同一套取值口径。
+    const statusText = first(rec.publish_status);
+    if (statusText !== PUBLISHED && !opts.mock && !opts.manual) {
+      throw new Error(`发布记录未发布（${statusText}）：${rec.publish_id}`);
     }
 
     // 飞书里 platform 已中文化，转回内部 key（hub metrics 用 key 找平台）
@@ -297,18 +304,52 @@ export class MetricsService {
   /** 复用上游 hub metrics 采集（依赖 Chrome，命令失败时返回 null） */
   async _collectViaHub(rec, platform, postUrl) {
     try {
-      const out = execFileSync(process.execPath, [HUB, 'metrics', rec.publish_id, '--only', platform], {
+      // ⚠️ 这里要传的是**工程目录名**，不是 publish_id。
+      //    publish_id = `p_${task_id}`，而 local/publish/ 下的目录名是 `${task_id}`（不带 p_ 前缀）。
+      //    实测（2026-12-10）：传 p_pub_xxx 过去，hub 的 getEpisode 返回 undefined，
+      //    既不报错也不采集，最后被上层判成「采集无数据」，看着像页面抓不到指标 ——
+      //    实际是**根本没打开这个工程**。目录名从 publish_id 剥掉 p_ 前缀得到。
+      const episodeId = String(rec.publish_id || '').replace(/^p_/, '');
+      execFileSync(process.execPath, [HUB, 'metrics', episodeId, '--only', platform], {
         cwd: ROOT,
         encoding: 'utf8',
         timeout: 180_000,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
-      // hub metrics 输出人类可读报告，数字解析依赖它打印的 JSON 块；
-      // 找不到 JSON 时返回 null，交给上层报「采集无数据」
-      const m = out.match(/\{[\s\S]*"views"[\s\S]*\}/);
-      if (!m) return null;
-      const parsed = JSON.parse(m[0]);
-      return typeof parsed === 'object' ? parsed : null;
+
+      // ⚠️ 数据从 hub 的 SQLite 读，**不要正则解析 stdout**（2026-12-10 端到端实测）。
+      //    原来 `out.match(/\{[\s\S]*"views"[\s\S]*\}/)` 假设 hub 会打印一个 JSON 块，
+      //    但 hub metrics 实际打印的是**人类可读日报**：
+      //      【用 AI 从零开发手机 APP】全平台播放 4
+      //      小红书：播放 4｜赞 1｜评 0｜藏 0｜转 0
+      //    里面一个 `"views"` 都没有 → 正则恒不命中 → 恒返回 null →
+      //    明明数据已经落库了，上层却一直报「采集无数据」。
+      //    正确做法：hub 的 saveMetric() 已经把结构化数据写进 metrics 表，
+      //    直接按 (day, episode_id, platform) 读数，不解析日志文本。
+      const { metricsOn } = await import('../../adapters/publisher/core/db.mjs');
+      const today = fmtDate(new Date());
+      let rows = metricsOn(episodeId, today);
+      // 跨天兜底：hub 里存的 day 是它自己算的本地日期，若与本进程日期错开一天就取最近一条
+      if (!rows.length) {
+        const { prevMetric } = await import('../../adapters/publisher/core/db.mjs');
+        const prev = prevMetric(episodeId, platform, '9999-99-99');
+        if (prev) rows = [prev];
+      }
+      const row = rows.find((r) => r.platform === platform) || rows[0];
+      if (!row) return null;
+      if (row.views == null && row.likes == null && row.favorites == null) return null;
+
+      let extra = {};
+      try { extra = row.extra ? JSON.parse(row.extra) : {}; } catch { extra = {}; }
+
+      return {
+        views: row.views ?? null,
+        likes: row.likes ?? null,
+        comments: row.comments ?? null,
+        favorites: row.favorites ?? null,
+        shares: row.shares ?? null,
+        extra: Object.keys(extra).length ? extra : undefined,
+      };
     } catch (e) {
       throw new Error(`hub metrics 采集失败：${e.message.split('\n')[0]}`);
     }

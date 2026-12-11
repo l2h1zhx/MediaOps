@@ -35,7 +35,9 @@ import { createGateway } from '../ai-gateway.mjs';
 import { classify, titleOverlap, subjectLabel } from './cluster.mjs';
 import { mergeCalls, scoreInTier, tierLabel, tierPromptBlock, SCORE_CALLS, positionFromFacts, POSITION_SIGNALS, reconcileTier,
   reconcileHotspotTier, hotspotUsability, normalizeHotspotFlags, HOTSPOT_MIN_USABILITY, stripUnverifiedNumbers,
-  markUnverifiedNumbers } from './score-spec.mjs';
+  markUnverifiedNumbers, positionFromHeat, positionFromRecency, blendPosition,
+  PRIORITY_BY_TIER } from './score-spec.mjs';
+import { checkTopicRules } from './topic-rules.mjs';
 
 const DECISION_THRESHOLD = { do: 7, redirect: 5 };
 
@@ -54,18 +56,21 @@ const DECISION_THRESHOLD = { do: 7, redirect: 5 };
  *   T2 平台热榜：微博/头条/百度/抖音/知乎/B站 —— 热度真实但掺大量标题党和无价值八卦
  * 门槛机制：T2 来源的要求更高（同样的选题，平台热榜来的要多证明自己一点）。
  */
+// ⚠️ 2026-12-10 起，档位定义搬到 `source-meta.mjs`，和「地区 / 平台」放一张表。
+//    原因：三个标注本来就是同一条记录（这条热点从哪来），分开维护一定会不同步。
+//    SOURCE_TIER 仍导出给老调用方与回归测试，它是从 SOURCE_META 现算的派生视图。
+import { sourceMetaOf, sourceTierOf as _sourceTierOf, REGION_LABEL, filterByRegion,
+  countByRegion } from './source-meta.mjs';
+
 var SOURCE_TIER = {
-  // 与 sources 表的 source_id 逐一对齐（2026-12-08 核对）：
-  // sources 共 10 个源，rss_ars 目前还没采到热点，但也属 T1，一起列上免得以后漏
+  // 从 SOURCE_META 派生（顺序按原表，保持稳定）
   T1: ['rss_ithome', 'rss_sspai', 'rss_hn', 'rss_ars', 'hackernews'],
   T2: ['weibo', 'toutiao', 'baidu', 'douyin', 'zhihu', 'bilibili'],
 };
 
 /** 信源 id → 档位。认不出来源按 T2 处理（保守：要多证明自己） */
 function sourceTierOf(sourceId) {
-  var id = String(sourceId || '').trim();
-  if (SOURCE_TIER.T1.indexOf(id) >= 0) return 'T1';
-  return 'T2';
+  return _sourceTierOf(sourceId);
 }
 
 /**
@@ -137,6 +142,20 @@ const REWRITE_SYSTEM = `你是资深自媒体选题策划。这条热点已通�
 账号风格设定会写在下面，必须贴合。输出要求：
 - 选题标题：锚定原热点 + 具体动作/数字。要有具体数字或具体动作，
   **但不要为了凑数字编造**（没数字就不写数字，别写「30分钟」「3小时」这类空壳数字）。
+
+**英文原热点必须写成中文标题**（2026-12-10 实测：HN 源全是英文，直接入库后
+人在飞书列表里看到一串英文，要逐条点开才知道讲什么；有人建议「展示时再补翻译」，
+那是补锅 —— 标题本来就是给人快速扫的，靠后置翻译等于每次都多一步）。
+规则：
+  - 产品名/公司名/专有名词**保留原文**（Claude、Cloudflare、Anthropic、Rust、SDK）
+  - 其余部分翻成中文，读起来像中文标题，不要留半句英文
+  - 长度与中文标题一致，不要为了直译而拖长
+正例：「US draft law that could restrict publication of open weights」
+      →「美国起草法案：可能限制开源模型权重发布」
+正例：「Cloudflare CLI (cf) 1.0 is now generally available」
+      →「Cloudflare CLI (cf) 1.0 正式版发布」
+反例：保留英文原文、或只在中英混排里塞几个中文字。
+
 - 切入角度：这条热点里**我们能提供而别人提供不了**的部分；
   如果确实没有独家优势，就诚实写「公开信息整理，无独家优势」，不要吹。
 - 目标人群：具体到可指认（职业/处境），不要写「职场人」。
@@ -221,7 +240,8 @@ const COMPETITOR_SYSTEM = `你是内容分析师。基于给定的热点标题�
 不要输出 JSON 之外的文字。`;
 
 /** 供回归测试验证信源门槛（纯函数，无副作用） */
-export { sourceTierOf, scoreFloorFor, SOURCE_TIER };
+export { sourceTierOf, scoreFloorFor, SOURCE_TIER, sourceMetaOf, REGION_LABEL,
+  filterByRegion, countByRegion };
 
 export class TopicService {
   constructor(opts = {}) {
@@ -378,8 +398,53 @@ export class TopicService {
     const existing = await this.getAllTopics();
     const existingTitles = new Set(existing.map((t) => String(t.topic_title || '')));
 
+    // 去重还要按**来源热点 id**，不能只比标题（2026-12-10 实测重复建题）。
+    //
+    // 坑：原来的去重是 `existingTitles.has(title)` —— 拿「原热点标题」去比「已有选题标题」，
+    //     但选题标题是**改写过的**（「派早报：Google 发布…」→「大公司用 Mac 的 Apple at Work…」），
+    //     两者必然不同，于是这个判断**永远不命中**。
+    //     同一个热点每轮采集一次就新建一条选题，实测库里已出现同一 trend_id 对应 2 条选题，
+    //     而且两条分数还不一样（8.9 / 8.71，因为重算时间不同，源池变了）。
+    //     后果：选题库里同一件事反复出现，还排在 TOP，人分不清该做哪条。
+    //
+    // 正解：按 trend_ids 判「这条热点已经产出过选题了吗」。这才是真正的幂等键。
+    const existingTrendIds = new Set();
+    for (const t of existing) {
+      const ids = Array.isArray(t.trend_ids) ? t.trend_ids : (t.trend_ids ? [t.trend_ids] : []);
+      for (const id of ids) if (id) existingTrendIds.add(String(id));
+    }
+
     const results = [];
     let created = 0, skipped = 0, unstable = 0;
+
+    // 热度池：按 **来源平台分池**，算「这条在它自己那个平台上排第几」。
+    //
+    // ⚠️ 不要再用「本批全部热度混成一个池」（2026-12-10 实测抓到的排序反转）：
+    //    各平台的 heat_score 是平台自己的统计口径，量级差近 100 倍 ——
+    //    微博 28万~284万、抖音 901万~1214万、头条 919万~2731万。
+    //    混池后「微博热搜第 1 名」（284万）拿到的分位是 0.35，
+    //    而「头条中游」（1499万）拿到 0.87，排序直接反转。
+    //    这等于用「来源平台」决定选题分数，而不是用「它在自己平台有多热」。
+    //
+    //    分层是这里唯一的正解：微博第 1 名 和 头条第 1 名都该拿 ~1.0，
+    //    因为它们表达的语义相同（「在各自平台是头部」），绝对值不可比不是问题。
+    //
+    // 池子必须在循环外算：分位是「相对本批」的概念，逐条成池会产生
+    // 「先评的拿 1.0、后评的拿 0.0」的顺序依赖。这里按源预建 Map，同样满足。
+    const heatPools = new Map();   // source_id -> number[]
+    const freshPools = new Map();  // source_id -> 发布时间串[]（无热度的源用它排）
+    for (const t of trends) {
+      const src = String(t.source_id || '');
+      const h = Number(t.heat_score);
+      if (isFinite(h) && h > 0) {
+        if (!heatPools.has(src)) heatPools.set(src, []);
+        heatPools.get(src).push(h);
+      }
+      if (t.published_at) {
+        if (!freshPools.has(src)) freshPools.set(src, []);
+        freshPools.get(src).push(t.published_at);
+      }
+    }
 
     for (const trend of trends) {
       if (Date.now() - startedAt > budgetMs) {
@@ -388,6 +453,15 @@ export class TopicService {
       }
       const title = String(trend.title || '');
       if (!title) { skipped++; continue; }
+
+      // 幂等闸门：这条热点已经产出过选题 → 不再新建（按 trend_id，不按标题，见上面注释）
+      const trendKey = String(trend.trend_id || '');
+      if (trendKey && existingTrendIds.has(trendKey)) {
+        skipped++;
+        results.push({ trend: title, skipped: true, reason: '这条热点已产出过选题（按 trend_id 去重）' });
+        continue;
+      }
+
       // 撞车检测（吸收 Beav）：精确撞车直接跳过；语义疑似撞车标记进选题
       const exactHit = existingTitles.has(title);
       const dup = exactHit ? { exact: true } : await this._closestTitle(title, existing.map((t) => String(t.topic_title || '')));
@@ -395,6 +469,37 @@ export class TopicService {
 
       let lastErr = '';
       let emptyCount = 0;
+
+      // ===== 第 0 段：题材黑名单（确定性闸门，零 AI 成本）=====
+      //
+      // 必须在 AI 之前（2026-12-10 实测：4 条跑偏选题进了高分榜）。
+      //   「杨有林22亿受贿案」被判 赛道相关=true、可做度 1.0、分数 8.82 排第 4，
+      //   而 AI 自己在理由里写着「与AI提效账号定位**弱关联**」。
+      //   根因不是提示词不够狠（已经写了「主动拒绝是价值所在」），
+      //   而是 AI 的「找角度」能力太强 —— 任何题材它都能编出一个「AI 怎么看」的角度。
+      //   这类判断不该交给模型：题材禁区是可枚举的，就该校验代码说了算。
+      //
+      // 借鉴（三个来源一致）：
+      //   TrendRadar 58.6k star —— 黑白名单是字符串匹配，不经过模型；
+      //   AWS Bedrock 护栏规范 —— 「越能确定表达的规则，越该优先用确定性代码」，
+      //     推荐顺序「确定性校验 → 分类器 → LLM 评审 → 人工审批」；
+      //   同规范提醒 —— 「政治/宗教/竞品」不天生有害，是否越界取决于产品定位，
+      //     所以规则表放在 topic-rules.mjs，由人增删，不进提示词。
+      //
+      // 放在撞车检测之后、AI 门槛之前：省的是一整次 AI 调用（双评 = 2 次）。
+      const ruleHit = checkTopicRules(title);
+      if (ruleHit.blocked) {
+        skipped++;
+        if (!dryRun) {
+          try { await update('trends', trend._record_id, { trend_status: encSelect('已忽略') }); } catch { /* 忽略 */ }
+        }
+        results.push({
+          trend: title, skipped: true, ruleRejected: true,
+          reason: ruleHit.reason,
+          matched: ruleHit.matched.map((m) => ({ label: m.label, why: m.why, hit: m.hit })),
+        });
+        continue;
+      }
 
       // ===== 第 1 段：热点门槛 =====
       //
@@ -447,17 +552,48 @@ export class TopicService {
       // 这样档位和分数都不再受改写质量影响 —— 旧流程的自评问题就出在这里。
       const calls = gatesOk.map((g) => {
         const rawTier = g.parsed ? this._normalizeTier(g.parsed['档位']) : null;
-        // 热点判据换算成 0~1 的可做度当「档内位置」。
-        // 为什么可以这么映射：可做度衡量「这条热点有多适合我们」，
-        // 档内位置衡量「同档里排多前」，语义一致，且完全由原热点决定、可复现。
-        // 不再用「一手素材」那 6 项 —— 那是为「选题」设计的，而且一手素材在选题阶段恒为 false。
+        // 档内位置 = 热度分位 ×0.8 + 可做度微调 ×0.2（见 score-spec.blendPosition 的来由）。
+        //
+        // ⚠️ 不要再用 `pos: g.usability`（2026-12-10 实测诊断）：
+        //    可做度同时是准入门槛（>=0.8 才进），4 项权重和为 1.00 且门槛卡在 0.8，
+        //    穷举 16 种组合后只有 0.85 / 1.00 能过 —— pos 因此只有两个取值，
+        //    映射到「高价值」档后分数只剩 8.71 / 8.9。实测库里 27 条里 8 条都是 8.9，
+        //    分数彻底失去排序能力，人看不出该先做哪条。
+        //    根因是一个量承担两个职责：门槛要二值、档内位置要有分布。
         //
         // ⚠️ 用 reconcileHotspotTier 而不是 reconcileTier：
         //    后者按 6 项选题判据统计 hitCount，喂它 4 项热点判据会让 4 项全是 undefined，
         //    hitCount=1 触发「自相矛盾」压到低优先。实测误杀了
         //    「Claude Code 新增子代理编排」这类正该做的技术更新。
         const rec = reconcileHotspotTier(rawTier, { ...g.flags, _title: title });
-        return { tier: rec.tier, pos: g.usability, hits: g.hits, misses: g.misses,
+        // 分位池必须取「本条热点所属来源」的池，不能取全局池（见上面 heatPools 注释）。
+        // 无热度的源（RSS 资讯流，标准里就没有热度字段）退回按新鲜度排 ——
+        // 一律给 0.5 会让半个选题库在排序上等于没有信息（实测 17/34 条全挤 8.25）。
+        const srcKey = String(trend.source_id || '');
+        const srcPool = heatPools.get(srcKey) || [];
+        const ownHeat = Number(trend.heat_score);
+        let heatPos, poolSize, posBy;
+        // 判据要用「这一条自己的热度」，不能只看源池够不够大：
+        // B站改接口后新采的 10 条有播放量，但库里 20 条旧的没有 ——
+        // 若只判 srcPool.length 会把旧记录也标成 heat，其实拿的是 0.5 中性位。
+        if (isFinite(ownHeat) && ownHeat > 0 && srcPool.length >= 2) {
+          heatPos = positionFromHeat(ownHeat, srcPool);
+          poolSize = srcPool.length;
+          posBy = 'heat';
+        } else if (trend.published_at && (freshPools.get(srcKey) || []).length >= 2) {
+          const freshPool = freshPools.get(srcKey) || [];
+          heatPos = positionFromRecency(trend.published_at, freshPool);
+          poolSize = freshPool.length;
+          posBy = 'recency';
+        } else {
+          // 既无热度也无发布时间：给中性位，不编造区分度
+          heatPos = 0.5;
+          poolSize = 2;
+          posBy = 'none';
+        }
+        const pos = blendPosition(heatPos, g.usability, poolSize);
+        return { tier: rec.tier, pos, heatPos, usability: g.usability, srcPoolSize: poolSize, posBy,
+          hits: g.hits, misses: g.misses,
           adjusted: rec.adjusted, adjustWhy: rec.why, rawTier };
       });
       const merged = mergeCalls(calls);
@@ -582,7 +718,14 @@ export class TopicService {
         trend_score: encNumber(total),
         account_fit_score: encNumber(gateUsability),
         risk_score: null,
-        priority: encSelect(total >= 8 ? '高' : total >= 6 ? '中' : '低'),
+        // priority 必须由**档位**决定，不能由分数阈值决定（2026-12-10 实测）。
+        // 旧写法 `total >= 8 ? '高' : total >= 6 ? '中' : '低'` 有两个问题：
+        //   ① 选题库只收 >=7 的题（minScore），「低」这一支永远走不到；
+        //   ② 「高价值」档的分值区间是 7.6~8.9，其中 >=8 占 76% ——
+        //      用 8 当阈值等于「高价值档里 3/4 都算高优先级」，实测库里 34/34 全是「高」。
+        //      档位字段彻底失去区分度，人看列表时没有任何优先级线索。
+        // 改成按档位映射，与「突破/高价值/有意思/低价值」的语义一一对应。
+        priority: encSelect(PRIORITY_BY_TIER[merged.tier] || '中'),
         decision: encSelect('待决策'),   // AI 只建议，人工确认
         status: encSelect('待拍板'),
         created_at: encDatetime(new Date()),
@@ -594,7 +737,9 @@ export class TopicService {
         try { await update('trends', trend._record_id, { trend_status: encSelect('已分析') }); } catch { /* 忽略 */ }
         created++;
       }
+      // 同一轮内也要登记，否则本批次里重复出现的同一 trend 会被建两条
       existingTitles.add(topicTitle);
+      if (trendKey) existingTrendIds.add(trendKey);
       // 必须把 tierLabel / sourceTier 一起带出去：CLI 要打印「T2 【高价值】8.61」，
       // 少了这两个字段进库那几条就只剩一个裸分数，看不出为什么进/为什么被拦。
       // 早先只在 skipped 分支赋了值，进库的不带 —— 同一份结果对象字段不一致，
@@ -874,10 +1019,13 @@ export class TopicService {
     const lane = [
       style ? `账号定位：${style.brand_positioning || '（未设置）'}` : '',
       style ? `目标人群：${style.target_audience || '（未设置）'}` : '',
-      // 负面清单：旧流程没有这一项，AI 不知道什么该拒，只能硬套。
-      // compliance_rules 是文本字段，暂时承载「不做题材」清单，
-      // 没有单独字段时这是最小的落点（不新加 schema，升级表结构成本更高）。
-      style && style.compliance_rules ? `不做题材：${style.compliance_rules}` : '',
+      // ⚠️ compliance_rules 装的是**话术红线**（不承诺收益、不用「稳赚」、不伪造数据），
+      //    不是**题材禁区**。早先的注释把它当成「不做题材清单」喂给这一层，
+      //    结果 AI 手上根本没有题材禁区，只能自己判断「赛道相关」——
+      //    而它找角度的能力太强，时政/刑事案件全被判 true（2026-12-10 实测）。
+      //    题材禁区已挪到 topic-rules.mjs 的确定性闸门（在调用本函数之前就拦掉），
+      //    这里只保留话术红线，让 AI 知道「就算做，也不能这么写」。
+      style && style.compliance_rules ? `写作红线（不是题材禁区，题材已另行校验）：${style.compliance_rules}` : '',
     ].filter(Boolean).join('\n');
 
     const user = [

@@ -330,7 +330,11 @@ export default {
       const time = (c.text.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/) || [''])[0];
       return {
         status: /定时发布/.test(c.text) ? '定时' : /审核/.test(c.text) ? '审核中' : '已发布',
-        id, // 笔记 ID，用于写回「作品 ID」字段（早先漏了，platform_post_id 恒 null）
+        // ⚠️ 必须是 c.id，不能写成裸 id。
+        //    `id` 是上面 evaluate 里**浏览器上下文**的局部变量，Node 这边根本不存在 →
+        //    一执行就 ReferenceError: id is not defined，整个 collect 被 catch 兜住，
+        //    飞书永远是「没取到链接」。实测（2026-12-10）小红书回读就死在这一行。
+        id: c.id,
         url: `https://www.xiaohongshu.com/explore/${c.id}`,
         time,
       };

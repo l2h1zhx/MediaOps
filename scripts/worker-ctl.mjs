@@ -32,6 +32,17 @@ const C = {
 const ARGV = process.argv.slice(2);
 const cmd = ARGV[0] || 'status';
 
+/** 毫秒 → 人话（状态行里说「心跳 3 分钟前」比「180000ms」有用） */
+function fmtSec(ms) {
+  const n = Number(ms);
+  if (!isFinite(n) || n < 0) return '未知';
+  const s = Math.round(n / 1000);
+  if (s < 90) return `${s} 秒`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m} 分钟`;
+  return `${Math.round(m / 60)} 小时`;
+}
+
 const db = openDb(path.join(ROOT, 'local', 'queue.db'));
 const q = new Queue(db);
 
@@ -40,6 +51,25 @@ try {
     case 'status':
       status();
       break;
+    case 'alive': {
+      // 给外部 watchdog 用的机器可读探测（退出码 0=活，1=死）。
+      //
+      // 为什么需要这个：健康检查本身跑在 worker 里，worker 死了它就跟着停，
+      // **自己查不出自己死了**。这次停摆 16 小时就是这么来的 ——
+      // 日志里 800 行错误没人看，因为「看日志的也是它自己」。
+      // 唯一能发现「worker 死了」的东西必须在 worker 外面，
+      // 所以这里提供一个只读探测：谁都能调（cron / launchd / 监控脚本），
+      // 判据统一走 lockStatus，不各自实现一套。
+      const st = lockStatus(path.join(ROOT, 'local', 'worker.lock'));
+      if (st.locked) {
+        console.log(`alive pid=${st.pid} heartbeat=${st.heartbeatAt || 'n/a'}`);
+        process.exitCode = 0;
+      } else {
+        console.log(`dead${st.zombie ? ` zombie=true pid=${st.pid}` : ''}`);
+        process.exitCode = 1;
+      }
+      break;
+    }
     case 'dead':
       dead();
       break;
@@ -74,8 +104,24 @@ function status() {
 
   console.log(`\n${C.b('== Worker 状态 ==')}\n`);
 
+  // 三态之外再加一个「僵尸锁」态。
+  // 2026-12-11 事故：只显示「运行中」骗了 16 小时 —— 锁里 PID 被系统复用，
+  // 号一直在，但 worker 早停了。现在把「号在但心跳停」单独报出来，
+  // 并直接给出处置命令，不用人再去猜。
   if (lock.locked) {
-    console.log(`${C.g('●')} 运行中  PID ${lock.pid}  启动于 ${lock.startedAt || '未知'}`);
+    // 心跳来源为 none(legacy) 说明这是旧版代码写的锁（没 heartbeatAt 字段），
+    // 此时只能靠 PID 判断，僵尸锁识别能力还没生效 —— 说清楚，别让人误以为已经安全了。
+    const legacy = String(lock.heartbeatSource || '').startsWith('none');
+    const ageTxt = legacy
+      ? '心跳未启用（旧版锁，重启后生效）'
+      : (lock.heartbeatAgeMs >= 0 ? `心跳 ${fmtSec(lock.heartbeatAgeMs)}前` : '心跳未知');
+    console.log(`${C.g('●')} 运行中  PID ${lock.pid}  ${ageTxt}  启动于 ${lock.startedAt || '未知'}`);
+  } else if (lock.zombie) {
+    console.log(`${C.r('✗')} 僵尸锁  PID ${lock.pid} 的号仍被占用，但心跳已停 ${fmtSec(lock.heartbeatAgeMs)}`);
+    console.log(`  ${C.y('说明：原 worker 已被强杀、PID 被系统复用，不是真在运行。')}`);
+    console.log(`  ${C.y('处置：npm run daemon:install（新 worker 会自动接管僵尸锁，无需手删文件）')}`);
+  } else if (lock.corrupt) {
+    console.log(`${C.y('○')} 未运行（锁文件损坏，下次启动会自动覆盖）`);
   } else if (lock.stale) {
     console.log(`${C.y('○')} 未运行（发现陈旧锁 PID ${lock.pid}，下次启动会自动覆盖）`);
   } else {

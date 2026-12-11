@@ -76,6 +76,27 @@ if (process.platform !== 'darwin' && cmd !== 'print') {
 
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
+/**
+ * 为什么是 KeepAlive=true 而不是 <dict><key>SuccessfulExit</key><false/></dict>
+ * ————————————————————————————————————————————————
+ * 2026-12-10 19:28 → 12-11 11:41，worker 停了 **16 小时**，造成这次停摆的是两个缺陷叠加：
+ *
+ * ① 直接原因：`SuccessfulExit: false` 的含义是「**只有非正常退出才重启**」。
+ *    worker 收到 SIGTERM 会走优雅退出：cleanup() → process.exit(0)，
+ *    **退出码 0 = 正常退出** → launchd 判定「它自己正常结束了，不用管」→ 不再拉起。
+ *    一次关机/注销的 SIGTERM，就足以让它永久躺平。
+ *
+ * ② 掩盖原因：即使 launchd 想重启，`local/worker.lock` 里残留的 PID 会被系统复用，
+ *    `process.kill(pid, 0)` 一直返回成功 → 判定「已有 Worker 在运行」→ 启动失败。
+ *    err 日志里 800+ 行全是这句，持续 16 小时没人发现。
+ *
+ * 两个都得修，只修一个症状会变形：
+ *   只修 ① → 「重启，但每次都因僵尸锁起不来」（err 日志继续刷）
+ *   只修 ② → 「能起来，但死了还是没人叫」（依然是停 16 小时）
+ *
+ * KeepAlive=true 会不会导致「代码有 bug 一直崩、无限重启打爆日志」？
+ * 由 ThrottleInterval=30 兜住：最快 30 秒一次。而「服务停了没人知道」的代价远大于「日志多一点」。
+ */
 const plistXml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -96,11 +117,9 @@ const plistXml = `<?xml version="1.0" encoding="UTF-8"?>
   <key>RunAtLoad</key>
   <true/>
 
+  <!-- KeepAlive=true 取代原来的 SuccessfulExit:false。原因见下方 KEEPALIVE_NOTE 注释 -->
   <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
+  <true/>
 
   <key>ThrottleInterval</key>
   <integer>30</integer>

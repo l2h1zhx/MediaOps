@@ -64,18 +64,24 @@ export function overlayCoverSvg(o) {
 /**
  * 一张图走完全流程：底图 + 叠字 → SVG 落盘 → 自检。
  *
- * @param {object} o { imageFile, outSvg, w, h, title, structure, kicker, sub, before, after, accent, foot }
- * @returns {{svgPath:string,w:number,h:number,structure:string,lines:string[],size:number,issues:string[]}}
+ * @param {object} o { imageFile, outSvg, w, h, title, structure, kicker, sub, before, after, accent, foot, theme, zoneTop, zoneBot, scrim }
+ * @returns {{svgPath:string,w:number,h:number,structure:string,lines:string[],size:number,theme:string,issues:string[]}}
  */
 export function renderOverlayCover(o) {
   var r = overlayCover({
     w: o.w, h: o.h,
-    image: fileToDataUrl(o.imageFile),
+    // 不传底图 = 纯色大字卡（抖音 9:16 生图失败后的正路，见 overlay-templates.mjs）
+    image: o.imageFile ? fileToDataUrl(o.imageFile) : null,
+    bgColor: o.bgColor || '',
     title: o.title,
     structure: o.structure,
     kicker: o.kicker, sub: o.sub,
     before: o.before, after: o.after,
-    accent: o.accent, foot: o.foot,
+    accent: o.accent || undefined, foot: o.foot,
+    // 配色与可用区：由 scripts/overlay.mjs 分析底图后传入；不传 = 旧行为
+    theme: o.theme,
+    zoneTop: o.zoneTop, zoneBot: o.zoneBot,
+    scrim: o.scrim,
   });
   fs.mkdirSync(path.dirname(o.outSvg), { recursive: true });
   fs.writeFileSync(o.outSvg, r.svg, 'utf8');
@@ -88,12 +94,14 @@ export function renderOverlayCover(o) {
     titleSize: r.size,
     lines: r.lines,
     textBottom: r.textBottom,
+    theme: r.theme,
+    zoneTop: o.zoneTop, zoneBot: o.zoneBot,
   });
 
   return {
     svgPath: o.outSvg, w: o.w, h: o.h,
     structure: r.structure, lines: r.lines, size: r.size,
-    textBottom: r.textBottom, truncated: r.truncated,
+    textBottom: r.textBottom, truncated: r.truncated, theme: r.theme,
     issues: issues,
   };
 }

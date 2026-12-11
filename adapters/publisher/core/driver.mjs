@@ -104,6 +104,22 @@ export async function send(tabId, method, params) {
   return (await load()).cdp.send(tabId, method, params);
 }
 
+/**
+ * 订阅 CDP 事件。返回取消函数。
+ *
+ * 加这个是为了「拦截页面自身的接口响应」这条采集路线（2026-12-10）：
+ * 小红书接口要 X-S-Common 动态签名，自己 fetch 会被拒，只能让页面自己请求、
+ * 我们旁听它的响应体。旁听就需要 Network.requestWillBeSent / responseReceived。
+ *
+ * 只有 native 有这套事件分发（cdp.mjs 的 onEvent）。
+ * 其它模式返回空取消函数，调用方应自行判断是否能用 —— 不要静默假装订阅成功，
+ * 否则会变成「等了 20 秒没事件，报采集失败」，把环境问题伪装成平台问题。
+ */
+export async function onEvent(tabId, fn) {
+  if (mode === 'native') { const m = await native(); return m.cdp.onEvent(tabId, fn); }
+  throw new Error(`当前驱动模式（${mode}）不支持 CDP 事件订阅，无法拦截接口响应`);
+}
+
 // 认领已开着的页面（hub submit 用）；插件开发桥不支持
 export async function adoptTabs(re) {
   if (mode === 'native') {

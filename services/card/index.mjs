@@ -9,6 +9,9 @@ import { wrapText, esc } from './text.mjs';
 
 export var SIZES = {
   xhs: { w: 1080, h: 1440, name: '小红书 3:4' },
+  // 抖音图文封面：9:16 必须与 services/image-service/sizes.mjs 的 douyin target 一致，
+  // 否则同一份内容在「叠字」和「纯文字卡」两条路线上会出两种尺寸，发布时比例对不上。
+  douyin: { w: 1008, h: 1792, name: '抖音图文 9:16' },
   bilibili: { w: 1920, h: 1080, name: 'B站 16:9' },
   square: { w: 1080, h: 1080, name: '方图 1:1' },
   cover4x3: { w: 1440, h: 1080, name: '横封面 4:3（B站/抖音横/视频号分享卡）' },

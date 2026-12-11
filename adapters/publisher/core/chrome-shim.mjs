@@ -57,11 +57,29 @@ const version = () => fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: A
 });
 
 // 启动专用 Chrome（已经在跑就直接用）。foreground=true 时把窗口带到前台（登录用）
+//
+// 为什么要带这些兜底参数（2026-12-10 排查「作品管理页 bodyLen 0」时定位）：
+//   在受限环境里（无 GUI 会话 / 沙箱内 / 部分公司的 MDM 策略下）Chrome 拉不起来，
+//   表现不是「启动失败」，而是**启动后立刻崩**：
+//     aperitif: Failed to initialize sandbox
+//     FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:385
+//       GPU process isn't usable. Goodbye.
+//     termination: SIGTRAP (Trace/BPT trap: 5)
+//   Chrome 主进程启动时会探测 GPU，探测不到就直接 Goodbye 退出 ——
+//   于是 CDP 端口能连上、但一打开页面就 ECONNRESET，回读于是报「作品管理页没加载出来」。
+//   这不是页面问题，是浏览器自身没活下来。
+//
+//   所以带三个兜底：
+//     --no-sandbox        容器/受限会话里 Chrome 无法建自己的沙箱，必须绕过
+//     --disable-gpu       不探测 GPU，直接用软件渲染（回读只需 DOM，不需要 GPU）
+//     --disable-dev-shm-usage  容器里 /dev/shm 往往过小，默认值会让渲染进程 OOM
+//   在普通桌面环境下这三项只是让 Chrome 少用硬件加速，不影响登录态与页面渲染结果。
 async function launchChrome({ foreground = false } = {}) {
   try { await version(); } catch {
     fs.mkdirSync(PROFILE, { recursive: true });
     const args = [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check',
-      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1500,1000'];
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1500,1000',
+      '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'];
     const proc = spawn(BIN, args, { detached: true, stdio: 'ignore' });
     let launchError;
     proc.on('error', e => { launchError = e; });

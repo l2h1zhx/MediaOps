@@ -36,7 +36,7 @@
 import { list, update, encSelect, encNumber, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createTopicService } from './index.mjs';
 import {
-  mergeCalls, tierLabel, positionFromFacts, reconcileTier, SCORE_CALLS,
+  mergeCalls, tierLabel, positionFromFacts, reconcileTier, SCORE_CALLS, PRIORITY_BY_TIER,
 } from './score-spec.mjs';
 
 /** 解析 topic_angle，拿旧分与旧档位 */
@@ -173,7 +173,13 @@ export async function rescoreTopics(opts = {}) {
         trend_score: encNumber(merged.score),
         account_fit_score: encNumber(scores['账号匹配'] || 0),
         risk_score: encNumber(scores['合规风险'] || 0),
-        priority: encSelect(merged.score >= 8.2 ? '高' : merged.score >= 7.0 ? '中' : '低'),
+        // ⚠️ 2026-12-11 修：这里原来写的是 `merged.score >= 8.2 ? '高' : >=7.0 ? '中' : '低'`，
+        //    和 score-spec.PRIORITY_BY_TIER（按档位映射）是**两套口径**，同一列会互相覆盖。
+        //    更要紧的是：8.2 这个切点只是当初随手定的，而 high 档区间是 7.6~8.9 ——
+        //    7.6~8.19 会被判「中」，8.2~8.9 判「高」，同属 high 档的选题被切成两半，
+        //    看起来有区分，其实是按一条虚构的线切的，不是按「档位」这个真实判断切的。
+        //    现在统一走 PRIORITY_BY_TIER，priority 的含义变成「这条属于哪一档」。
+        priority: encSelect(PRIORITY_BY_TIER[merged.tier] || '中'),
       });
       out.written += 1;
     } catch (e) {

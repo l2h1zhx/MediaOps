@@ -55,6 +55,37 @@ export var MASK = {
   result: [[0, 0.18], [0.40, 0.20], [0.60, 0.34], [1, 0.52]],
 };
 
+/**
+ * 亮底深字用的遮罩：**用白色提亮**，而不是把黑色遮罩继续加重。
+ *
+ * 为什么必须两套（2026-12-09 实测，这是连续改 4 轮封面的根因）：
+ *   小红书那张底图整张是柔光浅木色桌面，quiet_zone 实测所有横带 mean 178~198。
+ *   白字压在哪里都糊，把黑遮罩加重到能读清时，整张图已经灰成一片。
+ *   我一直在这个方向上调参数，但问题不在排版 —— 在**配色选错**。
+ *   亮底就该用深字。guizang 的 image-overlay.md 和 baoyu-skills 的封面系统
+ *   都是「亮底深字 / 暗底亮字」明确二选一，从不靠压暗全图去救白字。
+ *
+ * 强度刻意比黑色版低一档：白遮罩加过头会让浅木桌面失去质感，变成一片死白。
+ */
+export var MASK_LIGHT = {
+  statement: [[0, 0.30], [0.30, 0.10], [0.62, 0.12], [1, 0.26]],
+  contrast: [[0, 0.40], [0.34, 0.16], [0.56, 0.14], [1, 0.34]],
+  list: [[0, 0.34], [0.40, 0.12], [0.76, 0.14], [1, 0.30]],
+  result: [[0, 0.08], [0.40, 0.08], [0.60, 0.18], [1, 0.36]],
+};
+
+/**
+ * 两套配色方案。
+ *
+ * 亮底深字用近黑而非纯黑 —— 纯黑压在白墙上有明显齿边（次像素渲染后边缘发彩），
+ * 深灰(#14181A)清爽得多；强调色也要跟着换一档更深的，
+ * 否则亮绿 #7CE0B0 压在浅木色上几乎看不出是色块。
+ */
+export var THEME = {
+  dark: { fg: '#FFFFFF', subFg: '#FFFFFF', subOpacity: 0.92, accent: '#7CE0B0', pillFg: '#0B0F0D', mask: MASK },
+  light: { fg: '#14181A', subFg: '#20262A', subOpacity: 0.80, accent: '#1F8A5B', pillFg: '#FFFFFF', mask: MASK_LIGHT },
+};
+
 /** 小标签/角标的位置与字号（画高比例） */
 export var LABEL = {
   size: 0.028,
@@ -214,10 +245,18 @@ export function auditCover(o) {
   }
 
   var lines = Array.isArray(o.lines) ? o.lines : [];
-  if (lines.length > SPEC.maxTitleLines) {
-    // 超过理想的两行不算致命：长标题的取舍是「多一行」而不是「断掉意思」。
+  // 行数上限按画幅算，不能写死 2。
+  //
+  // 9:16 比 3:4 窄得多：同一字号每行少放 2~3 个字，正常长度的标题必然多一行。
+  // 拿「3:4 的理想值 2 行」去衡鼔 9:16，每次都会报「建议拆副标题」——
+  // 报得多了就变成噪音，真正该看的告警被淹掉。与 fitTitle 用同一个公式。
+  var maxLinesIdeal = (o.w && o.h && o.w / o.h < 0.66)
+    ? SPEC.maxTitleLines + 1
+    : SPEC.maxTitleLines;
+  if (lines.length > maxLinesIdeal) {
+    // 超过理想行数不算致命：长标题的取舍是「多一行」而不是「断掉意思」。
     // 但必须报出来 —— 三行以上说明这标题本身该拆成主标题 + 副标题了。
-    out.push('主标题 ' + lines.length + ' 行（理想 ' + SPEC.maxTitleLines + ' 行）：建议把后半句拆到 --sub');
+    out.push('主标题 ' + lines.length + ' 行（理想 ' + maxLinesIdeal + ' 行）：建议把后半句拆到 --sub');
   }
 
   if (o.titleSize) {
@@ -248,5 +287,77 @@ export function auditCover(o) {
     }
   }
 
+  // 断词检查：这一条是 2026-12-09 的教训。
+  //
+  // 上面所有检查都通过了（字数合规、两行、字高 8.7%、没越安全线），
+  // 出图却是「用 AI 从零开 ｜ 发手机 APP」——「开发」被拦腰砍断。
+  // 说明按像素预算做的自检**根本发现不了断词**，它只看长度不看边界。
+  //
+  // 参考 guizang-social-card-skill：它的 validate 脚本是把页面真渲染出来量 DOM，
+  // 而不是静态算预算。我们这里退一步能做到的：用同一套分词把「词」列出来，
+  // 逐行检查有没有词被切断。这是纯文本检查，零依赖，且能抓住真实事故。
+  if (lines.length) {
+    var broken = findBrokenWords(title, lines);
+    if (broken.length) {
+      out.push('折行切断了词：' + broken.join('、') + '（排版上词不能跨行断开）');
+    }
+  }
+
+  // 文字块是否真的落在分析出的留白区里。
+  //
+  // 为什么查这个：quiet_zone 给出的是「底图上哪一段干净」，但标题块的高度是
+  // 排版算出来的，两者可能对不上 —— 留白区 352px 高，文字块 480px 高，
+  // 只能溢出到主体上。这种事必须报出来，否则又是「自检通过但图不对」。
+  if (o.zoneTop != null && o.zoneBot != null && o.textBottom) {
+    var zh = o.zoneBot - o.zoneTop;
+    var overflow = o.textBottom - o.zoneBot;
+    if (overflow > h * 0.02) {
+      out.push('文字超出底图留白区 ' + Math.round(overflow) + 'px（留白区仅 ' +
+        Math.round(zh) + 'px 高）：字会压到画面主体上');
+    }
+  }
+
   return out;
+}
+
+/** 找出被折行切断的词，返回词列表（空数组 = 没有断词） */
+function findBrokenWords(title, lines) {
+  var seg = null;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      seg = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+    }
+  } catch (e) { seg = null; }
+  if (!seg) return [];
+
+  // 原词表（只取词，标点跳过；与 text.mjs 的 toUnits 口径一致）
+  var words = [];
+  for (var s of seg.segment(String(title))) {
+    if (s.isWordLike && s.segment.length >= 2) words.push(s.segment);
+  }
+  if (!words.length) return [];
+
+  var broken = [];
+  for (var i = 0; i < words.length; i++) {
+    var w = words[i];
+    // 若这个词在原文里出现，但**任何一行都不完整包含它**，且它横跨了两行的接缝 → 断了
+    var inSomeLine = false;
+    for (var j = 0; j < lines.length; j++) {
+      if (String(lines[j]).indexOf(w) >= 0) { inSomeLine = true; break; }
+    }
+    if (inSomeLine) continue;
+    // 未在任何一行完整出现 → 检查是否被行接缝切开
+    for (var k = 0; k < lines.length - 1; k++) {
+      var a = String(lines[k]).replace(/\s+$/, '');
+      var b = String(lines[k + 1]).replace(/^\s+/, '');
+      for (var cut = 1; cut < w.length; cut++) {
+        if (a.endsWith(w.slice(0, cut)) && b.startsWith(w.slice(cut))) {
+          broken.push(w);
+          k = lines.length;
+          break;
+        }
+      }
+    }
+  }
+  return broken;
 }

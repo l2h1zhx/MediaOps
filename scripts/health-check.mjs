@@ -19,6 +19,7 @@ import { list, loadConfig } from '../adapters/feishu/records.mjs';
 import { TABLE_KEYS, TABLES } from '../adapters/feishu/schema.mjs';
 import { openDb } from '../worker/queue/db.mjs';
 import { Queue } from '../worker/queue/queue.mjs';
+import { lockStatus } from '../worker/runtime/lock.mjs';
 
 const QUIET = process.argv.includes('--quiet');
 const C = {
@@ -39,7 +40,7 @@ async function main() {
   if (!QUIET) console.log(`\n${C.b('== MediaOps 自检 ==')}\n`);
 
   // 1. 授权
-  if (!QUIET) console.log(C.b('[1/4] 飞书授权'));
+  if (!QUIET) console.log(C.b('[1/5] 飞书授权'));
   try {
     const a = await authStatus();
     if (!a.available) {
@@ -65,7 +66,7 @@ async function main() {
   }
 
   // 2. 配置
-  if (!QUIET) console.log(`\n${C.b('[2/4] 配置文件')}`);
+  if (!QUIET) console.log(`\n${C.b('[2/5] 配置文件')}`);
   let cfg = null;
   try {
     cfg = loadConfig();
@@ -90,7 +91,7 @@ async function main() {
   }
 
   // 3. 表可读 + 记录数
-  if (!QUIET) console.log(`\n${C.b('[3/4] 数据表连通性')}`);
+  if (!QUIET) console.log(`\n${C.b('[3/5] 数据表连通性')}`);
   if (cfg?.feishu?.base_app_token) {
     for (const key of TABLE_KEYS) {
       if (!cfg.feishu.tables?.[key]) continue;
@@ -108,7 +109,7 @@ async function main() {
   }
 
   // 4. 队列
-  if (!QUIET) console.log(`\n${C.b('[4/4] 本地队列')}`);
+  if (!QUIET) console.log(`\n${C.b('[4/5] 本地队列')}`);
   const dbFile = path.join(ROOT, 'local', 'queue.db');
   try {
     const db = openDb(dbFile);
@@ -136,6 +137,37 @@ async function main() {
     db.close();
   } catch (e) {
     warn(`读队列失败：${e.message}`);
+  }
+
+  // 5. Worker 进程是否真在跑
+  //
+  // 2026-12-11 事故：worker 停了 16 小时，而 `npm run health` 全程报「通过」——
+  // 因为它只查「表能不能读、队列有几条」，**从不查那个该干活的进程还在不在**。
+  // 队列里有 done 3716 条、授权有效、10 张表全绿，看着一切正常，
+  // 实际上没有任何东西在消费队列。
+  //
+  // 所以这一项必须查，而且必须查**心跳**而不是只查 PID
+  //（PID 会被系统复用，见 worker/runtime/lock.mjs 文件头）。
+  if (!QUIET) console.log(`\n${C.b('[5/5] Worker 进程')}`);
+  try {
+    const st = lockStatus(path.join(ROOT, 'local', 'worker.lock'));
+    if (st.locked) {
+      const age = st.heartbeatAgeMs >= 0 ? `心跳 ${Math.round(st.heartbeatAgeMs / 1000)} 秒前` : '心跳未启用';
+      const legacy = String(st.heartbeatSource || '').startsWith('none');
+      ok(`运行中 PID ${st.pid}（${age}）`);
+      if (legacy) {
+        // 旧代码写的锁没有 heartbeatAt，此时僵尸锁识别能力没生效 —— 必须说清
+        warn('这个锁是旧版代码写的（无心跳字段），僵尸锁识别还没生效，建议重启一次 Worker');
+      }
+    } else if (st.zombie) {
+      bad(`僵尸锁：PID ${st.pid} 的号仍被占用但心跳已停 → npm run watchdog 会自动接管`);
+      failed++;
+    } else {
+      bad('Worker 没在运行 → 队列不会有人消费，采集/选题/发布全停。处置：npm run watchdog:install（装看门狗，停了自己拉起来）');
+      failed++;
+    }
+  } catch (e) {
+    warn(`查 Worker 状态失败：${e.message}`);
   }
 
   // 结论

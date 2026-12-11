@@ -68,7 +68,13 @@ async function main() {
   });
 
   // 1. 单实例锁
-  lock = acquireLock(LOCK_FILE);
+  // 心跳过期阈值：默认 120 秒。AI 任务单条可跑 60 秒，主循环会被阻塞，
+  // 阈值必须大于「最长的单任务耗时」，否则健康 worker 会被自己人当僵尸接管。
+  // 允许用配置覆盖（config.worker.heartbeat_stale_seconds），默认不配。
+  lock = acquireLock(LOCK_FILE, {
+    heartbeatStaleMs: (Number(wcfg.heartbeat_stale_seconds) || 0) * 1000 || undefined,
+    warn: (m) => logger.warn(m),
+  });
   logger.info('已获取运行锁', { pid: lock.pid });
 
   // 2. 飞书授权
@@ -135,6 +141,21 @@ async function main() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
   // 6. 主循环
+  //
+  // 心跳必须**独立于主循环**：`consumer.drain()` 里跑一条 AI 任务要 30~60 秒，
+  // 这期间主循环整个被阻塞，如果把心跳写在循环体里，它就跟着停 60 秒 ——
+  // 而阈值是 120 秒，一个稍长的任务就能让锁「看起来死了」，被别的 worker 抢走。
+  // 用单独定时器（每 5 秒）就与任务耗时彻底解耦。
+  const heartbeatTimer = setInterval(() => {
+    const ok = lock.heartbeat();
+    if (!ok) {
+      // 锁已不属于自己（被别人接管）：继续跑就会双写，必须立刻停
+      logger.error('心跳失败：运行锁已被其他进程接管，本进程立即退出以免双写');
+      stopping = true;
+    }
+  }, 5000);
+  heartbeatTimer.unref();   // 不让定时器单独撑住进程，退出时自动清掉
+
   running = true;
   while (running && !stopping) {
     const t0 = Date.now();
@@ -153,6 +174,7 @@ async function main() {
     const wait = Math.max(500, TICK * 1000 - elapsed);
     await sleep(wait);
   }
+  clearInterval(heartbeatTimer);
 
   if (ONCE) {
     const stats = queue.stats();

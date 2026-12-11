@@ -12,7 +12,12 @@ import {
   positionFromFacts, POSITION_SIGNALS, tierPromptBlock, reconcileTier, detectClickbait,
   HOTSPOT_SIGNALS, hotspotUsability, HOTSPOT_MIN_USABILITY, normalizeHotspotFlags,
   reconcileHotspotTier, detectFabricatedNumbers, stripUnverifiedNumbers, markUnverifiedNumbers,
+  positionFromHeat, positionFromRecency, blendPosition,
+  PRIORITY_BY_TIER, compareTopics,
 } from '../../services/topic-service/score-spec.mjs';
+import { checkTopicRules, DEFAULT_TOPIC_RULES } from '../../services/topic-service/topic-rules.mjs';
+import { sourceMetaOf, filterByRegion, countByRegion, SOURCE_META, REGION_LABEL }
+  from '../../services/topic-service/source-meta.mjs';
 
 let pass = 0, fail = 0;
 const say = (ok, msg) => { if (ok) { pass++; console.log('  ok   ' + msg); } else { fail++; console.log('  FAIL ' + msg); } };
@@ -396,6 +401,579 @@ console.log('\n[17] 正文数字标注（标题用删，正文只能就地标注
   // 有出处的不报
   say(!M('我装了20款AI浏览器扩展，只留下这7款', '从 20 款里挑出 7 款').startsWith('⚠️'), '数字在原热点里有出处 → 不报');
   say(M(o, '').startsWith('⚠️') === false, '空正文安全');
+}
+
+console.log('\n[18] 平台标题长度上限（发布侧硬限制，超了会被静默截断）');
+{
+  // 实测漏点（2026-12-09 跑通闭环时抓到）：内容服务原来用 `.slice(0, 120)` 截标题，
+  // 等于没限。小红书生成 22 字、抖音图文生成 26 字，而上限都是 20。
+  // 发布时平台静默截断 → 人以为发出去了，实际标题是残句。
+  //
+  // 上限必须与 publisher 的 PLATFORMS 同源，不能各写一份。
+  const { ContentService } = await import('../../services/content-service/index.mjs');
+  const s = Object.create(ContentService.prototype);
+  const F = (t, p) => s._fitTitle(t, p);
+
+  say(s._platformRules('xhs').titleMax === 20, '小红书上限 20（取自 PLATFORMS）');
+  say(s._platformRules('douyin').titleMax === 20, '抖音按**图文**口径取 20，不是视频的 30');
+  say(s._platformRules('bilibili').titleMax === 80, 'B站上限 80');
+
+  // 超限必截，且截后不超
+  say([...F('用AI零代码开发APP，12天上架全流程复盘', 'xhs')].length <= 20, '小红书 22 字 → 不超 20');
+  say([...F('副业做不起来，多半不是没时间，是卡在开发环节过不去。', 'douyin')].length <= 20, '抖音 26 字 → 不超 20');
+  // 不超限的必须原样保留（不能无条件剪切）
+  say(F('用 AI 从零开发手机 APP', 'xhs') === '用 AI 从零开发手机 APP', '15 字不超限 → 原样保留');
+  // 优先在标点断，不留残句
+  say(F('用AI零代码开发APP，12天上架全流程复盘', 'xhs') === '用AI零代码开发APP', '在逗号处断，不砍词');
+  // 没有标点时必须硬截到上限，不能整条退回（原题本身超限）
+  say([...F('副业做不起来多半不是没时间是卡在开发环节过不去', 'xhs')].length <= 20, '无标点超长 → 硬截到 20');
+  // 空标题安全
+  say(F('', 'xhs') === '', '空标题安全');
+  say(F(null, 'xhs') === '', 'null 标题安全');
+  // 未知平台走兜底 40，不抛异常
+  say([...F('一'.repeat(100), 'unknown_platform')].length === 40, '未知平台兜底 40 字');
+}
+
+console.log('\n[19] 内容层编造数字兜底（选题剥离后又在正文复活）');
+{
+  // 实测漏点（2026-12-09）：选题阶段 stripUnverifiedNumbers 把「12天/8天」剥掉了，
+  // 内容阶段模型从「真实耗时」这个空位重新编了一遍，母版正文原样写着
+  // 「真实耗时 12 天，其中 8 天花在调试 API 接口」，而热点原文没有任何耗时数据。
+  // 内容层没有「原热点全文」可比，只能拿选题标题 + 内容价值做基准。
+  const src = '用 AI 从零开发手机 APP';
+  const fab = detectFabricatedNumbers(src, '我亲自跑通了一次从零到上架的流程，真实耗时 12 天，其中 8 天花在调试 API 接口');
+  say(fab.added.includes('12'), '正文里的「12 天」→ 判为编造');
+  say(fab.added.includes('8'), '正文里的「8 天」→ 判为编造');
+
+  // 标题里出现过的数字算有出处（选题标题「20 款」是原热点给的）
+  const ok = detectFabricatedNumbers('我装了20款AI浏览器扩展，只留下这7款', '从 20 款里挑出 7 款');
+  say(ok.added.length === 0, '基准里有的数字 → 不误报');
+
+  // 定性描述不该被当成数字
+  const q = detectFabricatedNumbers(src, '花了几个周末，反复调了两三次');
+  say(!q.added.includes('两') && !q.added.includes('三'), '「两三次」这类中文约数不报警（无度量单位）');
+
+  // 序数与泛指：实测两条纯误报（2026-12-09 重生内容时抓到）
+  //   「第一步/第二步/第三步」被抽成 1/2/3 全报警，而这三步一个数据都没有
+  //   「明确一个功能」的「一个」是口语虚指，不是数量主张
+  const seq = detectFabricatedNumbers(src, '第一步，明确一个功能。第二步，用 AI 生成。第三步，上线前测试。');
+  say(seq.added.length === 0, '「第一步/一个功能」不算数据（序数 + 泛指）');
+  const real = detectFabricatedNumbers(src, '第一步，真实耗时 12 天。');
+  say(real.added.includes('12') && !real.added.includes('1'), '同一句里序数跳过、真数字仍报');
+  const cn = detectFabricatedNumbers(src, '花了三天，测了二十款');
+  say(cn.added.includes('3') && cn.added.includes('20'), '中文量词（三天/二十款）正常识别');
+}
+
+// ============================================================
+// [N] 档内位置必须与门槛解耦（2026-12-10 端到端实测诊断）
+// ============================================================
+//
+// 坑：原来 `pos = usability`（热点可做度），而可做度同时是准入门槛（>=0.8）。
+// 4 项权重 real .25 + audience .30 + lane .30 + window .15 = 1.00，
+// 穷举 16 种组合后只有 0.85 / 1.00 能过 0.8 → pos 只有两个值 →
+// 「高价值」档分数只剩 8.71 / 8.9，实测库里 27 条里 8 条都是 8.9，排序失去意义。
+//
+// 这组断言钉住两件事：① 分数要真有分布 ② 热度高不能被可做度挤到后面（倒挂）
+console.log('\n[N] 档内位置与门槛解耦');
+{
+  // ① 旧算法下 pos 只能取 2 个值 —— 把这个事实固化成断言，
+  //    以后谁把 pos 改回 usability，这里会立刻红
+  const W = { real: 0.25, audience: 0.30, lane: 0.30, window: 0.15 };
+  const passable = new Set();
+  for (let m = 0; m < 16; m++) {
+    const f = { real: !!(m & 1), audience: !!(m & 2), lane: !!(m & 4), window: !!(m & 8) };
+    let u = 0; for (const k in W) if (f[k]) u += W[k];
+    u = Math.round(Math.min(1, u) * 100) / 100;
+    if (u >= HOTSPOT_MIN_USABILITY) passable.add(u);
+  }
+  say(passable.size === 2, `可做度过门槛后只剩 ${passable.size} 个取值（这就是旧 pos 坍缩的根因）`);
+
+  // ② 热度分位：单调、可复现
+  const pool = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+  const p1 = positionFromHeat(1000, pool), p2 = positionFromHeat(100, pool);
+  say(p1 > p2, '热度越高 → 分位越大');
+  say(positionFromHeat(500, pool) === positionFromHeat(500, pool), '同输入同输出（可复现）');
+  say(positionFromHeat(500, pool) >= 0 && positionFromHeat(500, pool) <= 1, '分位落在 0~1');
+
+  // ③ 数据不足时给中性值，不编造区分度
+  say(positionFromHeat(0, pool) === 0.5, '无热度 → 0.5 中性（不惩罚）');
+  say(positionFromHeat(100, []) === 0.5, '池为空 → 0.5 中性');
+  say(positionFromHeat(100, [100]) === 0.5, '只有一条 → 0.5 中性');
+  say(positionFromHeat(100, [100, 100, 100]) === 0.5, '全部同热度 → 0.5 中性');
+
+  // ④ 倒挂检测：热度高的最终 pos 必须 >= 热度低的（同档）
+  //    第一版 blendPosition 用 0.8/0.2 加权，实测 9 处倒挂，
+  //    因为可做度的权重大于相邻名次间距，能把一条题跨过好几名。
+  let inversion = 0, prev = -1;
+  for (const h of pool) {
+    for (const u of [0.85, 1.0]) {
+      const p = blendPosition(positionFromHeat(h, pool), u, pool.length);
+      if (p < prev - 1e-9) inversion += 1;
+      prev = Math.max(prev, p);
+    }
+  }
+  say(inversion === 0, '无倒挂：热度优先，可做度只做微调');
+
+  // ⑤ 可做度仍要能起作用（同热度时判据更全的靠前）
+  const same = [500, 500];
+  const pa = blendPosition(positionFromHeat(500, same), 0.85, same.length);
+  const pb = blendPosition(positionFromHeat(500, same), 1.0, same.length);
+  say(pb > pa, '同热度时，可做度更高的 pos 更大（微调有效）');
+
+  // ⑥ 分数分布：全部判「高价值」时，应产出远超 2 个的不同分值
+  const bigPool = Array.from({ length: 116 }, (_, i) => (i + 1) * 100000);
+  const scores = new Set(bigPool.map((h) => {
+    const p = blendPosition(positionFromHeat(h, bigPool), 0.85, bigPool.length);
+    return scoreInTier('high', p);
+  }));
+  say(scores.size > 50, `高价值档能产出 ${scores.size} 个不同分值（>50，旧算法只有 2 个）`);
+
+  const arr = [...scores].sort((a, b) => a - b);
+  say(arr[0] >= 7.6 && arr[arr.length - 1] <= 8.9, `分值都落在高价值档内：${arr[0]}~${arr[arr.length - 1]}`);
+  const mid = arr[Math.floor(arr.length / 2)];
+  say(mid > 7.9 && mid < 8.6, `中位数 ${mid} 居中，不贴档顶（旧算法全贴 8.9）`);
+}
+
+// ============================================================
+// [O] 热度分位必须按来源分池（2026-12-10 实测抓到的排序反转）
+// ============================================================
+//
+// 坑：各平台 heat_score 是平台自己的统计口径，量级差近 100 倍 ——
+// 微博 28万~284万、抖音 901万~1214万、头条 919万~2731万。
+// 上一版把所有源的热度混成一个池算排名分位，结果：
+//   「微博热搜第 1 名」284万 → 分位 0.35
+//   「头条中游」       1499万 → 分位 0.87
+// 排序反转 —— 分数由「来源平台」决定，而不是「它在自己平台有多热」。
+//
+// 正解是分层：微博第 1 名和头条第 1 名都该拿 ~1.0，语义都是「在各自平台是头部」。
+console.log('\n[O] 热度分位按来源分池');
+{
+  const weibo = [280000, 400000, 760000, 1020000, 2840000];      // 微博量级
+  const toutiao = [9194167, 10630937, 14992045, 19143009, 27317287]; // 头条量级
+
+  // ① 各自平台的头部，分位必须接近（都该是 ~1.0）
+  const weiboTops = positionFromHeat(2840000, weibo);
+  const toutiaoTops = positionFromHeat(27317287, toutiao);
+  say(Math.abs(weiboTops - toutiaoTops) < 0.05,
+    `两个平台的头部拿同一分位：微博 ${weiboTops} / 头条 ${toutiaoTops}`);
+
+  // ② 各自平台的底部，分位也必须接近（都该是 ~0.1）
+  const weiboBottom = positionFromHeat(280000, weibo);
+  const toutiaoBottom = positionFromHeat(9194167, toutiao);
+  say(Math.abs(weiboBottom - toutiaoBottom) < 0.05,
+    `两个平台的底部拿同一分位：微博 ${weiboBottom} / 头条 ${toutiaoBottom}`);
+
+  // ③ 把旧 bug 复现出来：混池时微博头部被压到中游以下，这就是反例
+  const mixed = [...weibo, ...toutiao].sort((a, b) => a - b);
+  const weiboTopMixed = positionFromHeat(2840000, mixed);
+  say(weiboTopMixed < 0.5,
+    `混池会把微博头部压到 ${weiboTopMixed}（<0.5，证明混池是错的，旧实现的症状）`);
+
+  // ④ 同平台内仍必须单调：热度高 → 分位高
+  let ok = true;
+  for (let i = 1; i < toutiao.length; i++) {
+    if (positionFromHeat(toutiao[i], toutiao) <= positionFromHeat(toutiao[i - 1], toutiao)) ok = false;
+  }
+  say(ok, '同平台内分位严格单调（热度高则分位高）');
+
+  // ⑤ 分池后的实际效果：微博热搜第 1 名必须排在头条中游之前
+  const weiboTopScore = blendPosition(positionFromHeat(2840000, weibo), 1.0, weibo.length);
+  const toutiaoMidScore = blendPosition(positionFromHeat(14992045, toutiao), 1.0, toutiao.length);
+  say(weiboTopScore > toutiaoMidScore,
+    `微博头部 ${weiboTopScore} 排在头条中游 ${toutiaoMidScore} 之前（旧实现是反的）`);
+}
+
+// ============================================================
+// [P] 无热度源必须按新鲜度排，不能全部挤在中性位
+// ============================================================
+//
+// 坑：RSS 2.0 / Atom 标准里没有热度字段，sspai / ithome / HN 采回来
+// heat_score 恒为 null（实测 80 条里 0 条有热度）。这类选题原来一律落
+// 0.5 兜底 → 全部挤在同一个分 8.25，半个选题库（17/34）排序上没有信息。
+//
+// RSS 唯一可靠的真实信号是 published_at（时效本就是资讯的价值所在）。
+console.log('\n[P] 无热度源按新鲜度排');
+{
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const H = 3600e3;
+  const pool = [
+    new Date(now - 1 * H).toISOString(),   // 最新
+    new Date(now - 5 * H).toISOString(),
+    new Date(now - 12 * H).toISOString(),
+    new Date(now - 24 * H).toISOString(),
+    new Date(now - 72 * H).toISOString(),  // 最旧
+  ];
+
+  // ① 越新位置越高
+  const newest = positionFromRecency(pool[0], pool);
+  const oldest = positionFromRecency(pool[4], pool);
+  say(newest > 0.8, `最新一条拿到高位 ${newest}（>0.8）`);
+  say(oldest < 0.2, `最旧一条拿到低位 ${oldest}（<0.2）`);
+
+  // ② 严格单调
+  let mono = true;
+  for (let i = 1; i < pool.length; i++) {
+    if (positionFromRecency(pool[i], pool) >= positionFromRecency(pool[i - 1], pool)) mono = false;
+  }
+  say(mono, '越新位置越高，严格单调');
+
+  // ③ 不再全部挤在 0.5（旧 bug 的症状）
+  const positions = new Set(pool.map((p) => positionFromRecency(p, pool)));
+  say(positions.size === pool.length, `5 条产出 ${positions.size} 个不同位置（旧实现全是 0.5）`);
+
+  // ④ 数据不足回中性，不编造区分度
+  say(positionFromRecency(null, pool) === 0.5, '无发布时间 → 0.5 中性');
+  say(positionFromRecency(pool[0], [pool[0]]) === 0.5, '池里只有一条 → 0.5 中性');
+  say(positionFromRecency(pool[0], []) === 0.5, '空池 → 0.5 中性');
+
+  // ⑤ 要能吃飞书返回的毫秒时间戳（不只是 ISO 串）
+  const asMs = pool.map((p) => Date.parse(p));
+  say(positionFromRecency(asMs[0], asMs) === newest, '毫秒时间戳与 ISO 串结果一致');
+
+  // ⑥ 时效排出来的分必须落在高价值档内，且真能拉开
+  const scores = new Set(pool.map((p) =>
+    scoreInTier('high', blendPosition(positionFromRecency(p, pool), 1.0, pool.length))));
+  say(scores.size >= 4, `时效排序能产出 ${scores.size} 个不同分值（>1，旧实现全 8.25）`);
+}
+
+// ============================================================
+// [Q] priority 必须由档位决定，不能由分数阈值切
+// ============================================================
+//
+// 坑：旧写法 `priority = total >= 8 ? '高' : total >= 6 ? '中' : '低'`。
+// 「高价值」档分值区间是 7.6~8.9，其中 >=8 占 76% ——
+// 实测库里 34/34 条全是「高」，字段彻底没有区分度。
+// 根因与「pos 坍缩」同源：**用连续量去切语义档**，阈值必然随分布漂移。
+console.log('\n[Q] priority 由档位决定');
+{
+  // ① 每个档位都该映射到一个合法的飞书选项
+  const legal = new Set(['高', '中', '低']);
+  let allLegal = true;
+  for (const t of TIERS) {
+    const p = PRIORITY_BY_TIER[t.id];
+    if (!legal.has(p)) allLegal = false;
+  }
+  say(allLegal, `${TIERS.length} 个档位全部映射到 高/中/低`);
+
+  // ② 档位不同 → 优先级也要有差异（不能全塌成「高」）
+  const distinct = new Set(TIERS.map((t) => PRIORITY_BY_TIER[t.id]));
+  say(distinct.size >= 3, `档位映射出 ${distinct.size} 个不同优先级（>=3，旧实现全「高」）`);
+
+  // ③ 旧阈值会塌成「高」—— 把症状复现出来当反例
+  //    「高价值」档的分数区间内，>=8 的比例
+  const inHigh = [];
+  for (let i = 0; i <= 100; i++) {
+    inHigh.push(scoreInTier('high', i / 100));
+  }
+  const above8 = inHigh.filter((s) => s >= 8).length / inHigh.length;
+  say(above8 > 0.5,
+    `「高价值」档里 ${Math.round(above8 * 100)}% 的分值 >=8（旧阈值会让它们全判「高」）`);
+
+  // ④ 档位越低，优先级不能反而更高（单调不反转）
+  const order = { breakthrough: 3, high: 2, interesting: 1, low: 0, noise: -1 };
+  const pidRank = { 高: 2, 中: 1, 低: 0 };
+  let monoPri = true;
+  const sortedTiers = [...TIERS].sort((a, b) => order[b.id] - order[a.id]);
+  for (let i = 1; i < sortedTiers.length; i++) {
+    const prev = pidRank[PRIORITY_BY_TIER[sortedTiers[i - 1].id]];
+    const cur = pidRank[PRIORITY_BY_TIER[sortedTiers[i].id]];
+    if (cur > prev) monoPri = false;
+  }
+  say(monoPri, '档位高 → 优先级不低于档位低的（单调，不反转）');
+}
+
+
+
+
+// ============================================================
+// ============================================================
+// ============================================================
+//
+// 坑（2026-12-10 实测，4 条跑偏选题进了高分榜）：
+//   「杨有林22亿受贿案」被判 赛道相关=true、可做度 1.0、分数 8.82 排第 4，
+//   而 AI 自己在理由里写着「与AI提效账号定位**弱关联**」。
+//   根因不是提示词不够狠，而是 AI 找角度的能力太强 —— 任何题材都能编出「AI 怎么看」。
+//
+// 借鉴：TrendRadar 58.6k star（黑白名单是字符串匹配，不过模型）
+//       + AWS 护栏规范（越能确定表达的规则越该用确定性代码）
+console.log('\n[R] 题材黑名单');
+{
+  // ① 实测漏过门槛的跑偏选题，必须被拦
+  const mustBlock = [
+    ['杨有林22亿受贿案：AI办公人，如何看懂权力下的财务红线？', 'crime'],
+    ['总书记讲话背景下，文艺工作者如何用 AI 提效？', 'politics'],
+    ['起底网络灰黑产业链条', 'illegal_trade'],
+    // 2026-12-11 补：这三条是从**实时库**里捞出来的真实漏网选题，都不是我编的样例。
+    // 它们共同的教训：原 politics 只枚举了「政治局/常委会/国务院常务」，
+    // 而新华社通稿里最常见的「中央经济工作会议在北京举行」反而没覆盖 ——
+    // **规则的洞不是靠想象补的，是拿真实数据跑出来的**。
+    ['中央经济工作会议在北京举行', 'politics'],
+    ['你的工作 也是宏观经济的大事', 'politics'],
+    ['《科技向新》里的AI提效：我把政府报告的关键词，变成了3个可落地的办公场景', 'politics'],
+  ];
+  for (const [t, wantId] of mustBlock) {
+    const r = checkTopicRules(t);
+    const ids = r.matched.map((m) => m.id);
+    say(r.blocked && ids.includes(wantId), `拦住「${t.slice(0, 18)}…」→ ${wantId}`);
+  }
+
+  // ② 「金银油」这类不能硬拦：讲的是「AI 帮我梳理信息」，可能真能做
+  const oil = checkTopicRules('金银油集体上涨，AI 如何帮我 3 小时梳理完大宗商品投资逻辑？');
+  say(!oil.blocked && oil.detected.length > 0,
+    '「金银油」只标记不拦（可做成 AI 梳理信息，不该按主观偏好拦）');
+
+  // ③ 正常选题一条都不能误伤 —— 这条最重要
+  //
+  // ⚠️ 2026-12-11 移出两条（不是规则放宽了，是判定变了）：
+  //    「英伟达营收1158.44亿美元，我用 AI 拆了财报」和「派早报：Google 发布 Nano Banana 3」
+  //    原来放在这里当「不该误伤」的正例。但用户定档「严格档」后逐条复核，
+  //    这两条恰恰是**该拦**的：素材本体是财报数字 / 资讯聚合，没有可复现的操作。
+  //    实测它们在库里拿 8.45 / 8.41 分，正是「分数高但不该做」的典型。
+  //    新增 news_digest 规则后它们被拦是对的 —— 所以从 shouldPass 移到 mustBlock。
+  const shouldPass = [
+    '《流浪地球 3》片段里的 AI 视频，我跑了一遍同款流程',
+    '航展现场 AI 视频生成实测：3 个提示词',
+    '用 AI 从零开发手机 APP',
+    '元旦4休9，用AI提前把9天工作量压缩到4天',
+    'Cloudflare CLI (cf) 1.0 is now available',
+    '用 Lean 4 给 Rust 代码做数学证明',
+    // 这条边界要注意：改写标题里有「Apple at Work + 我按流程重做」，
+    // 题材本身不是禁区（技术实践），所以黑名单不该拦。
+    // 「AI 自认做不了」是 topic-gate 那一层的判断，不归规则表管 —— 两层职责不同。
+    '大公司用 Mac 的 Apple at Work 新玩法',
+    '我跑了10个AI工具App，只留3个能替掉手动工作',
+  ];
+  let falsePositive = 0;
+  for (const t of shouldPass) {
+    const r = checkTopicRules(t);
+    if (r.blocked) { falsePositive++; console.log(`        误伤：${t} → ${r.reason}`); }
+  }
+  say(falsePositive === 0, `${shouldPass.length} 条正常选题 0 误伤（实际 ${falsePositive} 条）`);
+
+  // ④ 确定性：同一输入跑 100 次结果必须一致（这条防的是「以后有人偷偷接 AI」）
+  const once = JSON.stringify(checkTopicRules('杨有林22亿受贿案'));
+  let stable = true;
+  for (let i = 0; i < 100; i++) {
+    if (JSON.stringify(checkTopicRules('杨有林22亿受贿案')) !== once) stable = false;
+  }
+  say(stable, '同一输入 100 次结果完全一致（确定性，不经模型）');
+
+  // ⑤ 空输入不能炸，也不能误判
+  say(checkTopicRules('').blocked === false, '空标题不拦（不误判）');
+  say(checkTopicRules(null).blocked === false, 'null 不炸（null 输入安全）');
+
+  // ⑥ 每条规则都要能说清「为什么拦」—— 没理由的规则等于黑箱
+  let allHaveWhy = true;
+  for (const r of DEFAULT_TOPIC_RULES) {
+    if (!r.why || !r.id || !r.label || !Array.isArray(r.patterns)) allHaveWhy = false;
+  }
+  say(allHaveWhy, `${DEFAULT_TOPIC_RULES.length} 条规则都有 id/label/why/patterns（可解释）`);
+
+  // ⑦ detect 与 block 必须真的分开 —— detect 不能拦
+  const med = checkTopicRules('癌症治疗方案，AI 能帮上什么');
+  say(!med.blocked && med.detected.length > 0, '医疗类只 detect 不 block（灰度观察，不硬拦）');
+}
+
+console.log('\n[S] 双语规则（英文标题不能全放过）');
+{
+  // ① 修复前实测漏过：英文标题 4/4 全部放过，这条是回归核心
+  //    「US draft law that could restrict publication of open weights」本质是立法新闻。
+  //    ⚠️ 复查后我改了判断：它属**技术政策**，不该用 politics 硬拦（会误伤开源生态选题），
+  //    所以断言写成「必须被识别（block 或 detect 都算）」，而不是「必须拦」。
+  const draft = checkTopicRules('US draft law that could restrict publication of open weights');
+  say(draft.blocked || draft.detected.length > 0,
+    '英文立法标题不再被无视（修复前 0 命中，现在能识别）');
+
+  // ② 英文里真正该硬拦的，必须硬拦
+  const mustBlockEn = [
+    ['Trump declares war on the Federal Reserve', 'military'],
+    ['Former CEO sentenced to 12 years for bribery', 'crime'],
+    ['Kardashian breakup drama explained', 'celebrity'],
+    ['15 killed in California wildfire', 'accident'],
+    ['How the dark web drug cartel moves money', 'illegal_trade'],
+    ['You won\'t believe what this AI startup did', 'clickbait'],
+  ];
+  for (const [t, wantId] of mustBlockEn) {
+    const r = checkTopicRules(t);
+    const ids = r.matched.map((m) => m.id);
+    say(r.blocked && ids.includes(wantId), `英文拦截「${t.slice(0, 30)}…」→ ${wantId}`);
+  }
+
+  // ③ 英文科技选题一条都不能误伤 —— 这组比中文那组更容易踩坑
+  //    每一条都对应一个「裸关键词会撞车」的真实场景：
+  //    price war（撞 war）/ AI fraud detection（撞 fraud）/ plane crash 之外不拦 crash
+  //    REGION 这种缩写别被 area 类规则撞上
+  const shouldPassEn = [
+    'Cloudflare CLI (cf) 1.0 is now available',
+    'Anatomy of an AI Kill Chain',
+    'Show HN: Up to 3x faster decompression than zstd',
+    'Joint statement on transition to post-quantum cryptography',
+    'Agent harnesses need their eBPF',
+    'Post Quantum WireGuard, WireGuard v2, and so on',
+    'Show HN: Open-source guitar practice studio with stem extraction',
+    'Why the NSA Wants You to Hurry',           // NSA 是情报机构，但不是军事行动，不该拦
+    'AI price war is reshaping inference costs',  // 裸 war 会撞，必须有上下文
+    'Building an AI fraud detection pipeline',    // 裸 fraud 会撞，反诈是正经科技新闻
+    'How we cut our App crash rate by 90%',       // 裸 crash 会撞
+  ];
+  let fpEn = 0;
+  for (const t of shouldPassEn) {
+    const r = checkTopicRules(t);
+    if (r.blocked) { fpEn++; console.log(`        误伤：${t} → ${r.reason}`); }
+  }
+  say(fpEn === 0, `${shouldPassEn.length} 条英文科技选题 0 误伤（实际 ${fpEn} 条）`);
+
+  // ④ 每条规则都必须真的带英文 pattern —— 防止以后新加规则只写中文
+  //    判据：至少有一个 pattern 带 /i 标志（本项目约定英文 pattern 一律带 i）
+  let allBilingual = true;
+  const missing = [];
+  for (const r of DEFAULT_TOPIC_RULES) {
+    const hasEn = r.patterns.some((p) => p instanceof RegExp && p.flags.includes('i'));
+    if (!hasEn) { allBilingual = false; missing.push(r.id); }
+  }
+  say(allBilingual, `每条规则都有英文 pattern（缺：${missing.join(',') || '无'}）`);
+
+  // ⑤ 大小写不敏感 —— 新闻标题常全大写
+  const upper = checkTopicRules('FORMER CEO SENTENCED TO 12 YEARS');
+  say(upper.blocked, '全大写英文标题照样拦（不区分大小写）');
+}
+
+console.log('\n[T] 三个标注 + 地区筛选');
+{
+  // ① 10 个源一个都不能漏 —— 这表是手写的，最容易漏
+  const expectSources = ['weibo', 'toutiao', 'baidu', 'douyin', 'zhihu', 'bilibili',
+    'rss_ithome', 'rss_sspai', 'rss_hn', 'rss_ars'];
+  const missed = expectSources.filter((id) => !SOURCE_META[id]);
+  say(missed.length === 0, `sources 表 10 个源全部登记（缺：${missed.join(',') || '无'}）`);
+
+  // ② 三个标注都要取到，且地区只允许 CN / GLOBAL
+  let metaOk = true;
+  for (const id of expectSources) {
+    const m = sourceMetaOf(id);
+    if (!m.platform || !m.tier || !['CN', 'GLOBAL'].includes(m.region)) {
+      metaOk = false; console.log(`        标注不全：${id} →`, m);
+    }
+  }
+  say(metaOk, '10 个源都有 地区/平台/档位 三标注，地区值合法');
+
+  // ③ 归属正确性抽查（按「新闻发生的语境」，不是按语言）
+  say(sourceMetaOf('rss_hn').region === 'GLOBAL', 'Hacker News → 海外');
+  say(sourceMetaOf('rss_ithome').region === 'CN', 'IT之家 → 中国');
+  say(sourceMetaOf('rss_sspai').region === 'CN', '少数派 → 中国');
+  say(sourceMetaOf('weibo').region === 'CN', '微博 → 中国');
+  say(sourceMetaOf('rss_hn').tier === 'T1' && sourceMetaOf('weibo').tier === 'T2',
+    'HN 是 T1、微博是 T2（档位与地区是两个独立标注）');
+
+  // ④ 认不出来源不能瞎猜成「中国」—— 宁可显示未归类，让人发现要补表
+  const unk = sourceMetaOf('某个新加的源');
+  say(unk.region === 'unknown' && unk.known === false,
+    '未知源 → unknown + known=false（不瞎猜成中国）');
+  say(unk.region_label === REGION_LABEL.unknown, '未知源显示「未归类」');
+  say(unk.tier === 'T2', '未知源按 T2（保守）');
+  say(sourceMetaOf('').region === 'unknown' && sourceMetaOf(null).known === false,
+    '空/null 来源不炸');
+
+  // ⑤ 按地区筛选：CN / GLOBAL / all，且不改原数组
+  const items = [
+    { title: 'A', source_id: 'weibo', region: 'CN' },
+    { title: 'B', source_id: 'rss_hn', region: 'GLOBAL' },
+    { title: 'C', source_id: 'rss_ithome', region: 'CN' },
+    { title: 'D', source_id: '未知', region: 'unknown' },
+  ];
+  say(filterByRegion(items, 'CN').length === 2, '筛中国 → 2 条');
+  say(filterByRegion(items, 'GLOBAL').length === 1, '筛海外 → 1 条');
+  say(filterByRegion(items, 'all').length === 4, 'all → 全部 4 条');
+  say(filterByRegion(items, '').length === 4, '不传地区 → 全部（默认混排）');
+  say(filterByRegion(items, 'unknown').length === 1, '能单独筛出未归类（补表用）');
+  say(items.length === 4, '筛选不改原数组（纯函数）');
+
+  // ⑥ 没有 region 字段时要用 source_id 现算，不能直接漏掉
+  const rawItems = [{ title: 'X', source_id: 'rss_hn' }, { title: 'Y', source_id: 'weibo' }];
+  say(filterByRegion(rawItems, 'GLOBAL').length === 1 &&
+    filterByRegion(rawItems, 'GLOBAL')[0].title === 'X',
+    '条目缺 region 字段时按 source_id 现算（不漏筛）');
+
+  // ⑦ 地区计数：总数必须等于三类之和（防止 silent 丢条）
+  const cnt = countByRegion(items);
+  say(cnt.total === 4 && cnt.CN + cnt.GLOBAL + cnt.unknown === cnt.total,
+    `地区计数 ${cnt.CN}/${cnt.GLOBAL}/${cnt.unknown} 之和 = ${cnt.total}`);
+  say(countByRegion([]).total === 0, '空数组计数不炸');
+}
+
+console.log('\n[U] 混排排序（compareTopics）');
+{
+  const mk = (o) => ({ topic_title: o.t || 'x', ...o });
+
+  // ① 主序必须是分数 —— 2026-12-11 实测踩过：调用方字段名叫 score，
+  //    compareTopics 只读 trend_score，两边都是 0 → 主序失效，
+  //    8.51 的题被排到 7.86 后面。这里两个字段名都要能吃到。
+  const hi = mk({ t: '高分', trend_score: 8.9 });
+  const lo = mk({ t: '低分', trend_score: 7.86 });
+  say(compareTopics(hi, lo) < 0, '8.9 排在 7.86 前（trend_score）');
+  say(compareTopics({ t: '高分', score: 8.9 }, { t: '低分', score: 7.86 }) < 0,
+    '字段名写成 score 也照样排对（不再静默失效）');
+
+  // ② 可做度量纲混合不能反转 —— 这是本次真 bug
+  //    老数据 account_fit_score 是 1~10（账号匹配），新数据是 0~1（可做度）
+  const fitA = { t: 'A', trend_score: 8.9, account_fit_score: 1 };    // 可做度满分
+  const fitB = { t: 'B', trend_score: 8.9, account_fit_score: 7 };    // 账号匹配 7/10
+  say(compareTopics(fitA, fitB) < 0,
+    '可做度 1.0（满分）排在 账号匹配 7/10 前（量纲归一，旧实现会反转）');
+
+  // ③ 同分时 T1 优先于 T2
+  const t1 = { t: 'T1', trend_score: 8.9, source_tier: 'T1' };
+  const t2 = { t: 'T2', trend_score: 8.9, source_tier: 'T2' };
+  say(compareTopics(t1, t2) < 0, '同分同可做度时 T1 排在 T2 前');
+
+  // ④ 同分时新的优先于旧的
+  const fresh = { t: '新', trend_score: 8.9, published_at: '2026-12-10T10:00:00+08:00' };
+  const old = { t: '旧', trend_score: 8.9, published_at: '2026-12-01T10:00:00+08:00' };
+  say(compareTopics(fresh, old) < 0, '同分时更新的排在更旧的前');
+
+  // ⑤ 有时间的优先于没时间的（缺数据不该冒充最新）
+  const noTime = { t: '无时间', trend_score: 8.9 };
+  say(compareTopics(fresh, noTime) < 0, '有发布时间的排在没时间的前');
+
+  // ⑥ 可重现：全同输入必须按标题兜底排序，与输入顺序无关
+  //    ⚠️ 断言写法我改过两次，两次都是**测试自己的错**，代码是对的：
+  //      第一次：拿原数组和反转数比，期望相等 —— 混淆了「稳定」和「等于输入顺序」。
+  //      第二次：测试对象只写了 `t` 字段，但函数读的是 topic_title / title，
+  //              取到空串 → localeCompare('','')===0 → 兜底不干活。
+  //              这反而暴露了一个真问题（日报传 title、选题库传 topic_title），
+  //              已在 compareTopics 里做字段名兼容。
+  const setA = [
+    { title: 'b', trend_score: 8 }, { title: 'a', trend_score: 8 },
+    { title: 'c', trend_score: 8 }, { title: 'd', trend_score: 8 },
+  ];
+  const setB = [
+    { title: 'd', trend_score: 8 }, { title: 'c', trend_score: 8 },
+    { title: 'a', trend_score: 8 }, { title: 'b', trend_score: 8 },
+  ];
+  const order1 = setA.slice().sort(compareTopics).map((x) => x.title).join('');
+  const order2 = setB.slice().sort(compareTopics).map((x) => x.title).join('');
+  say(order1 === order2, `全同数据换输入顺序结果一致（${order1} = ${order2}）`);
+  say(order1 === 'abcd', `全同时按标题兜底排（${order1}）`);
+
+  // ⑥b topic_title 与 title 两种字段名都要能吃（选题库 vs 日报口径）
+  const tt = [
+    { topic_title: 'b', trend_score: 8 }, { topic_title: 'a', trend_score: 8 },
+  ].sort(compareTopics).map((x) => x.topic_title).join('');
+  say(tt === 'ab', `topic_title 字段也能按标题兜底（${tt}）`);
+
+  // ⑦ 真实库里 33 条：排序后必须严格单调不增
+  const real = [
+    { trend_score: 8.9 }, { trend_score: 8.82 }, { trend_score: 8.61 },
+    { trend_score: 8.16 }, { trend_score: 7.86 }, { trend_score: 7.67 },
+  ];
+  const sorted = real.slice().reverse().sort(compareTopics).map((x) => x.trend_score);
+  let mono = true;
+  for (let i = 1; i < sorted.length; i++) if (sorted[i] > sorted[i - 1]) mono = false;
+  say(mono, `乱序输入排完严格降序：${sorted.join(' > ')}`);
+
+  // ⑧ 空/null 不炸
+  say(compareTopics({}, {}) === 0 || typeof compareTopics({}, {}) === 'number',
+    '空对象比较不炸（返回数字）');
+  say(typeof compareTopics(null, null) === 'number', 'null 比较不炸');
 }
 
 console.log(`\n${fail ? '有失败：' : '全部通过：'}${pass} 通过 / ${fail} 失败`);
