@@ -123,7 +123,7 @@ export function judgeTopic(topic, opts) {
   // 「AI 视角看会议关键词」，触发词被稀释掉；而热点原文是事实本体，跑不掉。
   var rawTitle = String(angle['热点原文'] || '');
   var r1 = checkTopicRules(title);
-  var r2 = rawTitle ? checkTopicRules(rawTitle) : { blocked: false, matched: [], detected: [] };
+  var r2 = rawTitle ? checkTopicRules(rawTitle) : { blocked: false, matched: [], detected: [], noted: [] };
   var blockHit = r1.matched.concat(r2.matched).filter(function (v, i, a) {
     return a.findIndex(function (x) { return x.id === v.id; }) === i;
   });
@@ -136,6 +136,14 @@ export function judgeTopic(topic, opts) {
       score: score,
     };
   }
+
+  // note 类：只留痕，**不影响结论**（2026-12-11 用户明确要求放开收益数字）。
+  // 放在这里算好，最后随 auto_pass 一起返回 —— 不参与任何 return 分支。
+  // 为什么不是 detect：detect 会打断自动通过，而收益数字本身不该挡题。
+  // 为什么不是彻底删掉：发布前要核对正文有没有对应的真实依据，留一笔线索。
+  var noted = r1.noted.concat(r2.noted).filter(function (v, i, a) {
+    return a.findIndex(function (x) { return x.id === v.id; }) === i;
+  });
 
   // ===== 闸门 1：detect 类命中 → 人可以看，但不能自动过 =====
   //
@@ -280,8 +288,10 @@ export function judgeTopic(topic, opts) {
   return {
     decision: 'auto_pass',
     gate: 'pass',
-    reason: '八道闸门全过：' + (angle['切入角度'] ? '切入角度含第一人称实操' : ''),
+    reason: '八道闸门全过：' + (angle['切入角度'] ? '切入角度含第一人称实操' : '')
+      + (noted.length ? '；留痕：' + noted.map(function (m) { return m.label; }).join('、') : ''),
     score: score,
+    noted: noted,
   };
 }
 
@@ -343,6 +353,9 @@ export function judgeTopics(topics, opts) {
     byGate[j.verdict.gate] = (byGate[j.verdict.gate] || 0) + 1;
   });
 
+  // 有收益/省时数字留痕的条目 —— 不参与分流，只给发布前核对用
+  var withNote = judged.filter(function (j) { return j.verdict.noted && j.verdict.noted.length; }).length;
+
   return {
     ...out,
     summary: {
@@ -351,6 +364,7 @@ export function judgeTopics(topics, opts) {
       auto_reject: out.auto_reject.length,
       human: out.human.length,
       quota: quota,
+      with_note: withNote,
       by_gate: byGate,
     },
   };

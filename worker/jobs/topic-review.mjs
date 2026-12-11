@@ -128,6 +128,11 @@ async function writeVerdict(v, decision, log, extra) {
     分数: v.score,
     时间: new Date().toISOString().slice(0, 19),
   };
+  // 收益/省时数字：用户 2026-12-11 定「可以放行」，但发布前要核对正文有依据。
+  // 留这一条不是拦，是让人点发布时一眼看到「这条的数字要验一下」。
+  if (v.noted && v.noted.length) {
+    angle['AI审核'].需核对 = v.noted.map((n) => n.label).join('、') + ' — 正文里要有真实依据，否则删掉数字';
+  }
   const fields = {
     decision: encSelect(decision),
     topic_angle: JSON.stringify(angle, null, 0),

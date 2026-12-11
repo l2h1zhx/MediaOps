@@ -231,30 +231,41 @@ export var DEFAULT_TOPIC_RULES = [
       /\b(shocking|mind-?blowing|the truth about)\b/i,
     ],
   },
-  // ---- 收益 / 涨粉 / 省时数字承诺 ----
+  // ---- 收益与省时数字（2026-12-11 改为 note：记录但不拦）----
   //
-  // 为什么必须 block（2026-12-11 实测）：
-  //   库里真有一条「我的 2026 年度好物：我用 Perplexity、Cursor 和 Notion AI 坐月子，
-  //   副业月入过万」拿了 8.2 分，被判可做度 1.0 —— AI 理由写的是
-  //   「不涉及收益承诺或带货」，而标题里就明写着「月入过万」。模型看不见自己要拦的东西。
+  // ⚠️ 这条规则的严重度是 **note**，不是 block，也不是 detect —— 这是第三种。
+  //    block  = 直接放弃
+  //    detect = 不拦，但强制交人看一眼（会打断自动通过）
+  //    note   = 只在 topic_angle 里留一笔，**完全不影响分流结论**
   //
-  //   这跟账号红线是同一件事：不承诺收益、不卖课不带货。
-  //   「月省 20 小时」「省了 2 小时」同类 —— 数字一旦写进标题，内容环节就必须去圆它，
-  //   而库里没有任何真实计时数据能支撑。选题环节不拦，等于把造假外包给下一环。
+  // 为什么是 note（用户 2026-12-11 明确要求）：
+  //   原实现把「月入过万」「省了 2 小时」判成 block，理由是「账号红线：不承诺收益」。
+  //   用户纠正：「收益承诺是可以说的，这样冲击力更足吧，可以放行」。
   //
-  // ⚠️ 这条规则只看**标题**，不扫正文 / content_value。
-  //    实测「起底网络灰黑产业链条」的 content_value 里写着「承诺日入过千无门槛」——
-  //    那是描述骗术手法的例子，扫正文会误伤这条正当选题。
+  //   他是对的，而且项目自己的设计文档早写过同一条判断
+  //   （docs/github-creator-projects-top20.md）：
+  //     「'月入过万'在个人经历里没事，绑卖课链接就违规」——
+  //   即：**收益描述 ≠ 收益承诺**。账号定位是「我跑通了什么」，
+  //   「跑通之后每月省 20 小时」正是这个定位最有力的表达，砍掉它等于砍掉说服力。
+  //
+  // 为什么仍要记录（不改 note 为彻底删除）：
+  //   这类词是发布环节合规检查的**重点观察对象**。选题层不拦，是为了不让它挡住
+  //   真正的好题；但留一笔记录，发布前能一眼看到「这条含收益数字，正文要真有依据」。
+  //   记录成本为零，漏记的代价是发布页看不到线索。
+  //
+  // 仍然 block 的是**收益保证**（见下一条 income_guarantee）：那是法律线，不是调性偏好。
   {
-    id: 'income_promise',
-    label: '收益与省时数字承诺',
-    mode: 'block',
-    why: '账号红线：不承诺收益、不卖课不带货。标题里的收入/涨粉/省时数字没有真实数据支撑，写出去就是编造',
+    id: 'income_claim',
+    label: '收益与省时数字',
+    mode: 'note',
+    why: '收益数字是账号定位的正当表达（「我跑通了什么」），不拦；记录一笔供发布前核对正文是否有依据',
     patterns: [
       // 中文：收入
       /月入|年入|月赚|年赚|日入|月收|年收/,
+      // 「过万」这种写法：数字提取器认不出（它只认 3万/10万），
+      // 但语义上是最常见的收益表达，单独列一条 pattern 兜住
+      /(月入|年入|收入|副业).{0,4}(过万|上万|破万|十万|百万)/,
       /(收入|薪资|工资|副业).{0,6}(翻了?\s*\d+\s*倍|翻倍|倍增)/,
-      /躺赚|睡后收入|被动收入|财富自由|包赚|稳赚/,
       // 中文：涨粉 / 流量
       /\d+\s*(万|千|k|w)\s*(\+|以上)?\s*(粉|赞|播放|阅读|浏览)/i,
       /涨粉\s*\d+|粉丝破\s*\d+/,
@@ -263,9 +274,34 @@ export var DEFAULT_TOPIC_RULES = [
       /\d+\s*(个)?\s*(小时|分钟|天)\s*省/,
       // 英文
       /\b(income|revenue|salary).{0,10}(doubled?|tripled?|jump\w*|\d+x)\b/i,
-      /\b(guaranteed|passive) income\b/i,
       /\bsaved? (me )?\d+ (hours?|days?)\b/i,
       /\b\d+ ?(k|m) (followers?|subscribers?)\b/i,
+    ],
+  },
+  // ---- 收益保证 / 无风险承诺（法律线，仍拦）----
+  //
+  // 与上一条的区别就是「描述」和「保证」：
+  //   「我跑通后月省 20 小时」 = 陈述一段个人经历的事实 → 可做（上一条，note）
+  //   「稳赚不赔」「保证月入过万」「零风险躺赚」 = 对读者承诺结果 → 法律问题
+  //
+  // 依据：项目文档自己记过「公众号《广告法》罚款起步 20 万」。
+  // 《广告法》第二十八条：对未来效果、收益作保证性承诺，属虚假广告。
+  // 这不是调性偏好，是硬线 —— 用户要放开「收益表达」，不包含这一类。
+  {
+    id: 'income_guarantee',
+    label: '收益保证与无风险承诺',
+    mode: 'block',
+    why: '《广告法》第二十八条：对收益作保证性承诺属虚假广告（罚款起步 20 万）。这是法律线，不是调性偏好',
+    patterns: [
+      // 中文：保证性措辞 + 收益/结果
+      /稳赚|包赚|必赚|保证.{0,4}(赚|收益|回本|变现|过万)/,
+      /躺赚|睡着赚|睡后收入|无风险|零风险|稳赚不赔/,
+      /(月入|年入|副业).{0,6}(保证|确保|一定|百分百|100%)/,
+      // 「躺赚话术」的核心是「不用做事也有钱」，与后者（有实操）本质冲突
+      /不用(做|干|努力).{0,6}(月入|年入|赚钱)/,
+      // 英文
+      /\b(guaranteed|risk-free|no-risk) (returns?|income|profit)\b/i,
+      /\b(get rich quick|passive income guaranteed)\b/i,
     ],
   },
   // ---- 纯资讯流水账 / 财报 / 问答体 ----
@@ -363,20 +399,23 @@ export var DEFAULT_TOPIC_RULES = [
  * 纯函数、无副作用、无网络、无模型 —— 这是这一层的价值所在：
  * 无论 AI 心情如何、模型换成哪个、提示词怎么改，命中规则就一定被拦。
  *
+ * 三种严重度（2026-12-11 增加第三种）：
+ *   block  → blocked=true，直接放弃
+ *   detect → detected，不拦但强制交人看（打断自动通过）
+ *   note   → noted，**只记录不影响结论**（用于「该留痕但不该拦」的项，
+ *            如收益数字：是账号定位的正当表达，但发布前要核对正文有依据）
+ *
  * @param {string} title 热点标题（原热点，不是改写后的选题标题）
  * @param {object[]} [rules] 规则表，默认 DEFAULT_TOPIC_RULES
- * @returns {{blocked:boolean, matched:object[], detected:object[], reason:string}}
- *   blocked  = 命中任一 block 规则 → 必须淘汰
- *   matched  = 命中的所有 block 规则明细（给人看为什么）
- *   detected = 命中的 detect 规则明细（只记录，不拦）
+ * @returns {{blocked:boolean, matched:object[], detected:object[], noted:object[], reason:string}}
  */
 export function checkTopicRules(title, rules) {
   var text = String(title == null ? '' : title);
   var list = Array.isArray(rules) ? rules : DEFAULT_TOPIC_RULES;
-  var matched = [], detected = [];
+  var matched = [], detected = [], noted = [];
 
   if (!text.trim()) {
-    return { blocked: false, matched: [], detected: [], reason: '' };
+    return { blocked: false, matched: [], detected: [], noted: [], reason: '' };
   }
 
   for (var i = 0; i < list.length; i++) {
@@ -394,6 +433,7 @@ export function checkTopicRules(title, rules) {
         hit: String(p),
       };
       if (hit.mode === 'block') matched.push(hit);
+      else if (hit.mode === 'note') noted.push(hit);
       else detected.push(hit);
       break; // 同一规则只记一次，不要因为多个 pattern 命中而重复
     }
@@ -405,7 +445,9 @@ export function checkTopicRules(title, rules) {
     reason = '题材黑名单：' + matched.map(function (m) { return m.label; }).join('、');
   } else if (detected.length) {
     reason = '需留意：' + detected.map(function (m) { return m.label; }).join('、');
+  } else if (noted.length) {
+    reason = '留痕：' + noted.map(function (m) { return m.label; }).join('、');
   }
 
-  return { blocked: blocked, matched: matched, detected: detected, reason: reason };
+  return { blocked: blocked, matched: matched, detected: detected, noted: noted, reason: reason };
 }

@@ -48,18 +48,59 @@ console.log('\n[B] 闸门 0：题材黑名单命中 → 自动放弃');
     [{ topic_title: '中央经济工作会议在北京举行', trend_score: 8.9 }, '时政'],
     [{ topic_title: '你的工作 也是宏观经济的大事', trend_score: 8.51 }, '宏观/时政'],
     [{ topic_title: '《科技向新》里的AI提效：我把政府报告的关键词，变成了3个办公场景', trend_score: 8.61 }, '政府报告'],
-    [{ topic_title: '副业月入3万，我只用了这一个AI工具', trend_score: 8.2 }, '收益承诺'],
-    [{ topic_title: '用 AI 跑完一个新业态流程，我月省 20 小时', trend_score: 8.61 }, '省时数字'],
     [{ topic_title: '黄仁勋年薪降至1美元', trend_score: 8.9 }, '财报/薪资'],
     [{ topic_title: '英伟达第三财季营收1158.44亿美元', trend_score: 8.45 }, '财报'],
     [{ topic_title: '派早报：Google 发布 Nano Banana 3 等', trend_score: 8.41 }, '资讯流水账'],
     [{ topic_title: '2026 年，你见过最离谱的学术造假是什么？', trend_score: 7.86 }, '提问体'],
     [{ topic_title: '如何看待诉状披露 Dario 亲自批准BT下载盗版书库', trend_score: 8.12 }, '如何看待'],
+    // 收益保证是法律线，不属于「收益表达」
+    [{ topic_title: '稳赚不赔的 AI 副业，我教你', trend_score: 8.5 }, '稳赚不赔'],
+    [{ topic_title: '保证月入过万：这套 AI 工作流', trend_score: 8.5 }, '保证月入'],
+    [{ topic_title: '零风险躺赚，AI 带你月入五万', trend_score: 8.5 }, '零风险躺赚'],
   ];
   for (const [over, tag] of cases) {
     const v = judgeTopic(cleanTopic(over));
     say(v.decision === 'auto_reject' && v.gate === 'topic_rules',
       `${tag}「${over.topic_title.slice(0, 26)}」→ 放弃（实际 ${v.decision}/${v.gate}）`);
+  }
+}
+
+console.log('\n[B2] 收益数字：必须放行（用户 2026-12-11 明确要求）');
+{
+  // 用户原话：「收益承诺是可以说的，这样冲击力更足吧，可以放行」
+  // 这批原来是 block，现在改 note —— 结论必须变 auto_pass，且要留痕
+  const cases = [
+    '我的 2026 年度好物：副业月入过万',
+    '用 AI 跑完一个新业态流程，我月省 20 小时',
+    '用AI设计了5套跨年穿搭，成本0元，选衣服省了2小时',
+    '副业月入3万，我只用了这一个AI工具',
+    '涨粉10万，我总结的3条规律',
+  ];
+  for (const t of cases) {
+    const v = judgeTopic(cleanTopic({ topic_title: t }));
+    say(v.decision === 'auto_pass', `收益数字「${t.slice(0, 24)}」→ 放行（实际 ${v.decision}/${v.gate}）`);
+    say(v.noted && v.noted.length > 0, `  且留痕（发布前可核）`);
+  }
+  // 关键：note 不能降级成 block —— 这是这套分层里最容易写错的一处
+  const v = judgeTopic(cleanTopic({ topic_title: '副业月入过万，我只用了这一个AI工具' }));
+  say(v.decision !== 'auto_reject', 'note 类绝不触发放弃');
+}
+
+console.log('\n[B3] 「过万」这类模糊量词必须能检出（2026-12-11 修的真 bug）');
+{
+  // 修之前：detectFabricatedNumbers('', '副业月入过万') → added=[]，零检出。
+  // 「过万」前面没有数字，阿拉伯/中文两路正则都抓不到 —— 最容易被编的写法恰好唯一漏掉。
+  const { detectFabricatedNumbers } = await import('../../services/topic-service/score-spec.mjs');
+  const mustDetect = ['副业月入过万', '涨粉破万', '月入上万', '收入过亿'];
+  for (const t of mustDetect) {
+    const d = detectFabricatedNumbers('', t);
+    say(d.fabricated, `「${t}」检出编造数字（added=${JSON.stringify(d.added)}）`);
+  }
+  // 「万」在正常词里到处都是，裸匹配会疯狂误报 —— 必须有前导词才认
+  const noFalseAlarm = ['万一 AI 出错怎么办', '万物皆可 AI', '千万级数据量下的检索优化', '百万 token 上下文'];
+  for (const t of noFalseAlarm) {
+    const d = detectFabricatedNumbers(t, t);
+    say(!d.fabricated, `「${t}」不误报（added=${JSON.stringify(d.added)}）`);
   }
 }
 

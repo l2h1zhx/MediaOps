@@ -61,6 +61,9 @@ console.log(`  ${C.g('自动通过')} ${r.summary.auto_pass}`);
 console.log(`  ${C.r('自动放弃')} ${r.summary.auto_reject}`);
 console.log(`  ${C.y('必须人看')} ${r.summary.human}`);
 console.log(C.d('  各闸门：' + Object.entries(r.summary.by_gate).map(([k, n]) => `${k}=${n}`).join(' ')));
+if (r.summary.with_note) {
+  console.log(C.d(`  含收益/省时数字留痕 ${r.summary.with_note} 条（放行，但发布前核对正文有依据）`));
+}
 
 const gateName = {
   pass: '八道闸门全过',
