@@ -134,8 +134,18 @@ async function main() {
   // 而「流浪地球3」这种最该出画面的题材反而被当成文字卡。
   let coverStructure;
   try {
-    const { pickCoverTemplate, describeTemplate } = await import('../services/card/cover-template.mjs');
-    const decision = pickCoverTemplate({ title: input.title, body: input.body });
+    const { pickCoverTemplate, describeTemplate, applyArbitration } = await import('../services/card/cover-template.mjs');
+    let decision = pickCoverTemplate({ title: input.title, body: input.body });
+    // 灰区仲裁结果（autoproduce 写进 contents.cover_template）：
+    // 只升不降 —— 正则强信号（数字/截图等）AI 不许碰，只有 statement 兜底可被升级。
+    const arb = String(content.cover_template || '').trim();
+    if (arb) {
+      const upgraded = applyArbitration(decision, arb);
+      if (upgraded !== decision) {
+        console.log(`  ↗ 灰区仲裁：${decision.template.name} → ${upgraded.template.name}`);
+        decision = upgraded;
+      }
+    }
     console.log(describeTemplate({ title: input.title, body: input.body }));
     // 大字型 → 色块版式（大色块当视觉锚点，解决「纯字卡太素」）；
     // 其余模板沿用原来的极简版式，不要为了「有设计感」给所有内容套色块。

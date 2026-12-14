@@ -6,7 +6,7 @@
  *   ② 底图描述太通用 → 配任何标题都成立，等于没配图
  *      实测 18 条历史画面描述里「浅景深」17 条、「笔记本」10 条、「咖啡」9 条
  */
-import { pickCoverTemplate, describeTemplate, shouldGeneratePhoto, TEMPLATES } from '../../services/card/cover-template.mjs';
+import { pickCoverTemplate, describeTemplate, shouldGeneratePhoto, TEMPLATES, applyArbitration, arbitrateStatement } from '../../services/card/cover-template.mjs';
 import { detectGenericScene, guessScene, cleanScene } from '../../services/image-service/prompts.mjs';
 
 let pass = 0, fail = 0;
@@ -98,6 +98,34 @@ console.log('[G] 零文字铁律：描述里不许有「屏幕内容/带字的�
   const cleaned = cleanScene(bad, '用AI做APP');
   say(!/印有|代码行|纸张/.test(cleaned), `「印有代码行的纸张」被清掉 → ${cleaned}`);
   say(cleaned.length > 0, '清洗后仍有内容（不整条丢空）');
+}
+
+
+console.log('[G] 灰区仲裁：只升不降守卫 + fail-open');
+{
+  // 正则强信号不接受升级
+  const dNum = pickCoverTemplate({ title: '5个工具实测对比' });
+  say(applyArbitration(dNum, 'emotion') === dNum, '数字型不接受 AI 升级（正则强信号优先）');
+  // statement 可被升级
+  const dSt = pickCoverTemplate({ title: '特别简单的一套流程' });
+  say(dSt.template.id === 'statement', '零命中 → statement 兜底');
+  const up = applyArbitration(dSt, 'scene');
+  say(up.template.id === 'scene', 'statement → scene 升级生效');
+  say(dSt.template.id === 'statement', '原决策不被原地修改');
+  // 非法/空仲裁忽略
+  say(applyArbitration(dSt, 'number') === dSt, '非法升级方向忽略');
+  say(applyArbitration(dSt, '') === dSt, '空仲裁忽略');
+  say(applyArbitration(dSt, '不存在的模板') === dSt, '未知模板值忽略');
+  // fail-open：AI 抛错返回空对象
+  const r = await arbitrateStatement({ text: async () => { throw new Error('挂了'); } }, [
+    { contentId: 'x', title: 't', body: 'b' },
+  ]);
+  say(Object.keys(r).length === 0, 'AI 挂了 → 返回空（fail-open）');
+  // 返回不合规范（非 JSON）也 fail-open
+  const r2 = await arbitrateStatement({ text: async () => '我觉得都挺好的' }, [
+    { contentId: 'x', title: 't', body: 'b' },
+  ]);
+  say(Object.keys(r2).length === 0, 'AI 返回非 JSON → 空（fail-open）');
 }
 
 console.log(`\n结论: ${pass} 通过 / ${fail} 失败`);

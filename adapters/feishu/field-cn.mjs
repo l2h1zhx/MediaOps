@@ -98,6 +98,10 @@ const EXACT = {
   // ⚠️ 飞书里字段名就是英文 cover_hook（不是「封面文案」），所以这里必须中英同名。
   //    踩过一次：映射成「封面文案」后写入报 not_found 800030201。
   cover_hook: 'cover_hook',
+  // 封面模板（2026-12-14）：灰区仲裁结果落这里（AI 只能把它从 statement 升级）。
+  // 同样是英文字段名，EXACT 中英同名 —— visual_preset/cover_hook 同一个坑第三次，
+  // 规律已固化：新建英文字段必须在这里补一行，否则写入 not_found 800030201。
+  cover_template: 'cover_template',
   hashtags: '话题标签', cover_file_token: '封面文件标识', image_file_tokens: '图片文件标识',
   version: '版本', model_provider: '模型提供方', model_name: '模型名称',
   review_status: '审核状态',

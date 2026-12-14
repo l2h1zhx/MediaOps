@@ -69,6 +69,48 @@ function scheduleAt(hour, minute) {
 }
 
 /**
+ * 封面灰区仲裁：对本选题的全部版本（母版 + 平台版本）做一次批量判定。
+ *
+ * 只处理规则判成「大字型兜底」的条目 —— 其余模板是正则强信号，AI 不许碰。
+ * 升级结果写 contents.cover_template，card-set 渲染时读（只升不降守卫在那边）。
+ * fail-open：AI 失败/超时/返回不合规 → 不写任何东西，维持大字型。
+ */
+async function arbitrateCover(ai, versions, master, log) {
+  try {
+    const { pickCoverTemplate, arbitrateStatement } = await import('../../services/card/cover-template.mjs');
+    const items = [];
+    const all = [...(master ? [master] : []), ...versions];
+    for (const v of all) {
+      const c = v.content || v;
+      const title = String(c.platform_title || c.content_title || '');
+      const body = String(c.platform_body || '');
+      if (!title) continue;
+      if (pickCoverTemplate({ title, body }).template.id === 'statement') {
+        // recordId 在顶层（generateForTopic 返回 {recordId, content}），不在 content 里
+        items.push({ contentId: c.content_id, title, body, recordId: v.recordId || c._record_id });
+      }
+    }
+    if (!items.length) return;
+
+    const upgraded = await arbitrateStatement(ai, items);
+    const hit = Object.keys(upgraded).length;
+    if (!hit) {
+      log.info(`封面仲裁：${items.length} 条灰区，AI 维持大字型（或不可用）`);
+      return;
+    }
+    for (const [contentId, dec] of Object.entries(upgraded)) {
+      const rec = items.find((x) => x.contentId === contentId);
+      if (!rec || !rec.recordId) continue;
+      await update('contents', rec.recordId, { cover_template: dec.template });
+      log.info(`封面仲裁升级 ${contentId} → ${dec.template}：${dec.reason}`);
+    }
+  } catch (e) {
+    // fail-open：仲裁失败绝不阻断生产
+    log.warn(`封面仲裁失败（维持大字型，不阻断）：${String(e.message).slice(0, 80)}`);
+  }
+}
+
+/**
  * 给已生产好的内容建发布日历任务。
  *
  * 为什么必须有这一步：内容生产完只写进「内容资产库」，而 publish-check 扫的是
@@ -160,14 +202,19 @@ async function scheduleCalendar(versions, master, topic, log) {
           // 全链路失败不阻断：底图是加分项，文字卡已经能发。
           if (process.env.MEDIAOPS_SKIP_PHOTO_COVER !== '1') {
             try {
-              const { shouldGeneratePhoto } = await import('../../services/card/cover-template.mjs');
+              const { pickCoverTemplate, applyArbitration } = await import('../../services/card/cover-template.mjs');
               const { list: listRec, F, where } = await import('../../adapters/feishu/records.mjs');
               const rows = await listRec('contents', { filter: where(F.eq('content_id', contentId)), all: true });
               const c = rows[0];
-              const wantPhoto = c && shouldGeneratePhoto({
-                title: String(c.platform_title || c.content_title || ''),
-                body: String(c.platform_body || ''),
-              });
+              // 生图判断也要吃仲裁结果：statement 被升级成 emotion/scene/conflict
+              // 后 needPhoto 变 true —— 否则仲裁升了级、图却没生，两边脱节。
+              const wantPhoto = c && applyArbitration(
+                pickCoverTemplate({
+                  title: String(c.platform_title || c.content_title || ''),
+                  body: String(c.platform_body || ''),
+                }),
+                c.cover_template
+              ).needPhoto;
               if (wantPhoto) {
                 const IMAGE = path.join(ROOT, 'scripts', 'image.mjs');
                 const bt = execFileSync(process.execPath, ['--no-warnings', IMAGE, '--cover', contentId, '--auto', '--crop'], {
@@ -214,8 +261,7 @@ async function scheduleCalendar(versions, master, topic, log) {
 }
 
 export default {
-  name: 'autoproduce',
-  // 每 10 分钟。比 topic-sync（5 分钟）慢，保证它先完成 决策→已通过 的同步
+  name: 'autoproduce',  // 每 10 分钟。比 topic-sync（5 分钟）慢，保证它先完成 决策→已通过 的同步
   cron: '*/10 * * * *',
   // priority 必须**小于** topic-sync 的 30：队列是 priority DESC 串行 drain，
   // 数值大的先跑。本 job 依赖 topic-sync 先把 status 提到「已通过」，
@@ -267,6 +313,13 @@ export default {
         await update('topics', t._record_id, { status: encSelect('已完成') });
         delete state[tid];
         produced++;
+
+        // 灰区批量仲裁（2026-12-14）：规则判成「大字型兜底」的条目是灰区 ——
+        // 它的意思是「规则没看出来」，不是「确定没图可生」。对本选题全部版本
+        // 1 次 AI 调用批量仲裁，升级结果写 contents.cover_template，
+        // card-set 渲染时读它（只升不降守卫在 card-set 侧）。
+        // fail-open：AI 挂了什么都不写，维持大字型，不阻断。
+        await arbitrateCover(svc.ai, versions, r.master, log);
 
         // 内容生产完 ≠ 流程结束。原来断在这一步：发布日历永远是空的，
         // publish-check 每小时扫一遍也扫不到任何东西，等于发布环节根本没接上。

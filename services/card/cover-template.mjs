@@ -163,3 +163,79 @@ export function describeTemplate(o) {
     + ' · ' + (r.needPhoto ? '需要 AI 底图' : '不需要 AI 底图')
     + ' —— ' + r.reason;
 }
+
+/**
+ * 灰区批量仲裁（2026-12-14）。
+ *
+ * 为什么只有大字型需要仲裁（灰区定义）：
+ *   其余模板都是正则**强信号**判出来的（数字 ≥2 / 实测词 / 冲突词 / 情绪词 / 题材词），
+ *   有明确依据；只有 statement 是正则**零命中**后的兜底 —— 它的意思是
+ *   「规则没看出来该生什么图」，不是「确定没有图可生」。
+ *   实测 14 条里 8 条落兜底，其中确实混着该生图的（流浪地球3 被兜底过）。
+ *
+ * 仲裁协议（学 livestream-moderation 的非对称升级原则）：
+ *   ① 只能升级：statement → emotion / scene / conflict，永不降级
+ *      （数字型/截图型的正则证据比 AI 的直觉可信，AI 不许碰）
+ *   ② fail-open：AI 挂 / 超时 / 返回不合规范 → 返回空对象，一切维持大字型
+ *      （质检不拦货：大字型色块版式已经能发）
+ *   ③ 批量：一轮生产攒齐一次调用，不逐条问
+ *
+ * @param {object} ai  AIGateway（只用 text 能力）
+ * @param {Array<{contentId:string,title:string,body:string}>} items 大字型条目
+ * @returns {Promise<Object<string,{template:string,reason:string}>>}
+ *          contentId → 升级决策；空对象 = 无升级（不视为错误）
+ */
+export async function arbitrateStatement(ai, items) {
+  if (!ai || !Array.isArray(items) || !items.length) return {};
+  var list = items.map(function (it, i) {
+    return i + 1 + '. [id=' + it.contentId + '] 标题：' + String(it.title || '').slice(0, 40)
+      + '｜正文摘要：' + String(it.body || '').replace(/\s+/g, '').slice(0, 120);
+  }).join('\n');
+
+  var sys = [
+    '你是封面模板仲裁员。下面每条内容用规则判定时都落了「大字型兜底」——',
+    '意思是规则没找到可数的数字、实测词、冲突词、情绪词或可拍题材，',
+    '但这不代表内容真的没有视觉锚点。',
+    '',
+    '三个可升级的模板（只能三选一或维持大字型）：',
+    '- emotion 情绪型：内容在讲**人的处境和感受**（焦虑/转型/一个人扛/副业第N天），锚点是人物或场景氛围',
+    '- scene 场景型：题材本身有**可拍的画面**（影视/旅行/实物/开箱/游戏画面），锚点是该题材特有的场景',
+    '- conflict 冲突型：内容是**反直觉/避坑/颠覆认知**的观点，需要一个和常识对着干的实物托底',
+    '',
+    '判定纪律：',
+    '- 拿不准就维持大字型（answer "statement"），宁可少升不误升',
+    '- 只输出 JSON，不解释：[{"id":"...","template":"emotion|scene|conflict|statement","reason":"一句话"}]',
+  ].join('\n');
+
+  try {
+    var raw = await ai.text('cover_arbitrate', sys,
+      '内容清单：\n' + list + '\n\n输出 JSON 数组：',
+      { max_tokens: 600, thinking: false });
+    var m = String(raw).match(/\[[\s\S]*\]/);
+    if (!m) return {};
+    var arr = JSON.parse(m[0]);
+    var out = {};
+    var ALLOWED = { emotion: 1, scene: 1, conflict: 1 };
+    arr.forEach(function (x) {
+      if (!x || !x.id || !ALLOWED[x.template]) return;   // statement / 未知 → 忽略（维持兜底）
+      out[String(x.id)] = { template: x.template, reason: String(x.reason || '').slice(0, 60) };
+    });
+    return out;
+  } catch {
+    return {};   // fail-open：AI 不可用维持大字型
+  }
+}
+
+/** card-set 侧的只升不降守卫：cover_template 字段只接受 statement → {emotion,scene,conflict} */
+var UPGRADE_FROM_STATEMENT = { emotion: 1, scene: 1, conflict: 1 };
+export function applyArbitration(decision, coverTemplate) {
+  var v = String(coverTemplate || '').trim();
+  if (!v || !UPGRADE_FROM_STATEMENT[v]) return decision;
+  if (decision.template.id !== 'statement') return decision;   // 正则强信号优先，AI 不许碰
+  return pick(v, '灰区仲裁升级：' + describeTemplateById(v));
+}
+
+function describeTemplateById(id) {
+  var t = TEMPLATES[id];
+  return t ? t.name + '（' + t.anchor + '）' : id;
+}
