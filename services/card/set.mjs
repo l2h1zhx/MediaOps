@@ -35,6 +35,20 @@ function fileNameFor(contentId, sizeKey, themeKey, day, index) {
 }
 
 /**
+ * 共享入口：参数规范化 + plan（两条渲染路径的唯一 plan 调用点）。
+ *
+ * 为什么抽这个（2026-12-14）：renderSet（整套）和 renderCovers（三比例封面）
+ * 各自维护一份「参数规范化 + plan 调用」，今天 structure/kicker 透传就是
+ * 漏在其中一条上静默失效的 —— 排查两轮。抽成一处后，新增透传参数只改这里。
+ */
+function preparePlan(input, opts) {
+  return plan(input, {
+    watermark: input.watermark, kicker: input.kicker, hook: input.hook,
+    layout: opts.layout, structure: opts.structure,
+  });
+}
+
+/**
  * 渲染一整套。
  * @param {object} input { title, body, kicker, hook, watermark }
  * @param {object} [opts] { size, theme, contentId, outDir, date, dryRun }
@@ -45,12 +59,9 @@ export function renderSet(input, opts) {
   var sizeKey = SIZES[opts.size] ? opts.size : 'xhs';
   var themeKey = THEMES[opts.theme] ? opts.theme : 'fresh';
   var contentId = String(opts.contentId || input.contentId || 'card').trim();
-  // structure 透传（2026-12-14）：漏了这一步「大字型→色块版式」会静默失效，
-  // 实测排查了两轮才发现 renderSet 和 renderCovers 是两条独立路径。
-  var planned = plan(input, {
-    watermark: input.watermark, kicker: input.kicker, hook: input.hook,
-    layout: opts.layout, structure: opts.structure,
-  });
+  // structure 透传收口到 preparePlan（2026-12-14）：这里原来自己拼 plan 参数，
+  // 「大字型→色块版式」漏透传就静默失效，实测排查了两轮才发现是两条独立路径。
+  var planned = preparePlan(input, opts);
   var day = opts.date || stamp(new Date());
   var outDir = opts.outDir || path.join(CARD_DIR, contentId);
 
@@ -120,11 +131,9 @@ export function renderCovers(input, opts) {
   opts = opts || {};
   var themeKey = THEMES[opts.theme] ? opts.theme : 'fresh';
   var contentId = String(opts.contentId || input.contentId || 'card').trim();
-  // structure 要透传（2026-12-14）：coverStructure 由调用方按封面模板决策给出，
-  // 漏传的话「大字型」内容永远渲不出色块版式 —— 实测就是这么静默失效的。
-  var planned = plan(input, {
-    watermark: input.watermark, kicker: input.kicker, hook: input.hook, structure: opts.structure,
-  });
+  // structure 透传收口到 preparePlan（2026-12-14）：「大字型」内容漏透传
+  // 永远渲不出色块版式 —— 实测就是这么静默失效的。
+  var planned = preparePlan(input, opts);
   var coverPage = planned.pages[0];
   var outDir = opts.outDir || path.join(CARD_DIR, contentId);
   var coverDir = path.join(outDir, '封面');

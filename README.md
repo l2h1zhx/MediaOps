@@ -1,205 +1,150 @@
 # MediaOps
 
-自媒体内容运营系统（V1.0）
+自媒体内容自动化系统（V2 · 2026-12）
 
-以飞书为统一业务界面和数据中心，Mac 本地执行程序为自动化引擎，实现从信息采集到内容创作、多平台发布、数据分析和运营复盘的完整闭环。
+以飞书多维表格为唯一业务界面和数据中心，Mac 本地 Worker 为自动化引擎。
+覆盖 **热点采集 → 选题闸门 → 内容生产 → 封面配图 → 发布排期 → 人工点发布 → 链接回采 → 数据复盘** 的完整闭环。
 
-## 项目目标
+**流程里人工只做一件事：发布时点一下按钮。** 其余环节（选题取舍、内容审核、配图）全部由规则引擎自动完成。
 
-建设一套自己的自媒体内容运营系统，覆盖热点发现 → 选题策划 → 内容生产 → 图片生成 → 人工审核 → 发布排期 → 人工确认发布 → 数据回采 → 运营复盘 → 下一轮选题的完整业务闭环。
+## 平台
 
-## 运营平台
+原生支持 **5 个平台**（`services/publisher/platforms/`，有真实 DOM 适配）：
 
-支持 10 个平台：小红书、抖音、B站、视频号、微信公众号、YouTube、X、Instagram、Threads、知乎
+| 平台 | 通道 |
+|---|---|
+| 小红书 | 图文 / 视频 / 文章 |
+| 抖音 | 视频 / 图文 |
+| B站 | 视频 |
+| 视频号 | 视频（wujie Shadow DOM 表单） |
+| 快手 | 视频 |
 
-平台 DOM 适配放在独立的 Chrome 扩展里，主仓库只保留调度框架和平台无关接口。详见 [platform-capabilities.md](docs/platform-capabilities.md)。
+加平台 = 在 `platforms/` 加一个适配器 + `platforms/index.mjs` 注册一行 + `config.json` 的 `publish.platforms` 加一个 id，引擎不用改。
 
-## 技术栈
+## 技术栈与原则
 
-- Node.js 22.5+
-- Python 3.10+（按需）
-- 飞书多维表格（通过官方连接器 `lark-cli`，用本人身份读写）
-- 外部 LLM API 与图像生成 API
-- Chrome 浏览器自动化（CDP）
+- **零 npm 依赖**：Node 22 内置模块 + macOS 自带 `sips`/`osascript` + lark-cli + Chrome CDP
+- 飞书多维表格是唯一工作台（lark-cli + 用户 OAuth，不自建应用）
+- 轻量单体 Worker，SQLite 队列（`node:sqlite`），不引入微服务
+- 国内平台发布必须人工最终确认；不自动点赞/评论/私信
+- 数据回采不伪造指标；AI 生成内容不许编造数字（只有参考事实里出现的数字才能用）
 
-## 核心原则
+## 数据流
 
-1. 所有成员使用同一个飞书团队工作空间
-2. 不建设独立的用户登录系统
-3. V1.0 不建设个人私人工作区，默认团队共享
-4. 正式业务数据统一保存在飞书
-5. Mac 仅负责采集、AI 调用、浏览器操作、发布和数据同步
-6. 不运行本地大模型
-7. 国内平台发布必须人工最终确认
-8. 采用轻量单体 Worker，不引入微服务集群
+```
+trends 热点（collect-trends 每天 10/20 点采集）
+   ↓ topic-plan（每小时）AI 评估 → 8 道闸门 + 配额（topic-review 每小时）
+topics 选题（通过 → 自动进生产）
+   ↓ autoproduce（每 10 分钟，每轮 3 条）生成三行结构：标题 / 封面文案 / 正文
+contents 内容（universal 画幅配图：9:16 满幅，内容压 3:4 安全区）
+   ↓ review-sync 同步状态 → 日历任务「待发布」
+content_calendar 发布日历
+   ↓ publish-check（每小时）准备工程目录 → 【人工点发布】
+publish_records 发布记录（post_url 链接回读）
+   ↓ metrics-check（每天 10:15）无头浏览器回采播放/互动
+content_metrics + reviews 复盘（D1/D3/D7）
+```
+
+## Worker
+
+```bash
+npm start           # 常驻（launchd 开机自启 + KeepAlive）
+npm run once        # 全部 job 跑一遍再退出（改完代码先验证这个）
+npm run health      # 自检：授权 / 配置 / 10 表连通性 / 队列 / worker 进程
+npm run status      # 队列与最近运行
+```
+
+| job | 触发 | 做什么 |
+|---|---|---|
+| `health-check` | 每小时 :17 | 授权、表连通性、队列堆积 |
+| `scan-calendar` | 每 15 分钟 | 扫日历：逾期 / 今日待办 / 待人工发布 |
+| `collect-trends` | 每天 10/20 点 | 采集热点写 trends（按 dedup_key 幂等） |
+| `topic-plan` | 每小时 :00 | 新热点 AI 评估 → 打分 → 待闸门 |
+| `topic-review` | 每小时 :20 | 8 道闸门自动分流 + 配额（时政/刑事硬拦，财报有实操角度放行） |
+| `topic-sync` | 每 5 分钟 | 通过选题同步状态、补跑窗口内的断点续跑 |
+| `autoproduce` | 每 10 分钟 | 生产内容 + 自动配图（card-set / 底图叠字按模板决策）+ 建日历任务 |
+| `review-sync` | 每 10 分钟 | 内容通过 → 日历待发布（只推进不回退） |
+| `publish-check` | 每小时 :00 | 到期任务准备工程目录，等人工点发布 |
+| `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘（浏览器没开则整批跳过，不弹窗） |
+| `daily-report` | 每天 10:25 | 运营日报（待发布清单是人工唯一待办）+ 顺手清理 7 天前队列记录 |
+| `trend-archive` | 周日 03:30 | 热点归档（判过 48h 删 / 未判 7 天报警 / 被引用永不删） |
+| `data-retention` | 周日 03:45 | 数据保留策略（放弃选题 / 旧母版满 7 天删，有日历关联不删） |
+
+补跑窗口 2 小时：错过的 job 只在「短暂停摆」时补跑一次，正常关机过夜不补（防开机弹浏览器）。
+加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
+
+## 内容规则引擎（都在代码里，有测试锁定）
+
+| 层 | 规则 | 模块 |
+|---|---|---|
+| 选题 | 8 道闸门：黑名单 / 红线 detect / 缺判据+完成态实操 / 双评稳定性 / 撞车 / AI 自认做不了（转折句放行）/ 无实操 / 分数+配额 | `topic-service/topic-gate.mjs` |
+| 标题 | 8 角度库（可程序化识别 + 多样性校验）、两段式（逗号前必须放事实）、字数硬上限 | `content-service/title-angles.mjs` `copy-audit.mjs` |
+| 合规 | block=广告法极限词+诱导互动（拦+自动清理）/ warn=营销词（只提示）/ smell=AI 味 | `content-service/copy-audit.mjs` |
+| 封面文案 | cover_hook 独立生成 8~14 字 + 同源锚定（与标题共享核心对象但透露不同信息点）+ 互文双判定（冗余/脱节） | `card/cover-text.mjs` `copy-audit.mjs` |
+| 封面模板 | 六模板决策（数字/截图/冲突/情绪/场景/大字），只有冲突/情绪/场景需要 AI 底图 | `card/cover-template.mjs` |
+| 底图 | 零文字铁律（正向描述+强负向尾巴）、视觉锚点必须来自内容真实对象、通用度检测（杀「桌面+咖啡」套） | `image-service/prompts.mjs` |
+| 视觉 | 10 套预设（Editorial 衬线 6 / Swiss 无衬线 4）、越大越细字重纪律、对比度自检 | `card/presets.mjs` |
+| 画幅 | universal：9:16 生成、内容压 3:4 安全区（y[413,1565]×x[86,918]），小红书发布时自动裁一刀 | `card/index.mjs` `publish-service` |
+
+详细设计见 `docs/cover-system.md`、`docs/copy-rules.md`、`docs/visual-presets.md`、`docs/content-rules-benchmark.md`。
+
+## 测试
+
+```bash
+npm test            # 离线组 17 项，几秒跑完（改完代码必须跑）
+npm test:live       # 浏览器组 7 项：平台 DOM 探针，需要 Chrome 登录态 + CDP 9333
+```
+
+## 常用命令
+
+```bash
+npm run card:set -- <content_id> --png --write   # 出整套配图并上传飞书
+npm run image -- --cover <id> --auto --crop      # AI 底图
+npm run overlay -- --content <id> --bg <底图>     # 封面叠字
+npm run content -- --all <topic_id> xhs          # 手动生成平台版本
+npm run publish -- <task_id>                     # 发布（有头浏览器，人工确认）
+npm run metrics:mock                             # 不开额度验证回采链路
+```
+
+## 飞书环境搭建（一次性）
+
+表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 166 字段 / 20 视图），`schema.json` 由 `npm run feishu:export` 生成，别手改。
+`config/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
+
+```bash
+npm run feishu:setup     # 建 Base + 表 + 视图 + 仪表盘（可重复执行，只补缺失）
+npm run feishu:verify    # 逐字段校验
+```
+
+> **OAuth 7 天 refresh 周期**：到期跑 `lark-cli auth login --recommend`。worker 启动会检查，剩余不足 3 天打警告。
 
 ## 目录结构
 
 ```
 MediaOps/
-├── worker/                # 任务调度、队列、任务执行
-│   ├── scheduler/         # 定时调度
-│   ├── queue/             # 任务队列（SQLite）
-│   ├── jobs/              # 任务定义
-│   └── runtime/           # 运行时
-├── adapters/              # 外部能力适配层
-│   ├── feishu/            # 飞书多维表格（经 lark-cli）
-│   ├── trend-collector/   # 热点采集适配
-│   ├── publisher/         # 发布引擎适配
-│   ├── llm/               # 文本模型
-│   ├── image/             # 图像模型
-│   └── platforms/         # 平台适配器
-│       ├── xhs/           # 小红书
-│       ├── douyin/        # 抖音
-│       └── wechat-mp/     # 微信公众号
-├── services/              # 业务服务层
-│   ├── trend-service/     # 热点服务
-│   ├── topic-service/     # 选题服务
-│   ├── content-service/   # 内容服务
-│   ├── image-service/     # 图片服务
-│   ├── publish-service/   # 发布服务
-│   └── metrics-service/   # 数据指标服务
-├── config/                # 配置
-│   ├── models/            # 模型配置（官方/中转站可切换，见 docs/ai-models.md）
-│   ├── collectors/        # 采集器配置
-│   └── platforms/         # 平台配置
-├── local/                 # 本地运行时（不入库）
-│   ├── cache/             # 缓存
-│   ├── logs/              # 日志
-│   ├── queue.db           # 队列数据库
-│   └── chrome-profile/    # Chrome 登录态
-├── scripts/               # 辅助脚本
-└── vendor/                # 上游代码参考副本
+├── worker/                # 调度 + 队列（SQLite）+ 13 个 job
+├── services/              # 业务层
+│   ├── trend-service/ topic-service/ content-service/
+│   ├── image-service/ publish-service/ metrics-service/
+│   ├── card/              # 卡片渲染（plan / svg / presets / 封面模板决策 / 叠字）
+│   └── daily-report-service.mjs
+├── adapters/              # feishu / publisher / llm / image / net / trend_collector
+├── scripts/               # CLI + dev/ 测试（run-tests.mjs 聚合入口）
+├── config/                # config.json / models / collectors / trend-sources
+├── docs/                  # 设计文档
+└── local/                 # 运行时（不入库）：日志 / 队列 / 卡片 / 备份
 ```
-
-## 快速开始
-
-飞书数据中心的接入方式按用户环境自动分流：**用 WorkBuddy 的走连接器（零配置），其它 AI agent 走飞书官方 MCP。**
-
-| 环境 | 走哪条 | 前置成本 | 能建仪表盘吗 |
-|------|--------|---------|-------------|
-| WorkBuddy | 飞书连接器（`lark-cli`） | 点一下授权 | ✅ |
-| Claude Code / Cursor / Codex / 其它 | 飞书官方 MCP | 建自建应用 + 开 `bitable:app` + 发布版本 | ❌ 只能手动建 |
-| 本机有 Node + 连接器 | 跑脚本 | 一条命令 | ✅ |
-
-三条路径产出的表结构完全一致：**10 业务表 + 1 使用说明表 / 166 字段（77 必需）/ 20 视图**，并把 `base_token` + 10 个 `table_id` 写进 `config/config.json`。
-
-> **仪表盘是唯一的差异**：飞书 Open API 的仪表盘只有 `list` / `copy`，**没有创建接口**。所以走官方 MCP 的 agent 建不出 4 屏仪表盘，需在网页手动建（约 3 分钟，表和视图建完系统就能跑）。走 WorkBuddy 连接器的没有这个限制。
-
-### 方式一：交给 AI（推荐）
-
-`config/skills/feishu-bootstrap/` 是一个自包含的 skill：
-
-- `SKILL.md` —— 给 AI 执行的操作手册。开头就是一条判断：**用 WorkBuddy → 连接器；不是 → 官方 MCP**，不用用户选。
-- `schema.json` —— 平台无关的完整表结构（38 KB），每个字段同时给 `lark_cli`（字符串类型）和 `open_api`（数字码）两套映射。
-
-把它放进任何支持 skill / 自定义指令的 agent，说一句"搭飞书"，它会自己探测环境、选路线、建完、校验、出报告。
-
-**不要求目标机器有 Node。** `schema.json` 是纯数据。
-
-`schema.json` 由 `node scripts/export-schema.mjs` 从 `adapters/feishu/schema.mjs` 生成，别手改。
-
-### 方式二：跑脚本（WorkBuddy + Node 环境）
-
-```bash
-lark-cli auth status              # 确认已授权（identities.user.available: true）
-npm run feishu:setup              # 建 Base + 10 业务表 + 1 使用说明表 + 166 字段 + 20 视图 + 4 屏仪表盘
-npm run feishu:verify             # 逐字段校验
-```
-
-**可重复执行**，已存在的全部跳过，只补缺失项。
-
-| 命令 | 作用 |
-|------|------|
-| `npm run feishu:setup` | 全新搭建（自动建 Base） |
-| `node scripts/setup-feishu.mjs --base <token>` | 在已有 Base 上补齐 |
-| `node scripts/setup-feishu.mjs --dry-run` | 只看会建什么，不实际动手 |
-| `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图 |
-| `npm run feishu:verify` | 五步校验，逐字段比对 |
-| `node scripts/verify-feishu.mjs --table <key>` | 只校验某一张表 |
-| `npm run feishu:export` | 重新导出 `schema.json` |
-
-### 方式三：手动建
-
-打开 `config/skills/feishu-bootstrap/schema.json`，按 `tables[].key` 建表（表名用中文名（如「账号管理」，代码里用英文 key 映射）），按 `fields[]` 建字段（第一项必须是主字段）。
-
-> **字段类型有两套**，按你用的工具取：`lark_cli`（字符串，WorkBuddy 连接器）或 `open_api`（数字码，官方 MCP / Open API）。
-
-### 文档
-
-| 文档 | 内容 |
-|------|------|
-| [feishu-bootstrap/SKILL.md](config/skills/feishu-bootstrap/SKILL.md) | **AI 执行手册**（三条路径 + 已知的坑） |
-| [feishu-quickstart.md](docs/feishu-quickstart.md) | 人读的快速上手（路径 B） |
-| [feishu-setup-guide.md](docs/feishu-setup-guide.md) | 完整参考（表结构、视图、仪表盘、排查、lark-cli 速查） |
-| [feishu-schema.md](docs/feishu-schema.md) | 表结构与字段设计思路 |
-| [worker.md](docs/worker.md) | **Worker 机制**（队列、调度、job 开发、排查） |
-| [architecture.md](docs/architecture.md) | 系统架构 |
-| [platform-capabilities.md](docs/platform-capabilities.md) | 10 平台能力矩阵 |
-
-> **授权会过期**：lark-cli 是 7 天 refresh 周期，到期执行 `lark-cli auth login --recommend`。Worker 启动时会检查，剩余不足 3 天会打警告。
-
-## 运行 Worker
-
-```bash
-npm run once        # 立刻把所有 job 跑一遍再退出（改完代码先验证这个）
-npm start           # 常驻运行
-npm run status      # 看队列、正在执行、最近运行
-npm run health      # 自检：授权 / 配置 / 10 表连通性 / 队列
-npm run daemon:install   # 装成 macOS LaunchAgent，开机自启 + 崩溃重启
-```
-
-Worker 每 5 秒 tick 一次：到点的 job 投进队列 → 抢一个执行（并发 1）→ 回收租约过期的僵死任务。
-
-队列基于本地 SQLite（`node:sqlite`，零 npm 依赖），业务数据仍然只在飞书。
-
-| job | 触发 | 做什么 |
-|-----|------|--------|
-| `health-check` | 每 5 分钟 | 授权、10 表可读性、队列堆积、dead 任务 |
-| `scan-calendar` | 每 2 分钟 | 扫发布日历，找出逾期 / 今日待办 / 等待人工发布 |
-| `collect-trends` | 每 30 分钟 | 采集热点写 trends 表（按 dedup_key 幂等） |
-| `publish-check` | 每小时 | 到期任务 dry-run 准备，等人工发布 |
-| `metrics-check` | 每天 09:00 | 数据回采写 content_metrics + 到期复盘 |
-| `topic-plan` | 每小时 | AI 评估新热点 → 七维打分选题（待人工决策） |
-| `daily-report` | 每天 09:00 | 运营日报：昨日成果 + 今日待办 + 选题建议 + 撞车提醒 |
-
-加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
-
-## 开发阶段
-
-| 阶段 | 内容 | 状态 |
-|------|------|------|
-| P0 | 源码审计和项目初始化 | ✅ |
-| P1 | 飞书数据中心（Base + 10 张表 + 视图 + 仪表盘） | ✅ |
-| P2 | MediaOps Worker（调度、队列、飞书适配） | ✅ |
-| P3 | AI Gateway 和内容生产（文本/图片生成，官方/中转站可切换） | ✅ |
-| P4 | 热点采集（内置 6 平台 + 自定义源，幂等写入） | ✅ |
-| P5 | 发布系统（编排 + dry-run + 人工确认发布） | ✅ |
-| P6 | 数据回采和复盘（采集/人工补录 + D1/D3/D7/D30 复盘） | ✅ |
-| P7 | 整体测试和稳定运行（5 job 单轮全通） | ✅ |
-| P8 | 吸收 Easel/CreatorHub/麦田：AI选题打分、竞品分析、模板排版、数据大屏、发布防重、断点续跑 | ✅ |
-
-> P8 新增能力详见 [enhancements.md](docs/enhancements.md)。
->
-> 实测说明：P3-P6 均已在本地跑通并真实写入飞书；`MEDIAOPS_AI_MOCK=1` 可不开额度验证 AI 链路；
-> 内置热点平台与真实发布/数据回采依赖上游接口和专用 Chrome，本地环境不可达时代码链路仍可跑通
-> （用 `MEDIAOPS_SKIP_BUILTIN=1` 跳过内置平台，或走 mock/人工补录路径）。
 
 ## 安全规则
 
-- 平台账号密码不进飞书表格
-- 平台登录状态只保存在 Mac 专用 Chrome Profile
-- API Key 保存在 Mac 本地安全存储，严禁提交到 Git
-- 国内平台不自动点击最终发布按钮，必须人工确认
-- 不自动点赞、评论、私信、关注
-- 所有数据回采标注来源，不可伪造指标
+- 平台账号密码不进飞书表格；登录态只存本机专用 Chrome Profile
+- API Key 只在本地安全存储，不进 Git
+- 数据回采标注来源，不伪造指标；引用必须可查
 
 ## 致谢
 
-本项目在设计与实现上参考了两个优秀的开源项目，特此感谢原作者及开源社区：
-
 - Easel（https://github.com/ZJU-REAL/Easel）：热点采集、账号画像、选题策划、AI 内容生产的设计思路
-- 麦田 Maitian（https://github.com/CzzzzzzJ/mdldm-maitian）：发布调度、防重、人工确认、发布状态、数据采集的工程实践
+- 麦田 Maitian（https://github.com/CzzzzzzJ/mdldm-maitian）：发布调度、防重、人工确认、数据采集的工程实践
 
 ## 许可证
 

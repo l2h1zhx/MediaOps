@@ -22,9 +22,6 @@
     "metrics:mock": "MEDIAOPS_AI_MOCK=1 node --no-warnings scripts/metrics.mjs --collect --mock",
     "status": "node --no-warnings scripts/worker-ctl.mjs status",
     "alive": "node --no-warnings scripts/worker-ctl.mjs alive",
-    "watchdog": "node --no-warnings scripts/watchdog.mjs",
-    "watchdog:dry": "node --no-warnings scripts/watchdog.mjs --dry",
-    "watchdog:install": "node --no-warnings scripts/watchdog.mjs --install",
     "dead": "node --no-warnings scripts/worker-ctl.mjs dead",
     "retry": "node --no-warnings scripts/worker-ctl.mjs retry",
     "daemon:install": "node --no-warnings scripts/daemon-install.mjs install",
@@ -48,7 +45,9 @@
     "config-wizard": "node --no-warnings scripts/config-wizard.mjs",
     "guide-doc": "node --no-warnings scripts/guide-doc.mjs",
     "manual": "node --no-warnings scripts/manual-pack.mjs",
-    "chain:check": "node --no-warnings scripts/chain-check.mjs"
+    "chain:check": "node --no-warnings scripts/chain-check.mjs",
+    "test": "node --no-warnings scripts/dev/run-tests.mjs",
+    "test:live": "node --no-warnings scripts/dev/run-tests.mjs --live"
   },
   "dependencies": {},
   "devDependencies": {}
