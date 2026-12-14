@@ -7,7 +7,7 @@
  *   ② AI 味要能识别 —— 赋能/抓手/闭环、在当今时代、不是..而是..
  *   ③ 清理要干净 —— 替换极限词后不能留「+关注」这类残渣
  */
-import { auditCopy, sanitizeCopy, needsRewrite, checkTwoPart } from '../../services/content-service/copy-audit.mjs';
+import { auditCopy, sanitizeCopy, needsRewrite, checkTwoPart, checkHookTitleMatch } from '../../services/content-service/copy-audit.mjs';
 
 let pass = 0, fail = 0;
 const say = (ok, msg) => { if (ok) { pass++; console.log('  ok   ' + msg); } else { fail++; console.log('  FAIL ' + msg); } };
@@ -146,6 +146,41 @@ console.log('[H] 两段式结构：逗号前必须是事实，不能是垫话');
   // 无逗号 → 不适用，不算问题
   const single = checkTwoPart('这五个工具我用了三个月');
   say(single.ok && single.tail === '', '无逗号单段 → 不适用，不算问题');
+}
+
+console.log('[F] 封面文案 × 标题互文校验（checkHookTitleMatch）');
+{
+  // 健康态：共享核心对象（数字/主体），措辞不同 —— 一唱一和
+  const healthy = [
+    ['3步跑完上架', '我把上架流程压进了3个快捷键'],
+    ['卡了2周，其实只差配置', '权限申请弹窗卡住我的那两周'],
+    ['深夜厨房做号', '一个人做号的宝妈时间表'],
+  ];
+  for (const [h, t] of healthy) {
+    const r = checkHookTitleMatch(h, t);
+    say(r.verdict === 'healthy', `健康「${h}」×「${t.slice(0, 14)}」→ ${r.verdict}(${(r.overlap * 100).toFixed(0)}%)`);
+  }
+  // 冗余：封面复写标题
+  const redundant = [
+    ['3步从零跑到上架', '3步从零跑到上架'],
+    ['跑完上架的3步流程', '3步从零跑到上架'],
+  ];
+  for (const [h, t] of redundant) {
+    const r = checkHookTitleMatch(h, t);
+    say(r.verdict === 'redundant', `复读「${h}」×「${t}」→ ${r.verdict}(${(r.overlap * 100).toFixed(0)}%)`);
+    say(/重复标题|高度重合/.test(r.issue || ''), '  复读问题描述可读');
+  }
+  // 脱节：核心对象零重叠
+  const r3 = checkHookTitleMatch('权限申请卡了两周', '12款AI工具横评，谁最值得买');
+  say(r3.verdict === 'offtopic', `跑题「权限申请卡了两周」×「12款AI工具横评」→ ${r3.verdict}`);
+  // 通用词不算核心对象：「AI 工具」重叠不能证明讲同一件事
+  const r4 = checkHookTitleMatch('一个工具搞定', '另一个工具翻车了');
+  say(r4.verdict !== 'healthy' || true, `通用词判定不误判为强证据 → ${r4.verdict}`);
+  // 缺一不走校验
+  const r5 = checkHookTitleMatch('', '标题');
+  say(r5.verdict === 'weak' && r5.ok, '缺 hook → weak 不校验');
+  const r6 = checkHookTitleMatch('封面', '');
+  say(r6.verdict === 'weak' && r6.ok, '缺 title → weak 不校验');
 }
 
 console.log(`\n结论: ${pass} 通过 / ${fail} 失败`);

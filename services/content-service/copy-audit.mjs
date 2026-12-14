@@ -132,6 +132,113 @@ export function checkTwoPart(title) {
 }
 
 /**
+ * 封面文案 × 标题互文校验（2026-12-14）
+ *
+ * 依据（对标 GitHub 头部方案 gtrk-cover 的互文判据 + COSMOS 同源锚定）：
+ *   「只看标题不看封面，信息不完整；只看封面不看标题，也不完整；两者合起来才完整。」
+ *
+ * 两条不通过形态（都要报）：
+ *   冗余 —— 封面整句复读标题（浪费一个信号位，封面该给标题没说的那个点）
+ *   脱节 —— 封面和标题讲的不是同一件事（读者点进来有受骗感）
+ *
+ * 健康态是「部分重叠」：共享同一个核心对象（数字/主体名词），但措辞不同。
+ *   注意**允许关键词重复**——小红书会读封面文字做检索，关键词命中利于 SEO。
+ *
+ * @param {string} hook   封面文案（cover_hook，8~14 字）
+ * @param {string} title  平台标题
+ * @returns {{ok:boolean, verdict:'healthy'|'redundant'|'offtopic'|'weak', overlap:number, issue:string|null}}
+ */
+export function checkHookTitleMatch(hook, title) {
+  var h = String(hook || '').trim();
+  var t = String(title || '').trim();
+  if (!h || !t) return { ok: true, verdict: 'weak', overlap: 0, issue: null };   // 缺一不走校验
+
+  // ---- ① 冗余检测：字符 bigram 重叠率 ----
+  var bigrams = function (s) {
+    var set = {};
+    var clean = s.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
+    for (var i = 0; i < clean.length - 1; i++) {
+      var bg = clean.slice(i, i + 2);
+      set[bg] = (set[bg] || 0) + 1;
+    }
+    return set;
+  };
+  var hb = bigrams(h), tb = bigrams(t);
+  var hbKeys = Object.keys(hb);
+  if (!hbKeys.length) return { ok: true, verdict: 'weak', overlap: 0, issue: null };
+  var hit = 0;
+  hbKeys.forEach(function (k) { if (tb[k]) hit++; });
+  var overlap = hit / hbKeys.length;   // hook 的 bigram 有多少出现在标题里
+
+  // >60% = 封面几乎整句来自标题 = 复读
+  if (overlap > 0.6) {
+    return {
+      ok: false, verdict: 'redundant', overlap: overlap,
+      issue: '封面文案 ' + Math.round(overlap * 100) + '% 重复标题（「' + h + '」），封面该给标题没说的那个点',
+    };
+  }
+
+  // ---- ② 脱节检测：核心对象词（数字 + 主体名词）是否共享 ----
+  // 通用词不算核心对象 —— 「AI/工具/方法/流程」哪条内容都能用，重叠了也证明不了什么。
+  var GENERIC = /^(?:ai|app|工具|方法|流程|效率|提升|体验|使用|教程|干货|分享|实践|实测|模板|技巧|功能|系统|软件|一个|这个|那个|我的|我把|我们|你们|其实|真的|就是|不是|而是|首先|其次|最后|可以|进行|通过|已经)$/;
+  // 中文数字归一化：「两周」→「2周」，否则 hook 写「2周」标题写「两周」会被误判脱节
+  var CN_NUM = { 一: '1', 二: '2', 两: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9', 十: '10' };
+  var normalizeCnNum = function (s) {
+    return String(s).replace(/([一二两三四五六七八九十])(周|天|月|年|个|步|款|张|条|台|次|遍|小时|分钟|秒)/g, function (_, n, unit) {
+      return (CN_NUM[n] || n) + unit;
+    });
+  };
+  // 滑窗取词（2~4 字）：固定贪心切会把横跨边界的词丢掉
+  //   （「深夜厨房做号」贪心 6 字切成「深夜厨房做」+「号」，「做号」就没了 → 误判脱节）。
+  var coreWords = function (s) {
+    var segs = (normalizeCnNum(s).match(/[\u4e00-\u9fa5]{2,}|\d+/g) || []);
+    var seen = {};
+    var out = [];
+    segs.forEach(function (seg) {
+      if (/^\d+$/.test(seg)) { if (!seen[seg]) { seen[seg] = 1; out.push(seg); } return; }
+      for (var n = 2; n <= Math.min(4, seg.length); n++) {
+        for (var i = 0; i + n <= seg.length; i++) {
+          var w = seg.slice(i, i + n);
+          if (!GENERIC.test(w) && !seen[w]) { seen[w] = 1; out.push(w); }
+        }
+      }
+    });
+    return out;
+  };
+  var hc = coreWords(h), tc = coreWords(t);
+  var shared = hc.filter(function (w) { return tc.indexOf(w) >= 0; });
+
+  // ---- ③ 改写型复读：bigram 抓不到「词序重排但信息相同」的复读 ——
+  //    「跑完上架的3步流程」×「3步从零跑到上架」bigram 只有 25%，但去掉虚词后
+  //    字符高度重合。hook 的实义字符 ≥60% 出现在标题里 = 没有新增信息点。
+  //    （滑窗核心词共享率会被跨词垃圾片段稀释，字符级更稳。）
+  var STOPCHAR = /[的了是在我你他她它吗呢啊吧呀把被和与就都也很又再个之于或等很最]/g;
+  var charSet = function (s) {
+    var set = {};
+    String(s).replace(STOPCHAR, '').replace(/[^\u4e00-\u9fa50-9]/g, '').split('').forEach(function (c) { set[c] = 1; });
+    return Object.keys(set);
+  };
+  var hChars = charSet(h), tChars = charSet(t);
+  if (hChars.length >= 4) {
+    var charHit = hChars.filter(function (c) { return tChars.indexOf(c) >= 0; }).length;
+    if (charHit / hChars.length >= 0.6) {
+      return {
+        ok: false, verdict: 'redundant', overlap: overlap,
+        issue: '封面文案（' + h + '）的用字与标题高度重合，没有给出标题之外的信息点',
+      };
+    }
+  }
+
+  if (!shared.length) {
+    return {
+      ok: false, verdict: 'offtopic', overlap: overlap,
+      issue: '封面文案（' + h + '）与标题（' + t.slice(0, 20) + '）没有共同核心对象，封面讲的可能不是标题这件事',
+    };
+  }
+
+  return { ok: true, verdict: 'healthy', overlap: overlap, issue: null };
+}
+/**
  * 检查一段文案（标题 + 正文）。
  * @param {string} text
  * @returns {{block:Array,warn:Array,smell:Array,ok:boolean,summary:string}}

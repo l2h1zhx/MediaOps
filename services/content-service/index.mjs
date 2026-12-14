@@ -291,6 +291,20 @@ export class ContentService {
     }
     const safeTitle = cleanTitle;
 
+    // ---- 封面文案 × 标题互文校验（2026-12-14，对标 gtrk-cover 互文判据）----
+    // 不阻断、不自动改稿 —— 告警留给发布时人工过目（人工只做发布，正好出现在要看的时候）。
+    if (coverHook) {
+      try {
+        const { checkHookTitleMatch } = await import('./copy-audit.mjs');
+        const m = checkHookTitleMatch(coverHook, safeTitle);
+        if (m.verdict === 'redundant') {
+          console.log(`⚠️ ${platformRules.cn}封面复读标题：${m.issue}`);
+        } else if (m.verdict === 'offtopic') {
+          console.log(`⚠️ ${platformRules.cn}封面跑题：${m.issue}`);
+        }
+      } catch { /* 校验失败不影响出稿 */ }
+    }
+
     const bodyStart = rawLines.slice(1);
     const cut = [];
     const firstPara = bodyStart.find((l) => !/^#/.test(l));
@@ -548,7 +562,13 @@ export class ContentService {
       '  - 8~14 个字，越短越好，最多 14 字。',
       '  - 只传达一个信息：要么一个具体结果，要么一个反差，要么一个明确动作。',
       '  - 必须是能画出来的具体事，不要抽象判断（「效率提升」不行，「3步跑完上架」可以）。',
-      '  - 不要重复标题原话；封面和标题是一唱一和，不是复读。',
+      // 同源锚定（2026-12-14，对标 COSMOS/gtrk-cover 的互文判据）：
+      //   标题和封面文案必须共享同一个核心对象（同一数字或同一主体）——读者点进来
+      //   不能有「封面讲 A、标题讲 B」的受骗感；但两者透露**不同信息点**：
+      //   只看标题不解渴、只看封面也不完整，合起来才完整。这是「一唱一和」的可执行定义。
+      //   允许关键词重复（小红书会读封面文字做检索，关键词命中利于 SEO），但不许整句复读。
+      '  - **同源锚定（最重要）**：封面文案和标题必须讲同一个核心对象（同一个数字或同一件事的主体），但透露不同的信息点——只看标题信息不完整，只看封面也不完整，两个合起来才完整。',
+      '  - 允许出现标题里的关键词（利于搜索命中），但不许整句复读标题。',
       '  - 不要带标点收尾（末尾不加句号），不要带 emoji。',
       '  - 禁止使用：最好/第一/绝对/万能/100% 这类极限词。',
       '  - 参考句式：「3个工具顶掉手动流程」/「卡了2周，其实只差配置」/「先跑通再优化」。',
