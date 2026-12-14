@@ -27,6 +27,39 @@ function cardFiles(contentId) {
     .map((f) => path.join(dir, f));
 }
 
+/**
+ * 配图清单：优先用飞书云空间链接，本地 PNG 只作兜底。
+ *
+ * ⚠️ 为什么不能只看本地：card-set --write 上传成功后会**删掉本地 PNG**
+ *    （preview.mjs 的 deleteLocal 默认 true）。实测（2026-12-11）刚写完的手发包
+ *    「配图：0 张」，因为本地 png/ 目录已被清空 —— 而图其实好好躺在飞书云空间里。
+ *    手发包是给人照着发的，人需要的是能点开下载的链接，不是本机路径。
+ *    表里 image_file_tokens / cover_file_token 存的就是上传后的飞书链接。
+ *
+ * @returns {{items:Array<{ref:string,isUrl:boolean}>, fromTable:boolean}}
+ */
+function imageRefs(content) {
+  const split = (v) => String(v || '')
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // 表里可能混存三种形态：飞书链接 / `local:/abs/path.png` / 裸 file_token。
+  // 飞书链接直接给人点；`local:` 剥掉前缀后若文件还在就用本地路径；裸 token 拼成云盘链接。
+  const norm = (s) => {
+    const m = /^(?:[a-z0-9]+:)?local:(.+)$/i.exec(s);
+    if (m) return { ref: m[1], isUrl: false, isToken: false };
+    if (/^https?:/i.test(s)) return { ref: s, isUrl: true, isToken: false };
+    if (/^[A-Za-z0-9_-]{20,}$/.test(s)) return { ref: 'https://my.feishu.cn/file/' + s, isUrl: true, isToken: true };
+    return { ref: s, isUrl: false, isToken: false };
+  };
+  let items = split(content.image_file_tokens).map(norm);
+  // 本地路径可能已被上传后清理，过滤掉不存在的，但保留表里原本就有的远程链接
+  items = items.filter((x) => x.isUrl || fs.existsSync(x.ref));
+  if (items.length) return { items, fromTable: true };
+  const local = cardFiles(content.content_id || '');
+  return { items: local.map((ref) => ({ ref, isUrl: false })), fromTable: false };
+}
+
 /** 话题数组 → "#a #b #c" */
 function topicLine(topics) {
   const arr = Array.isArray(topics) ? topics : String(topics || '').split(/[\s,，、]+/);
@@ -44,16 +77,36 @@ export async function buildManualPack(contentId, opts = {}) {
   const title = content.platform_title || content.content_title || '';
   const body = String(content.platform_body || '').trim();
   const topics = topicLine(content.topics);
-  const imgs = cardFiles(contentId);
+  const imgsRef = imageRefs(content);
+  const imgs = imgsRef.items.map((x) => x.ref);
 
   // 日历里的定时（若已排产）
+  // ⚠️ 字段名是 content_id，不是 content_id_str（后者不存在，服务端直接报"没有该字段"）。
+  //    platform 读回来是**数组** `["小红书"]`，必须取首元素再比，否则永远匹配不上，
+  //    会静默落到 rows[0] 上，拿错平台的定时。
   let scheduled = '';
   try {
     const rows = await list('content_calendar', {
-      filter: where(F.eq('content_id_str', contentId)),
+      filter: where(F.eq('content_id', contentId)),
       all: true,
     });
-    const t = rows.find((r) => (r.platform || '') === (PLATFORM_CN[platform] || platform)) || rows[0];
+    const first = (v) => (Array.isArray(v) ? v[0] : v);
+    const want = PLATFORM_CN[platform] || platform;
+    // ⚠️ 一条内容可能对应**多条**日历任务（发过一版、又排了新一期）。
+    //    原来直接 rows[0]，实测（2026-12-11）拿到的是一条已完成任务的旧定时 12-10 03:31，
+    //    而真正待发的排在 12-11 20:00 —— 手发包上的「定时」也就跟着错了。
+    //    优先级：未完成（待发布/待审核/待修改）> 已完成，同类取 scheduled_at 最大。
+    const DONE = ['已完成', '已发布'];
+    const rank = (st) => (DONE.includes(st) ? 1 : 0);
+    const cands = rows
+      .filter((r) => first(r.platform) === want)
+      .map((r) => ({ r, ts: parseDatetime(r.scheduled_at) }))
+      .sort((a, b) => {
+        const dr = rank(first(a.r.status)) - rank(first(b.r.status));
+        if (dr) return dr;
+        return (b.ts ? b.ts.getTime() : 0) - (a.ts ? a.ts.getTime() : 0);
+      });
+    const t = (cands[0] || {}).r;
     const d = t && parseDatetime(t.scheduled_at);
     if (d) scheduled = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   } catch { /* 没排产就不写时间 */ }
@@ -72,12 +125,18 @@ export async function buildManualPack(contentId, opts = {}) {
   lines.push('## 二、正文（复制代码块内全部内容）', '', '```', fullBody, '```', '');
   lines.push('## 三、配图（按顺序上传）', '');
   if (!imgs.length) {
-    lines.push('_（这套内容还没生成配图，先跑 `npm run card:set -- ' + contentId + ' --png`）_');
+    lines.push('_（这套内容还没生成配图，先跑 `npm run card:set -- ' + contentId + ' --png --write`）_');
   } else {
-    lines.push('| 顺序 | 文件 |', '|---|---|');
-    imgs.forEach((p, i) => {
-      const tag = i === 0 ? '封面' : i === imgs.length - 1 ? '收尾' : '正文';
-      lines.push(`| ${String(i + 1).padStart(2, '0')} | \`${p}\`（${tag}） |`);
+    const anyUrl = imgsRef.items.some((x) => x.isUrl);
+    lines.push(anyUrl
+      ? '> 图在飞书云空间「MediaOps 配图」，点链接可直接预览/下载。**按下面顺序上传**：'
+      : '> 本地 PNG（还没上传飞书）。');
+    lines.push('');
+    lines.push('| 顺序 | 图 |', '|---|---|');
+    imgsRef.items.forEach((x, i) => {
+      const tag = i === 0 ? '封面' : i === imgsRef.items.length - 1 ? '收尾' : '正文';
+      const cell = x.isUrl ? `[${tag}](${x.ref})` : `\`${x.ref}\`（${tag}）`;
+      lines.push(`| ${String(i + 1).padStart(2, '0')} | ${cell} |`);
     });
   }
   lines.push('', '## 四、发布设置', '');

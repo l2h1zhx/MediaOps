@@ -34,15 +34,21 @@ async function main() {
   const platform = opt('--platform') || 'xhs';
 
   if (all) {
-    const rows = await list('content_assets', { all: true });
+    // ⚠️ 表名是 contents（中文名「内容资产库」），不是 content_assets —— 后者不存在，
+    //    原来这里直接抛「config.json 里没有表 content_assets 的 table_id」，--all 一路是死的。
+    //    另外 buildManualPack 的入参是**业务编号 content_id**（c_xxx），不是 _record_id，
+    //    传 _record_id 会在里面查不到内容。
+    const rows = await list('contents', { all: true });
+    const pick = (v) => (Array.isArray(v) ? v[0] : v);
     const targets = rows.filter((r) => {
-      const s = Array.isArray(r.review_status) ? r.review_status[0] : r.review_status;
+      const s = pick(r.review_status);
       return s === '通过' || s === '待审核';
     });
     console.log(`待导出内容：${targets.length} 条`);
     for (const r of targets) {
-      try { await one(r._record_id, platform); }
-      catch (e) { console.log(`  跳过 ${r._record_id}：${e.message}`); }
+      const cid = r.content_id || r._record_id;
+      try { await one(cid, platform); }
+      catch (e) { console.log(`  跳过 ${cid}：${e.message}`); }
     }
     return;
   }

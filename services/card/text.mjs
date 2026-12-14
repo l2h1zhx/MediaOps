@@ -194,6 +194,24 @@ export function wrapBalanced(text, maxUnits) {
   var first = wrapText(text, maxUnits);
   if (first.length < 2) return first;
 
+  // ⚠️ 优先在标点处断行（2026-12-14 加）。
+  //   实测「用AI做APP，多久能做完？」按纯贪心+均衡会断成
+  //   「用AI做 / APP，多久 / 能做完？」，把「APP」和它前面的动词割开，
+  //   读起来断意。中文标题里「，」「：」「——」是最自然的语义断点，
+  //   在这类位置断行，比行宽对齐更重要。
+  //   策略：若文本含标点，尝试「第一个标点后作为第一行」的切法，
+  //   只要切出来的行数不超过贪心结果、且不切断词，就用它。
+  var punct = splitAtFirstPunct(text);
+  if (punct) {
+    var l1 = wrapText(punct.head, maxUnits);
+    var l2 = wrapText(punct.tail, maxUnits);
+    var combined = l1.concat(l2);
+    if (combined.length === first.length && !breaksWord(combined, text)) {
+      // 行数一致 → 用标点断法（语义更自然）
+      return combined;
+    }
+  }
+
   var best = first;
   var bestScore = raggedness(first);
   var total = textUnits(text);
@@ -210,6 +228,20 @@ export function wrapBalanced(text, maxUnits) {
     if (sc < bestScore) { best = lines; bestScore = sc; }
   }
   return best;
+}
+
+/**
+ * 在第一个语义标点处把文本切成两段。
+ * 找不到可用标点（太靠前或太靠后）就返回 null，交给原有的均衡逻辑。
+ */
+function splitAtFirstPunct(text) {
+  var s = String(text || '');
+  var m = /[，,：:；;—]/.exec(s);
+  if (!m) return null;
+  var i = m.index;
+  // 断点太靠前（第一个词就断了）或太靠后（等于没断）都不合适
+  if (i < 3 || i >= s.length - 2) return null;
+  return { head: s.slice(0, i + 1), tail: s.slice(i + 1) };
 }
 
 /**

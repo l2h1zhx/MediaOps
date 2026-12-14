@@ -25,6 +25,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { list, update, create, encSelect, encDatetime } from '../../adapters/feishu/records.mjs';
 import { createContentService } from '../../services/content-service/index.mjs';
 import { platformCN } from '../../adapters/feishu/labels.mjs';
@@ -75,8 +76,11 @@ function scheduleAt(hour, minute) {
  * 「没有到期待发布任务」，最后一个环节形同虚设。
  *
  * 幂等：用「内容编号 + 平台」拼幂等键，同一份内容重复跑不会建出两条任务。
- * 状态给「待审核」而不是「待发布」—— AI 初稿不该直接进发布队列，
- * 人要看过、改过、点过审核，才轮到 publish-check 去准备。
+ *
+ * 状态（2026-12-14 用户定案「人工只做发布」）：
+ *   内容审核取消——生成后直接待发布，不再停「待审核」等人改状态。
+ *   日历任务建出来就是 `待发布`，同时把 contents.review_status 提到 `通过`，
+ *   下一轮 publish-check 就能准备。人只在最后发布时过一遍内容再点发布按钮。
  *
  * @returns {Promise<number>} 新建任务数
  */
@@ -115,7 +119,8 @@ async function scheduleCalendar(versions, master, topic, log) {
       // platform 从内容记录读回来已经是中文（写入时过了 platformCN），
       // 这里再转一次是幂等的：platformCN('小红书') 查不到 key 就原样返回
       platform: encSelect(platformCN(platformKey)),
-      status: encSelect('待审核'),
+      // 2026-12-14 起内容审核全自动：直接进发布队列，不等人改状态。
+      status: encSelect('待发布'),
       priority: encSelect(
         Array.isArray(topic.priority) ? topic.priority[0] : topic.priority || '中'
       ),
@@ -130,7 +135,76 @@ async function scheduleCalendar(versions, master, topic, log) {
     };
 
     try {
+      // 自动配图（2026-12-14 补齐全链路缺口）：内容生成后立刻出图+上传飞书，
+      // 否则发布时小红书图文没有配图。复用 CLI（card-set.mjs --png --write），
+      // 不重写渲染/上传逻辑。失败不阻断建任务——配图可以事后补，发布任务不能丢。
+      // 设 MEDIAOPS_SKIP_CARDS=1 可跳过（本地调试省时间）。
+      if (process.env.MEDIAOPS_SKIP_CARDS !== '1') {
+        try {
+          const CARD_SET = path.join(ROOT, 'scripts', 'card-set.mjs');
+          // 画幅默认 universal（2026-12-14）：9:16 满幅 + 内容压在 3:4 安全区，
+          // 一份设计两用 —— 抖音直接用 9:16，小红书裁掉上下 240px 即得 3:4。
+          // 裁切版落在 png/3x4/ 子目录，不进 image_file_tokens（否则同图发两遍）。
+          const out = execFileSync(process.execPath, ['--no-warnings', CARD_SET, contentId, '--size', 'universal', '--png', '--write'], {
+            cwd: ROOT, encoding: 'utf8', timeout: 180_000, stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          log.info(`自动配图完成 ${contentId}：${(out.match(/已上传云空间「MediaOps 配图」(\d+) 张/) || [])[1] || '?'} 张`);
+
+          // 底图封面（2026-12-14）：按内容类型决定要不要走「AI 底图 + 叠字」。
+          //
+          // 为什么不是所有稿子都生图（实测依据）：
+          //   14 条内容里只有 2 条真的需要底图，其余是数字型/截图型/大字型 ——
+          //   强行生图会得到「笔记本+咖啡」这种和内容无关的通用办公桌，
+          //   反而比纯文字卡差。所以这里先问模板决策，需要才生。
+          //
+          // 全链路失败不阻断：底图是加分项，文字卡已经能发。
+          if (process.env.MEDIAOPS_SKIP_PHOTO_COVER !== '1') {
+            try {
+              const { shouldGeneratePhoto } = await import('../../services/card/cover-template.mjs');
+              const { list: listRec, F, where } = await import('../../adapters/feishu/records.mjs');
+              const rows = await listRec('contents', { filter: where(F.eq('content_id', contentId)), all: true });
+              const c = rows[0];
+              const wantPhoto = c && shouldGeneratePhoto({
+                title: String(c.platform_title || c.content_title || ''),
+                body: String(c.platform_body || ''),
+              });
+              if (wantPhoto) {
+                const IMAGE = path.join(ROOT, 'scripts', 'image.mjs');
+                const bt = execFileSync(process.execPath, ['--no-warnings', IMAGE, '--cover', contentId, '--auto', '--crop'], {
+                  cwd: ROOT, encoding: 'utf8', timeout: 300_000, stdio: ['ignore', 'pipe', 'pipe'],
+                });
+                const bg = (bt.match(/本地底图：(.+\.(?:png|jpg))/) || [])[1];
+                if (bg) {
+                  const OVERLAY = path.join(ROOT, 'scripts', 'overlay.mjs');
+                  execFileSync(process.execPath, ['--no-warnings', OVERLAY, '--content', contentId, '--bg', bg], {
+                    cwd: ROOT, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'],
+                  });
+                  log.info(`底图封面完成 ${contentId}（该内容类型需要真实场景）`);
+                }
+              } else {
+                log.info(`跳过底图封面 ${contentId}：${(c && c.platform_title || '').slice(0, 20)} 不需要 AI 底图`);
+              }
+            } catch (e) {
+              log.warn(`底图封面失败 ${contentId}（文字卡已可用，不阻断）：${String(e.stderr || e.message).slice(0, 100)}`);
+            }
+          }
+        } catch (e) {
+          log.warn(`自动配图失败 ${contentId}（不阻断发布排期）：${String(e.stderr || e.message).slice(0, 120)}`);
+        }
+      }
+
       await create('content_calendar', fields);
+      // 内容审核取消：把内容资产库的审核状态也提到「通过」，与日历待发布对齐。
+      // review-sync 已不再需要把待审核→待发布，但状态字段要保持一致，
+      // 否则飞书里会出现「日历待发布、内容却待审核」的割裂显示。
+      const contentRid = v.recordId || v._record_id;
+      if (contentRid) {
+        try {
+          await update('contents', contentRid, { review_status: encSelect('通过') });
+        } catch (e) {
+          log.warn(`内容审核状态同步失败 ${contentId}：${e.message}`);
+        }
+      }
       created++;
     } catch (e) {
       log.warn(`建发布任务失败 ${idem}：${e.message}`);

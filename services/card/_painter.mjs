@@ -2,16 +2,20 @@
 
 import { esc } from './text.mjs';
 
-var FONT = 'PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif';
+var FONT_DEFAULT = 'PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif';
+
+/** 当前字体族，由 createPainter 按主题写进来（Editorial→衬线 / Swiss→无衬线） */
+var CUR_FONT = FONT_DEFAULT;
 
 function tx(x, y, size, fill, weight, content, extra) {
   return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" font-weight="' + weight +
-    '" fill="' + fill + '" font-family="' + FONT + '"' + (extra || '') + '>' + esc(content) + '</text>';
+    '" fill="' + fill + '" font-family="' + CUR_FONT + '"' + (extra || '') + '>' + esc(content) + '</text>';
 }
 
 export function createPainter(ctx) {
   var x = ctx.x;
   var th = ctx.theme;
+  if (th && th.font) CUR_FONT = th.font;
 
   function para(lh, size, lines) {
     return function (y) {

@@ -80,6 +80,9 @@ export function renderOverlayCover(o) {
     accent: o.accent || undefined, foot: o.foot,
     // 配色与可用区：由 scripts/overlay.mjs 分析底图后传入；不传 = 旧行为
     theme: o.theme,
+    // 预设：字体族 + 字重纪律 + 强调色（账号矩阵按号选预设）
+    preset: o.preset,
+    font: o.font, weights: o.weights, family: o.family,
     zoneTop: o.zoneTop, zoneBot: o.zoneBot,
     scrim: o.scrim,
   });

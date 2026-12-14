@@ -16,9 +16,36 @@
  */
 
 import { wrapText, wrapBalanced, textUnits } from './text.mjs';
-import { SPEC, MASK, THEME, LABEL, padRatio, pickStructure, parseCount, stripCount } from './cover-spec.mjs';
+import { SPEC, MASK, MASK_LIGHT, THEME, LABEL, padRatio, pickStructure, parseCount, stripCount } from './cover-spec.mjs';
+import { FONTS, WEIGHTS, resolvePreset, coverThemeFromPreset } from './presets.mjs';
 
-var FONT = 'PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif';
+/**
+ * 封面叠字的字体族：**跟随预设**，不再写死无衬线。
+ *
+ * ⚠️ 2026-12-14 修正：原来这里写死 `PingFang SC`（无衬线），
+ *    所有封面都是无衬线粗字，所以「太素、太丑」。
+ *    Editorial 预设要用衬线（Songti），Swiss 用无衬线（PingFang/Inter）。
+ *    字体族由 theme.font 传进来，没传就兜底无衬线。
+ */
+function fontOf(t) {
+  return (t && t.font) || FONTS.sans;
+}
+
+/**
+ * 字重：**越大越细**。
+ *
+ * ⚠️ 2026-12-14 修正（这是「封面像微商海报」的直接原因）：
+ *    原来大标题写死 700、大数字 800。90px 的字用 700，瞬间从
+ *    「瑞士国际主义/杂志感」掉到「微商海报」。
+ *    guizang-social-card-skill 把「越大越细」列为不可协商的硬规则：
+ *      大字号 → 细字重（300 上下）；小标签 → 粗（600）；
+ *    Swiss 的大字甚至要 ≤300。
+ *    这里按角色取：display(大字)=300 / hero=320 / sub=500 / label=600。
+ */
+function weightOf(t, role) {
+  var w = (t && t.weights) || WEIGHTS;
+  return w[role] != null ? w[role] : WEIGHTS[role] != null ? WEIGHTS[role] : 400;
+}
 
 export function esc(s) {
   return String(s == null ? '' : s)
@@ -26,10 +53,10 @@ export function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-export function tx(x, y, size, fill, weight, content, extra) {
+export function tx(x, y, size, fill, weight, content, extra, font) {
   return '<text x="' + Math.round(x) + '" y="' + Math.round(y) +
     '" font-size="' + Math.round(size) + '" font-weight="' + weight +
-    '" fill="' + fill + '" font-family="' + FONT + '"' + (extra || '') + '>' +
+    '" fill="' + fill + '" font-family="' + (font || FONTS.sans) + '"' + (extra || '') + '>' +
     esc(content) + '</text>';
 }
 
@@ -100,8 +127,13 @@ function bgParts(o, structure, theme) {
     //
     // 复用它而不是另写一个模板，是为了共用同一套已验证的东西：
     //   Intl.Segmenter 按词折行、断词自检、字号下限、留白区避让。
-    head.push('<rect width="' + o.w + '" height="' + o.h + '" fill="' +
-      (o.bgColor || (theme.fg === '#14181A' ? '#F4ECE8' : '#12211B')) + '"/>');
+    // ⚠️ 2026-12-14：原来纯色卡底色写死 #12211B（深绿）或 #F4ECE8，
+    //    完全没用预设的 bg —— 结果 10 套预设渲染出来的纯色卡底全一样，
+    //    swiss-ikb 的白底变成深绿，「两套视觉系统」在纯色卡上完全失效。
+    //    改成优先用预设底色（theme.tag 是 safe 的浅色底，优先用它），
+    //    其次 o.bgColor（调用方显式指定），最后才回落旧写死值。
+    var pureBg = o.bgColor || theme.bg || (theme.fg === '#14181A' ? '#F4ECE8' : '#12211B');
+    head.push('<rect width="' + o.w + '" height="' + o.h + '" fill="' + pureBg + '"/>');
   }
   return head;
 }
@@ -190,23 +222,54 @@ function fitTitle(title, contentW, h, maxLines, startRatio, availH, maxLinesOver
 }
 
 /** 小标签色块 */
-function pill(parts, x, y, text, size, accent, fgColor) {
+/**
+ * 标签胶囊。
+ *
+ * ⚠️ 2026-12-14 按视觉系统分语汇（这是两套系统最直观的差别）：
+ *   Editorial → 圆角软胶囊 + 强调色填充（杂志里的栏目标签感）
+ *   Swiss     → **直角矩形 + 只描边不填充**（瑞士国际主义明确禁止圆角卡片，
+ *                guizang 的 bad smell 里写着「no rounded cards, no shadows」）
+ * 原来一律圆角填充，所以所有预设看起来都是同一套「粉彩卡片」气质，
+ * 换成 Swiss 预设时会和整体硬朗网格对不上。
+ */
+function pill(parts, x, y, text, size, accent, fgColor, family) {
   var padX = Math.round(size * 0.7);
   var boxW = Math.round(textUnits(text) * size + padX * 2);
   var boxH = Math.round(size * 1.95);
-  parts.push('<rect x="' + Math.round(x) + '" y="' + Math.round(y) + '" width="' + boxW +
-    '" height="' + boxH + '" rx="' + Math.round(size * 0.42) + '" fill="' + accent +
-    '" opacity="0.94"/>');
-  parts.push(tx(x + padX, y + Math.round(size * 1.33), size, fgColor || '#0B0F0D', 600, text,
-    ' letter-spacing="' + Math.round(size * 0.05) + '"'));
+  var isSwiss = family === 'swiss';
+  if (isSwiss) {
+    // 直角细框：只留 1.5px 边线，内部透明
+    parts.push('<rect x="' + Math.round(x) + '" y="' + Math.round(y) + '" width="' + boxW +
+      '" height="' + boxH + '" fill="none" stroke="' + accent +
+      '" stroke-width="' + Math.max(2, Math.round(size * 0.06)) + '"/>');
+    parts.push(tx(x + padX, y + Math.round(size * 1.33), size, accent, WEIGHTS.label, text,
+      ' letter-spacing="' + Math.round(size * 0.12) + '"', null));
+  } else {
+    parts.push('<rect x="' + Math.round(x) + '" y="' + Math.round(y) + '" width="' + boxW +
+      '" height="' + boxH + '" rx="' + Math.round(size * 0.42) + '" fill="' + accent +
+      '" opacity="0.94"/>');
+    parts.push(tx(x + padX, y + Math.round(size * 1.33), size, fgColor || '#0B0F0D', 600, text,
+      ' letter-spacing="' + Math.round(size * 0.05) + '"'));
+  }
   return { w: boxW, h: boxH };
 }
 
-/** 一条强调短线 */
-function accentLine(parts, x, y, len, accent, w) {
+/**
+ * 一条强调短线。
+ *
+ * ⚠️ 2026-12-14 按视觉系统分语汇：
+ *   Swiss    → 发丝线（1-2px 细，长，克制）—— 瑞士风的「直线 + 网格」标志
+ *   Editorial → 稍粗、稍短的一道（像杂志里的短分隔/重点线）
+ */
+function accentLine(parts, x, y, len, accent, w, family) {
+  var isSwiss = family === 'swiss';
+  var strokeW = isSwiss
+    ? Math.max(1, Math.round(w * 0.0016))    // 发丝线
+    : Math.max(3, Math.round(w * 0.0038));   // 杂志短重点线
+  var lineLen = isSwiss ? Math.round(len * 1.7) : len;   // Swiss 线更长更克制
   parts.push('<line x1="' + Math.round(x) + '" y1="' + Math.round(y) + '" x2="' +
-    Math.round(x + len) + '" y2="' + Math.round(y) + '" stroke="' + accent +
-    '" stroke-width="' + Math.max(3, Math.round(w * 0.0038)) + '"/>');
+    Math.round(x + lineLen) + '" y2="' + Math.round(y) + '" stroke="' + accent +
+    '" stroke-width="' + strokeW + '"/>');
 }
 
 // ─────────────────────────── ① 陈述型 ───────────────────────────
@@ -298,23 +361,23 @@ function renderStatement(c) {
   var blockTop = y;
 
   if (c.kicker) {
-    var box = pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg);
+    var box = pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg, c.family);
     y += box.h + Math.round(c.h * 0.038);
   }
 
   var titleTop = y;
   for (var i = 0; i < fit.lines.length; i++) {
-    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, 700, fit.lines[i],
-      ' letter-spacing="' + Math.round(tSize * 0.02) + '"'));
+    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, weightOf(c, 'display'), fit.lines[i],
+      ' letter-spacing="' + Math.round(tSize * 0.02) + '"', fontOf(c)));
   }
   var textBottom = titleTop + titleH + Math.round(tSize * 0.22);
 
   if (subLines.length) {
     var lineY = textBottom + Math.round(c.h * 0.036);
-    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w);
+    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w, c.family);
     for (var j = 0; j < subLines.length; j++) {
       parts.push(tx(c.padX, lineY + Math.round(sSize * 1.5) + j * Math.round(sSize * 1.42),
-        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"'));
+        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"', fontOf(c)));
     }
     textBottom = lineY + Math.round(sSize * 1.5) + (subLines.length - 1) * Math.round(sSize * 1.42);
   }
@@ -332,7 +395,7 @@ function renderList(c) {
   var kSize = Math.round(c.h * LABEL.size);
 
   if (c.kicker) {
-    var box = pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg);
+    var box = pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg, c.family);
     y += box.h + Math.round(c.h * 0.026);
   }
 
@@ -342,13 +405,13 @@ function renderList(c) {
 
   if (got) {
     // 数字做唯一视觉焦点：超大字重 + 强调色，单位小字紧跟在同一基线上
-    parts.push(tx(c.padX, y + numSize, numSize, c.accent, 800, String(got.count),
-      ' letter-spacing="-' + Math.round(numSize * 0.025) + '"'));
+    parts.push(tx(c.padX, y + numSize, numSize, c.accent, weightOf(c, 'display'), String(got.count),
+      ' letter-spacing="-' + Math.round(numSize * 0.025) + '"', fontOf(c)));
     // 单位紧贴数字右缘。⚠️ 早先偏移了 numSize*0.06 再叠字距，看着「7　　个」中间空一格，
     // 不像一个词组。这里按数字实际字宽算，只留 4% 缝隙。
     var numW = Math.round(textUnits(String(got.count)) * numSize * 0.96);
-    parts.push(tx(c.padX + numW + Math.round(numSize * 0.04), y + numSize, uSize, c.fg, 600,
-      got.unit, ' opacity="0.96"'));
+    parts.push(tx(c.padX + numW + Math.round(numSize * 0.04), y + numSize, uSize, c.fg, weightOf(c, 'label'),
+      got.unit, ' opacity="0.96"', fontOf(c)));
     y += numSize + Math.round(c.h * 0.020);
   }
 
@@ -362,19 +425,19 @@ function renderList(c) {
   var lh = Math.round(tSize * 1.26);
   var titleTop = y;
   for (var i = 0; i < fit.lines.length; i++) {
-    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, 700, fit.lines[i],
-      ' letter-spacing="' + Math.round(tSize * 0.02) + '"'));
+    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, weightOf(c, 'display'), fit.lines[i],
+      ' letter-spacing="' + Math.round(tSize * 0.02) + '"', fontOf(c)));
   }
   var textBottom = titleTop + tSize + (fit.lines.length - 1) * lh + Math.round(tSize * 0.22);
 
   if (c.sub) {
     var sSize = Math.round(c.h * SPEC.subRatio);
     var lineY = textBottom + Math.round(c.h * 0.032);
-    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w);
+    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w, c.family);
     var subLines = wrapText(c.sub, Math.max(4, Math.floor(c.contentW / sSize))).slice(0, 2);
     for (var j = 0; j < subLines.length; j++) {
       parts.push(tx(c.padX, lineY + Math.round(sSize * 1.5) + j * Math.round(sSize * 1.42),
-        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"'));
+        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"', fontOf(c)));
     }
     textBottom = lineY + Math.round(sSize * 1.5) + (subLines.length - 1) * Math.round(sSize * 1.42);
   }
@@ -396,13 +459,13 @@ function renderContrast(c) {
   var topLabel = c.beforeLabel || '以前';
   // 「以前」标签是弱化的：暗底用半透明白，亮底要换成半透明黑，否则在浅色桌面上看不见
   var beforeTone = c.theme === 'light' ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.30)';
-  var box = pill(parts, c.padX, y, topLabel, kSize, beforeTone, c.theme === 'light' ? '#14181A' : '#FFFFFF');
+  var box = pill(parts, c.padX, y, topLabel, kSize, beforeTone, c.theme === 'light' ? '#14181A' : '#FFFFFF', c.family);
   y += box.h + Math.round(c.h * 0.022);
   if (c.before) {
     var bLines = wrapText(c.before, Math.max(4, Math.floor(c.contentW / sSize))).slice(0, 2);
     for (var b = 0; b < bLines.length; b++) {
       parts.push(tx(c.padX, y + Math.round(sSize * 1.1) + b * Math.round(sSize * 1.4),
-        sSize, c.subFg, 500, bLines[b], ' opacity="' + (c.subOpacity * 0.78).toFixed(2) + '"'));
+        sSize, c.subFg, 500, bLines[b], ' opacity="' + (c.subOpacity * 0.78).toFixed(2) + '"', fontOf(c)));
     }
     y += Math.round(sSize * 1.1) + (bLines.length - 1) * Math.round(sSize * 1.4);
   }
@@ -424,8 +487,8 @@ function renderContrast(c) {
   var tSize = fit.size;
   var lh = Math.round(tSize * 1.28);
   for (var i = 0; i < fit.lines.length; i++) {
-    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, 700, fit.lines[i],
-      ' letter-spacing="' + Math.round(tSize * 0.02) + '"'));
+    parts.push(tx(c.padX, titleTop + tSize + i * lh, tSize, c.fg, weightOf(c, 'display'), fit.lines[i],
+      ' letter-spacing="' + Math.round(tSize * 0.02) + '"', fontOf(c)));
   }
   var textBottom = titleTop + tSize + (fit.lines.length - 1) * lh + Math.round(tSize * 0.22);
 
@@ -480,22 +543,22 @@ function renderResult(c) {
 
   var y = blockTop;
   if (c.kicker) {
-    pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg);
+    pill(parts, c.padX, y, c.kicker, kSize, c.accent, c.pillFg, c.family);
     y += kickerH;
   }
 
   for (var i = 0; i < fit.lines.length; i++) {
-    parts.push(tx(c.padX, y + tSize + i * lh, tSize, c.fg, 700, fit.lines[i],
-      ' letter-spacing="' + Math.round(tSize * 0.02) + '"'));
+    parts.push(tx(c.padX, y + tSize + i * lh, tSize, c.fg, weightOf(c, 'display'), fit.lines[i],
+      ' letter-spacing="' + Math.round(tSize * 0.02) + '"', fontOf(c)));
   }
   var textBottom = y + titleH + Math.round(tSize * 0.22);
 
   if (subLines.length) {
     var lineY = textBottom + Math.round(c.h * 0.026);
-    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w);
+    accentLine(parts, c.padX, lineY, Math.round(c.contentW * 0.16), c.accent, c.w, c.family);
     for (var j = 0; j < subLines.length; j++) {
       parts.push(tx(c.padX, lineY + Math.round(sSize * 1.5) + j * Math.round(sSize * 1.42),
-        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"'));
+        sSize, c.subFg, 500, subLines[j], ' opacity="' + c.subOpacity + '"', fontOf(c)));
     }
     textBottom = lineY + Math.round(sSize * 1.5) + (subLines.length - 1) * Math.round(sSize * 1.42);
   }
@@ -504,11 +567,109 @@ function renderResult(c) {
     textBottom: Math.max(textBottom, safeBottom - Math.round(c.h * 0.01)), truncated: fit.truncated };
 }
 
+// ─────────────────────────── ⑤ 色块型 ───────────────────────────
+// 大字型内容的「视觉锚点」解法：一个大色块占据画面下半，标题压在色块上。
+//
+// 为什么需要这个（2026-12-14）：
+//   纯文字卡只有字，在信息流里没有「让眼睛停住的位置」——这正是用户说
+//   「像文字卡片」的根因。而这类内容（无数字、无实测、无强场景）又不该硬生图。
+//   依据 ponyo-cover-anchor-system 的数字型公式：**大号锚点 × 色块分割 × 悬念副标题**，
+//   色块本身就是那个锚点：它是画面里唯一的「大面积高饱和区」，一眼就撞进来。
+//
+// 和 statement 的区别：
+//   statement 是「文字压渐变底」，视觉重心全在字重上，靠字号撑；
+//   block 是「几何分割」，色块边界给画面一条硬线，极简但不空。
+function renderBlock(c) {
+  var parts = [];
+  var sSize = Math.round(c.h * SPEC.subRatio);
+  var kSize = Math.round(c.h * LABEL.size);
+
+  // 色块占画面下半 BLOCK_RATIO（455%），上方留白或留给照片主体。
+  // 比例不是随便定的：低于 0.42 色块压不住画面下半，文字会显得悬空；
+  // 高于 0.58 上半留白太窄，3:4 裁切后色块会贴到顶部。
+  var BLOCK_RATIO = 0.52;
+  var blockH = Math.round(c.h * BLOCK_RATIO);
+  var blockY = c.h - blockH;
+  // 色块上的文字用反差色：亮底配深字、深底配白字
+  var onBlock = isLightColor(c.accent) ? '#12120E' : '#FFFFFF';
+
+  parts.push('<rect x="0" y="' + blockY + '" width="' + c.w + '" height="' + blockH +
+    '" fill="' + c.accent + '"/>');
+
+  // 色块内边距：左右沿用 padX 保持全图一条竖线，
+  // 上下各留 7% 画高，避免文字贴到色块边界上显脏。
+  var innerPadY = Math.round(c.h * 0.07);
+  var innerTop = blockY + innerPadY;
+  var innerBot = c.h - innerPadY;
+  var innerH = innerBot - innerTop;
+
+  var kickerH = c.kicker ? Math.round(kSize * 1.95) + Math.round(c.h * 0.024) : 0;
+  var subLines = c.sub ? wrapText(c.sub, Math.max(4, Math.floor(c.contentW / sSize))).slice(0, 2) : [];
+  var subH = subLines.length
+    ? Math.round(c.h * 0.024) + Math.round(sSize * 1.5) + (subLines.length - 1) * Math.round(sSize * 1.42)
+    : 0;
+
+  var fit = fitTitle(c.title, c.contentW, Math.max(Math.round(innerH * 0.72), Math.round(c.h * 0.2)),
+    SPEC.maxTitleLines, SPEC.titleStartRatio * 0.96);
+  var tSize = fit.size;
+  var lh = Math.round(tSize * 1.24);
+  var titleH = tSize + (fit.lines.length - 1) * lh;
+
+  // 垂直居中于色块：kicker + 标题 + 副文案作为一整块居中，
+  // 不靠上也不靠下 —— 色块内偏上偏下都会让色块看起来「没装满」。
+  var groupH = kickerH + titleH + Math.round(tSize * 0.18) + subH;
+  var y = innerTop + Math.max(0, Math.round((innerH - groupH) / 2));
+
+  if (c.kicker) {
+    // 色块内的标签用「描边」而非填充：色块已经是高饱和面，再叠一块实色会糊成一片
+    var padX2 = Math.round(kSize * 0.7);
+    var boxW = Math.round(textUnits(c.kicker) * kSize + padX2 * 2);
+    var boxH = Math.round(kSize * 1.95);
+    parts.push('<rect x="' + Math.round(c.padX) + '" y="' + Math.round(y) + '" width="' + boxW +
+      '" height="' + boxH + '" fill="none" stroke="' + onBlock +
+      '" stroke-width="' + Math.max(2, Math.round(kSize * 0.07)) + '" opacity="0.75"/>');
+    parts.push(tx(c.padX + padX2, y + Math.round(kSize * 1.33), kSize, onBlock, weightOf(c, 'label'),
+      c.kicker, ' letter-spacing="' + Math.round(kSize * 0.1) + '"', fontOf(c)));
+    y += kickerH;
+  }
+
+  for (var i = 0; i < fit.lines.length; i++) {
+    parts.push(tx(c.padX, y + tSize + i * lh, tSize, onBlock, weightOf(c, 'display'), fit.lines[i],
+      ' letter-spacing="' + Math.round(tSize * 0.02) + '"', fontOf(c)));
+  }
+  var textBottom = y + titleH + Math.round(tSize * 0.18);
+
+  if (subLines.length) {
+    for (var j = 0; j < subLines.length; j++) {
+      parts.push(tx(c.padX, textBottom + Math.round(sSize * 1.2) + j * Math.round(sSize * 1.42),
+        sSize, onBlock, 500, subLines[j], ' opacity="0.82"', fontOf(c)));
+    }
+    textBottom = textBottom + Math.round(sSize * 1.2) + (subLines.length - 1) * Math.round(sSize * 1.42);
+  }
+
+  return { parts: parts, lines: fit.lines, size: tSize, textTop: blockY,
+    textBottom: Math.max(textBottom, innerBot), truncated: fit.truncated };
+}
+
+/** 颜色够不够亮（决定色块上用深字还是白字）。按 WCAG 相对亮度算。 */
+function isLightColor(hex) {
+  var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return false;
+  var n = parseInt(m[1], 16);
+  var c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(function (v) {
+    v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  var lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  return lum > 0.42;   // 0.42 是实测出来的分界：再低一点白字会在中灰上糊
+}
+
 var RENDERERS = {
   statement: renderStatement,
   list: renderList,
   contrast: renderContrast,
   result: renderResult,
+  // 色块型（2026-12-14）：大字型内容的视觉锚点解法，纯文字卡用
+  block: renderBlock,
 };
 
 /**
@@ -540,6 +701,32 @@ export function overlayCover(o) {
   var themeName = o.theme === 'light' ? 'light' : 'dark';
   var t = THEME[themeName];
 
+  // 预设优先：传了 preset 就用预设的配色/字体/字重。
+  // 这是账号矩阵的核心 —— 同一个渲染器，按号换预设就换风格。
+  //
+  // ⚠️ 2026-12-14 重要修正：**有底图时，文字明暗必须看照片，不能看预设 bg**。
+  //    踩过的坑：ink 预设 bg 是米白（浅底），但那张底图是深色晨光照片（均亮 53），
+  //    预设一盖就判成「亮底深字」→ 深色照片上压深色字，直接看不清。
+  //    预设的 bg 只该给**纯色卡**用（没有照片时才有意义）。
+  //    有照片时：只从预设取 font/weights/family/accent（风格），文字明暗沿用照片分析结果。
+  if (o.preset) {
+    var rp = resolvePreset(o.preset);
+    var pt = coverThemeFromPreset(rp.preset);
+    var hasPhoto = !!o.image;
+    // 照片场景：沿用调用方按明暗算好的 themeName（zone 分析给的），不采纳 pt.light
+    var effectiveLight = hasPhoto ? (o.theme === 'light') : pt.light;
+    if (!hasPhoto) themeName = pt.light ? 'light' : 'dark';
+    var baseLight = effectiveLight ? THEME.light : THEME.dark;
+    t = {
+      fg: baseLight.fg, subFg: baseLight.subFg, subOpacity: baseLight.subOpacity,
+      accent: pt.accent,
+      pillFg: baseLight.pillFg,
+      mask: effectiveLight ? MASK_LIGHT : MASK,
+      font: pt.font, weights: pt.weights, family: pt.family,
+      bg: pt.bg,
+    };
+  }
+
   var ctx = {
     w: w, h: h,
     padX: Math.round(w * padRatio(w, h)),
@@ -554,6 +741,10 @@ export function overlayCover(o) {
     // 配色与可用区：不传就是旧行为（白字 + 0.19~0.84），传了才生效
     fg: t.fg, subFg: t.subFg, subOpacity: t.subOpacity, pillFg: t.pillFg,
     theme: themeName,
+    // 字体族与字重纪律：跟随预设（Editorial→衬线 / Swiss→无衬线；越大越细）
+    font: o.font || t.font || FONTS.sans,
+    weights: o.weights || t.weights || WEIGHTS,
+    family: o.family || t.family || 'editorial',
     // 纯色大字卡：无底图，可放开排版（更大字号、更宽的可用区）
     pureCard: !o.image,
     zoneTop: o.zoneTop != null ? o.zoneTop : null,

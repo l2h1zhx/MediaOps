@@ -563,6 +563,33 @@ export class PublishService {
   }
 
   /**
+   * 小红书图文用 3:4（2026-12-14）。
+   *
+   * 背景：默认画幅改成 universal 后，出的是 9:16 满幅（内容压在中间 3:4 安全区）。
+   * 直接发小红书会变成一张长图，读者要滚动才看完 —— 而内容本来就在 3:4 区内，
+   * 裁掉上下 240px 就是完整版式。所以这里就地裁一刀，不依赖人工。
+   *
+   * 判据：比例 ≥0.72 就认为已经够接近 3:4（含方形/3:4 本身），不动；
+   * 只有明显瘦长的（9:16 = 0.5625）才裁。这样对旧内容（已经是 3:4 的）无副作用。
+   */
+  _fitImagesTo34(images) {
+    return images.map((p) => {
+      try {
+        const info = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', p], { encoding: 'utf8' });
+        const w = Number((/pixelWidth:\s*(\d+)/.exec(info) || [])[1]);
+        const h = Number((/pixelHeight:\s*(\d+)/.exec(info) || [])[1]);
+        if (!w || !h) return p;
+        if (w / h >= 0.72) return p;          // 已经是 3:4 左右，不动
+        const cropH = Math.round(w * 4 / 3);
+        if (cropH > h) return p;              // 图不够高，裁不了
+        const out = p.replace(/\.png$/i, '_34.png');
+        execFileSync('sips', ['-c', String(cropH), String(w), p, '--out', out], { stdio: 'pipe' });
+        return fs.existsSync(out) ? out : p;
+      } catch { return p; }                    // 裁失败就用原图，不挡发布
+    });
+  }
+
+  /**
    * 小红书图文通道。有图就返回结果对象；没图返回 null 让调用方回落视频通道。
    *
    * 图片从 contents.image_file_tokens 取（飞书云盘链接，逗号分隔），
@@ -580,7 +607,10 @@ export class PublishService {
 
     // 拼图源清单：多用图字段，没有就用封面
     const content = await this.getContent(prepared.contentId).catch(() => null);
-    const { images, tokens } = await this._downloadImages(content, dir);
+    const dl = await this._downloadImages(content, dir);
+    // 小红书要 3:4：universal 画幅出来的是 9:16，这里裁一刀（内容在安全区内，裁完不丢东西）
+    const images = this._fitImagesTo34(dl.images);
+    const tokens = dl.tokens;
     if (!tokens) {
       // 没有图 —— 小红书本来就只能发图或视频，交给视频通道
       return null;

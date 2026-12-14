@@ -132,7 +132,24 @@ async function main() {
   const dim = CANVAS_MAP[platform];
   if (!dim) throw new Error(`未知画幅平台「${platform}」，可用：${Object.keys(CANVAS_MAP).join('/')}`);
 
-  const title = val('--title') || (content && (content.platform_title || content.content_title)) || '自媒体封面';
+  // 封面大字来源（2026-12-14 统一）：和 card-set 走**同一个**取数函数，
+  // 保证「文字卡」和「底图叠字」两条路的封面文案完全一致。
+  // 优先级由 resolveCoverText 内部决定：人工指定 > cover_hook > 正文摘取 > 标题兜底。
+  //
+  // 为什么不能直接用 platform_title 当封面大字（实测踩的坑）：
+  //   平台标题是给「搜索 + 详情页」看的，可达 20 字；
+  //   封面大字是给「滑动 1.5~2 条/秒的人」看的，超过 12 字就读不完，
+  //   而且会在画布上被截断（实测 14 字标题触发「有一行 8 字超画布可容 6 字」告警）。
+  const { resolveCoverText } = await import('../services/card/cover-text.mjs');
+  const coverText = resolveCoverText({
+    content,
+    override: val('--title') || '',
+    body: content && content.platform_body,
+    title: content && (content.platform_title || content.content_title),
+  });
+  const title = coverText.text || '自媒体封面';
+  console.log(`  封面文案：${title}（${title.length} 字，${coverText.sourceLabel}）`);
+  if (coverText.warning) console.log(`  ⚠️ ${coverText.warning}`);
   const kicker = val('--kicker') || '';
   const foot = val('--foot') || '';
   const sub = val('--sub') || '';
@@ -170,12 +187,35 @@ async function main() {
   }
   if (!bg) console.log('  底图：无（纯色大字卡）');
 
+  // 视觉预设（2026-12-14）：和 card-set 同一套规则 ——
+  // 显式 --preset > 内容所属账号的 visual_preset > 默认。
+  // 不传的话标签还是旧的绿色圆角、字重还是旧的，和纯文字卡不是同一套视觉。
+  let preset = val('--preset') || '';
+  if (!preset && contentId) {
+    try {
+      const { list: listRec, F, where } = await import('../adapters/feishu/records.mjs');
+      const rows = await listRec('contents', { filter: where(F.eq('content_id', contentId)), all: true });
+      const accId = rows[0] && (Array.isArray(rows[0].account_id) ? rows[0].account_id[0] : rows[0].account_id);
+      if (accId) {
+        const styles = await listRec('account_styles', { all: true });
+        const mine = styles.find((s) => {
+          const a = Array.isArray(s.account_id) ? s.account_id[0] : s.account_id;
+          return a === accId;
+        });
+        const v = mine && (Array.isArray(mine.visual_preset) ? mine.visual_preset[0] : mine.visual_preset);
+        if (v) preset = String(v);
+      }
+    } catch { /* 读不到就用默认，不影响出图 */ }
+  }
+  if (preset) console.log(`  视觉预设：${preset}`);
+
   const r = renderOverlayCover({
     imageFile: bg,
     outSvg: svgPath,
     w: dim.w, h: dim.h,
     title, structure, kicker, sub, before, after,
     foot,
+    preset: preset || undefined,
     accent: val('--accent') || '',
     bgColor: val('--bg-color') || '',
     // 纯色卡没有底图可分析，默认走亮底深字（浅底深字在信息流里最稳）

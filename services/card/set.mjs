@@ -45,7 +45,12 @@ export function renderSet(input, opts) {
   var sizeKey = SIZES[opts.size] ? opts.size : 'xhs';
   var themeKey = THEMES[opts.theme] ? opts.theme : 'fresh';
   var contentId = String(opts.contentId || input.contentId || 'card').trim();
-  var planned = plan(input, { watermark: input.watermark, kicker: input.kicker, hook: input.hook, layout: opts.layout });
+  // structure 透传（2026-12-14）：漏了这一步「大字型→色块版式」会静默失效，
+  // 实测排查了两轮才发现 renderSet 和 renderCovers 是两条独立路径。
+  var planned = plan(input, {
+    watermark: input.watermark, kicker: input.kicker, hook: input.hook,
+    layout: opts.layout, structure: opts.structure,
+  });
   var day = opts.date || stamp(new Date());
   var outDir = opts.outDir || path.join(CARD_DIR, contentId);
 
@@ -55,7 +60,13 @@ export function renderSet(input, opts) {
   var pages = [];
   for (var i = 0; i < planned.pages.length; i++) {
     var page = planned.pages[i];
-    var svg = renderPage(page, { size: sizeKey, theme: themeKey });
+    // 封面不带页码/分隔线（2026-12-14）：封面是发到平台的缩略图，
+    // 上面的「01/03」是内部页码，不该露给读者；色块型下页码还会压在
+    // 深色块上看不清（实测深灰压墨褐，等于一块脏点）。
+    var svg = renderPage(page, {
+      size: sizeKey, theme: themeKey, preset: opts.preset,
+      chrome: page.role !== 'cover',
+    });
     var name = fileNameFor(contentId, sizeKey, themeKey, day, page.index);
     var full = path.join(outDir, name);
     if (!opts.dryRun) fs.writeFileSync(full, svg, 'utf8');
@@ -109,7 +120,11 @@ export function renderCovers(input, opts) {
   opts = opts || {};
   var themeKey = THEMES[opts.theme] ? opts.theme : 'fresh';
   var contentId = String(opts.contentId || input.contentId || 'card').trim();
-  var planned = plan(input, { watermark: input.watermark, kicker: input.kicker, hook: input.hook });
+  // structure 要透传（2026-12-14）：coverStructure 由调用方按封面模板决策给出，
+  // 漏传的话「大字型」内容永远渲不出色块版式 —— 实测就是这么静默失效的。
+  var planned = plan(input, {
+    watermark: input.watermark, kicker: input.kicker, hook: input.hook, structure: opts.structure,
+  });
   var coverPage = planned.pages[0];
   var outDir = opts.outDir || path.join(CARD_DIR, contentId);
   var coverDir = path.join(outDir, '封面');
@@ -118,7 +133,7 @@ export function renderCovers(input, opts) {
   var out = [];
   for (var i = 0; i < COVER_JOBS.length; i++) {
     var job = COVER_JOBS[i];
-    var svg = renderPage(coverPage, { size: job.size, theme: themeKey, chrome: false });
+    var svg = renderPage(coverPage, { size: job.size, theme: themeKey, preset: opts.preset, chrome: false });
     var svgPath = path.join(coverDir, '_src-' + job.ratio + '.svg');
     if (!opts.dryRun) fs.writeFileSync(svgPath, svg, 'utf8');
     out.push({ ratio: job.ratio, name: job.name, use: job.use, w: job.w, h: job.h, svg: svg, svgPath: svgPath, pngPath: path.join(coverDir, job.name) });

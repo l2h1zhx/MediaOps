@@ -222,9 +222,29 @@ function pack(units, layout) {
 
 function shortTitle(t, max) {
   var s = String(t || '').trim();
-  var head = s.split(/[？?！!。，,：:｜|]/)[0] || s;
-  var w = packUnits(head, max || 12);
-  return w[0] || s.slice(0, max || 12);
+  var maxW = max || 12;
+  // ⚠️ 三条实测教训（2026-12-11 收尾卡）：
+  //   ① 不能无脑按第一个逗号切 —— 正文多是「第一步，用AI工具梳理功能清单…」，
+  //      切在逗号前只剩「第一步」，四条要点全叫第X步，等于没回顾。
+  //   ② 也不能用 packUnits 按字宽硬切 —— 会切在词中间，图上出现
+  //      「…代码框架，在」这种半句，末尾还挂个逗号。
+  //   ③ 正确做法：按小句（clauses）累加，装不下就收在上一个完整小句，
+  //      并去掉尾部标点，保证每一条都是能读通的完整话。
+  var cs = clauses(s);
+  if (!cs.length) return s.slice(0, maxW);
+  // 至少凑到 MINW 个字才算「能读通」；只为凑长度允许小幅超 maxW，
+  // 否则「第三步，」这种短小句会被切剩三个字然后被上层当无效行丢掉。
+  var MINW = 10;
+  var out = '';
+  for (var i = 0; i < cs.length; i++) {
+    var next = out + cs[i];
+    if (out && textUnits(out) >= MINW && textUnits(next) > maxW) break;
+    out = next;
+  }
+  // 第一小句本身就超长（无标点的长句）→ 只能硬切，但至少不切在标点上
+  if (!out) out = cs[0];
+  out = out.replace(/[\s，,、：:；;。！？!?]+$/, '').trim();
+  return out || s.slice(0, maxW);
 }
 
 /**
@@ -244,10 +264,28 @@ function clauses(text) {
   return out;
 }
 
+/**
+ * 从正文里自动摘一句 8~14 字封面文案（导出给 cover-text.mjs 统一取数用）。
+ * 传正文文本，内部按段落切分后复用 autoHook。
+ */
+export function autoHookFrom(body) {
+  var text = String(body || '');
+  if (!text.trim()) return '';
+  var deck = parseDeck(text);
+  return autoHook(deck.segments);
+}
+
 function autoHook(segments) {
   // 封面钩子取首行开头的一到两个完整小句：把整段话拼起来再切，
   // 会把「第一段…第二段…第三段…」全塞进封面，钩子变摘要。
-  var MAX = 62, MIN = 24;
+  //
+  // ⚠️ 2026-12-14 收紧：原来 MAX=62 / MIN=24，实测出来的钩子长达 40+ 字，
+  //    在信息流缩略图（3:4 卡缩到 2.5cm 宽）里根本读不完。
+  //    小红书爆款规律（3S 定律：用户滑动 1.5~2 条/秒，封面暴露不到半秒）
+  //    要求封面只传达**一个**信息，6~14 字。
+  //    现在 MAX=14 / MIN=6，和 cover-spec 的 charsMin/charsMax 对齐。
+  //    宁可钩子短、留白多，也不要把一句话塞满封面。
+  var MAX = 14, MIN = 6;
   for (var i = 0; i < segments.length; i++) {
     for (var L = 0; L < segments[i].lines.length; L++) {
       var line = String(segments[i].lines[L] || '').trim();
@@ -263,11 +301,72 @@ function autoHook(segments) {
       }
       // 句尾是逗号/顿号/分号时去掉，否则封面上就像话没说完
       out = out.replace(/[\s，,、：:；;]+$/, '');
+      // 单个小句仍然超长（长定语从句）→ 按 MAX 硬截到最近的停顿
+      if (textUnits(out) > MAX) out = clipTo(out, MAX);
       if (!out) out = String(cs[0] || '').replace(/[\s，,、：:；;]+$/, '');
       if (out) return out;
     }
   }
   return '';
+}
+
+/** 把一段话截到不超过 maxUnits，尽量停在不切断词的位置 */
+function clipTo(s, maxUnits) {  var str = String(s || '');
+  var out = '';
+  for (var i = 0; i < str.length; i++) {
+    var ch = str[i];
+    if (textUnits(out + ch) > maxUnits) break;
+    out += ch;
+  }
+  // 末尾如果是标点/半个词，退一个字符让语义完整
+  return out.replace(/[\s，,、：:；;。.!?？!]+$/, '');
+}
+
+/**
+ * 从正文首行里剥掉 hook 已经说过的内容，返回剩余部分。
+ *
+ * @returns {string}
+ *   ''           首行被 hook 完整覆盖 → 调用方删整行
+ *   原 line       hook 不是首行前缀 → 一个字都不动（用户手工指定了 hook）
+ *   剩余小句       hook 只覆盖前半 → 保留后半，别把没说过的内容一起丢掉
+ *
+ * 关键：autoHook 会去掉钩子尾部的逗号/顿号，所以不能直接拿 hook 去原文里
+ * indexOf+slice —— 标点对不上。改用 clauses() 逐句累加、按「去标点后相等」定位边界。
+ */
+function stripHookPrefix(line, hook) {
+  var src = String(line || '').trim();
+  var h = String(hook || '').trim();
+  if (!src || !h) return src;
+  var flat = (s) => String(s || '').replace(/[\s，,、：:；;。！？!?]/g, '');
+  var fh = flat(h);
+  if (!fh) return src;
+  var fs = flat(src);
+  if (fs === fh) return '';
+  if (fs.indexOf(fh) !== 0) return src;   // hook 不是前缀 → 不匹配
+
+  var cs = clauses(src);
+  var acc = '';
+  for (var i = 0; i < cs.length; i++) {
+    acc += cs[i];
+    if (flat(acc) === fh) return cs.slice(i + 1).join('').trim();
+    if (flat(acc).length > fh.length) break;
+  }
+
+  // ⚠️ 2026-12-14 新增：hook 收紧到 14 字后，经常**停在句子中间**
+  //    （如 hook「设计评审的时候最怕一句话需求」只覆盖首句的前半），
+  //    按小句边界永远找不到精确匹配，旧逻辑会保守返回原文 → 封面和正文仍重复。
+  //    这里补一条按字符级剥离：hook 是前缀（flat 已确认），就按 flat 长度
+  //    在原文里数够对应字符数，剩下的原样保留。
+  var need = fh.length;
+  var seen = 0, cut = 0;
+  for (var j = 0; j < src.length; j++) {
+    if (/[\s，,、：:；;。！？!?]/.test(src[j])) { cut = j + 1; continue; }
+    if (seen >= need) break;
+    seen++;
+    cut = j + 1;
+  }
+  var rest = src.slice(cut).replace(/^[\s，,、：:；;。！？!?]+/, '').trim();
+  return rest || '';
 }
 
 function pad2(n) {
@@ -287,6 +386,28 @@ export function plan(input, opts) {
   if (!hook) hook = autoHook(deck.segments);
   if (!cta) cta = '收藏这篇，要用的时候照着做一遍';
 
+  // ⚠️ autoHook 取的是正文首行的**前一两个完整小句**。若不清掉，封面刚说完的话
+  //    正文第一页原样再说一遍（实测 2026-12-11：「我亲自跑了一遍从零开发流程，
+  //    复盘了真实卡点和时间成本。」封面与正文一字不差重复）。
+  //    三种情况分开处理（2026-12-14 审核补）：
+  //      ① 首行全被 hook 覆盖 → 删整行（后面还有行才删，别把唯一内容删没）
+  //      ② hook 只覆盖首行前几句 → 保留剩余小句，别整行丢
+  //      ③ hook 与首行不匹配（用户手工指定了 hook）→ 一个字都不动
+  if (hook && deck.segments.length) {
+    var seg0 = deck.segments[0];
+    if (Array.isArray(seg0.lines) && seg0.lines.length) {
+      var l0 = String(seg0.lines[0] || '').trim();
+      var rest = stripHookPrefix(l0, hook);
+      if (rest === '') {
+        if (seg0.lines.length > 1) seg0.lines = seg0.lines.slice(1);
+      } else if (rest !== l0) {
+        // 剩余部分太短（不足 8 字）读起来像半句，直接删整行更干净
+        if (String(rest).replace(/\s/g, '').length >= 8) seg0.lines[0] = rest;
+        else if (seg0.lines.length > 1) seg0.lines = seg0.lines.slice(1);
+      }
+    }
+  }
+
   var body = [];
   for (var i = 0; i < deck.segments.length; i++) {
     var seg = deck.segments[i];
@@ -305,18 +426,42 @@ export function plan(input, opts) {
     }
   }
 
-  var pages = [{ role: 'cover', kicker: kicker, title: title, hook: hook }];
+  // 封面版式（2026-12-14）：由调用方按封面模板决策传入。
+  // 大字型内容用 block（大色块当视觉锚点），其余用默认版式。
+  var coverStructure = String(opts.structure || input.structure || '').trim();
+  var pages = [{ role: 'cover', kicker: kicker, title: title, hook: hook,
+    structure: coverStructure || undefined }];
   for (var b = 0; b < body.length; b++) pages.push(body[b]);
 
   var recap = Array.isArray(opts.recap) ? opts.recap : (deck.meta.recap || []);
   if (!recap.length) {
+    // ⚠️ 原来只取每个正文页的 body[r].units[0]，一页 5 段也只出 1 条要点。
+    //    实测（2026-12-11）：收尾卡「要点回顾」只有 1 条，页面中间空出 55%，
+    //    看着像渲染失败。正确做法是**遍历所有正文单位**，优先取带步骤标记
+    //    （第一步/步骤1/①②）或数据卡这种信息密度高的行，凑够 3~4 条。
+    var all = [];
     for (var r = 0; r < body.length; r++) {
-      var u0 = body[r].units[0];
-      if (!u0 || !u0.text) continue;
-      var t0 = String(u0.text).trim();
-      // 数据卡取「数字 + 标签」，比只截数字有信息量
-      if (body[r].layout === 'data' && u0.num && u0.label) t0 = u0.num + ' ' + u0.label;
-      recap.push(shortTitle(t0, 16));
+      var us = body[r].units || [];
+      for (var ui = 0; ui < us.length; ui++) {
+        var u = us[ui];
+        if (!u || !u.text) continue;
+        var tx = String(u.text).trim();
+        if (tx.length < 6) continue;
+        var stepped = /^(?:[^\w\s]{0,2}\s*)?(?:第\s*[一二三四五1-9]\s*[段步]|步骤\s*[一二三四五1-9]|[①②③④⑤⑥⑦⑧⑨])/.test(tx);
+        var isData = body[r].layout === 'data' && u.num && u.label;
+        var line = isData ? (u.num + ' ' + u.label) : shortTitle(tx, 16);
+        // 回顾要点去掉「第一步，」「步骤1：」「①」这类引导词：
+        // 收尾卡本身已用 ①②③④ 编号，前面再挂「第一步，」是两套编号叠在一起。
+        if (!isData) line = String(line).replace(/^(?:第\s*[一二三四五1-9]\s*[段步部分]|步骤\s*[一二三四五1-9]|[①②③④⑤⑥⑦⑧⑨])\s*[，,、：:。.]?\s*/, '');
+        if (!line || String(line).replace(/\s/g, '').length < 4) continue;
+        all.push({ line: line, rank: stepped ? 0 : (isData ? 1 : 2) });
+      }
+    }
+    // 步骤行 > 数据行 > 普通行；同档保持原文顺序（稳定排序，sort 在 V8 已稳定）
+    all.sort(function (a, b) { return a.rank - b.rank; });
+    for (var ai = 0; ai < all.length && recap.length < 4; ai++) {
+      // 去重：同一句被切重复进 recap 会让收尾卡看着像复读
+      if (recap.indexOf(all[ai].line) < 0) recap.push(all[ai].line);
     }
   }
   pages.push({ role: 'closing', heading: '要点回顾', recap: recap.slice(0, 4), cta: cta });
@@ -335,6 +480,12 @@ export function plan(input, opts) {
   if (total < 3) warnings.push('整套 ' + total + ' 张不足 3 张，建议补内容');
   if (total > 9) warnings.push('共 ' + total + ' 张，超过 9 张最佳区间（平台上限 18）');
   if (total > 18) warnings.push('共 ' + total + ' 张，超平台上限 18 张，必须拆系列');
+
+  // 封面文案长度校验（2026-12-14）：爆款规律要求 6~14 字，
+  // 超过 14 字在信息流缩略图里读不完，等于白写；过短则信息量不足。
+  var hookLen = textUnits(hook);
+  if (hook && hookLen > 14) warnings.push(`封面文案 ${hookLen} 字，超过 14 字（缩略图读不完）：「${hook}」`);
+  if (hook && hookLen < 4) warnings.push(`封面文案只有 ${hookLen} 字，信息量偏少：「${hook}」`);
 
   return { pages: pages, warnings: warnings, total: total };
 }
