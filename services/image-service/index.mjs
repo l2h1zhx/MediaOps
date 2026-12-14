@@ -22,6 +22,7 @@ import { downloadBuffer } from '../../adapters/net/request.mjs';
 import { lark } from '../../adapters/feishu/client.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 import { NO_TEXT_TAIL, coverPrompt, sanitizeScene } from './prompts.mjs';
+import { stripMeta } from './strip-meta.mjs';
 import { inferScene } from './scene.mjs';
 import { CROP_SIZES, CANVAS, canvasPlatform } from './sizes.mjs';
 
@@ -135,6 +136,11 @@ export class ImageService {
     const ref = img.url || (img.b64 ? `data:image/png;base64,${img.b64.slice(0, 64)}...` : '');
     if (!ref) throw new Error('图片生成无返回（url/b64 都为空）');
 
+    // ⚠️ 这个入口**不裁切、不洗元数据**（只把 AI 原始 URL 写回表，不落地不传飞书）。
+    //    可见的「AI生成」角标和 C2PA/EXIF 都还在，不能直接拿去发。
+    //    要能发的图请用 generateCropped（CLI: image --cover <id> --crop）。
+    console.log('  ⚠️ generateCover 未做裁切/洗水印，产出仅供调试；正式出图请用 --crop');
+
     const fields = {
       cover_file_token: ref,
       updated_at: encDatetime(new Date()),
@@ -241,20 +247,26 @@ export class ImageService {
       throw new Error(`裁切失败（需要 python3 + 纯 PNG）：${e.message}`);
     }
 
-    // 4. 洗掉隐藏水印（C2PA/EXIF/XMP AI 元数据）——用 watermarks-remover 的纯 Python 标准库脚本
+    // 4. 洗掉隐藏水印（C2PA/EXIF/XMP AI 元数据）
     //    裁切只去可见角标；隐藏元数据仍留在文件里，这一步无损剥离（不动像素）。
-    const washer = path.join(ROOT, 'local', 'tools', 'watermarks-remover', 'service', 'scripts', 'clean_file.py');
+    //
+    // ⚠️ 原来调 `local/tools/watermarks-remover/.../clean_file.py`，那是一个
+    //    外部 clone 的工具放在 `local/` 下 —— 而 `local/` 整个在 .gitignore 里。
+    //    后果：换机器 / 重新 clone / 任何 AI 接手，`existsSync` 为 false，
+    //    清洗**静默跳过，不报错不告警**。现在改成项目自带的 strip-meta.mjs
+    //    （纯 Node，删 chunk 30 行），实测与 Python 版输出**逐字节一致**。
     const tmpWashed = path.join(CACHE_DIR, `washed-${Date.now()}.png`);
     let uploadFrom = tmpOut;
-    if (fs.existsSync(washer)) {
-      try {
-        const json = execFileSync('python3', [washer, tmpOut, '-o', tmpWashed, '--json'], { encoding: 'utf8' });
-        const report = JSON.parse(json);
-        if (report.changed) console.log(`  🧹 已洗掉隐藏水印：${(report.actions || []).join('、')}`);
+    try {
+      const report = stripMeta(fs.readFileSync(tmpOut));
+      if (report.changed) {
+        fs.writeFileSync(tmpWashed, report.buf);
+        console.log(`  🧹 已洗掉隐藏水印：${report.actions.join('、')}`);
         uploadFrom = tmpWashed;
-      } catch (e) {
-        console.log(`  ⚠️ 隐藏水印清理失败，用未清理版本：${e.message.slice(0, 80)}`);
       }
+    } catch (e) {
+      // 元数据残留不影响图能不能用，不阻断发布；但要说出来，不静默
+      console.log(`  ⚠️ 隐藏水印清理失败，用未清理版本：${e.message.slice(0, 80)}`);
     }
 
     // 5. 上传到飞书「MediaOps 配图」文件夹 + 设置组织内可读（所有人能看到图，本地不占空间）
@@ -276,15 +288,20 @@ export class ImageService {
     ], { allowFail: true });
 
     // 6. 清理本地临时文件（图在飞书，本地不占空间）
-    //    keepLocal=true 时保留裁好的底图 —— 因为叠字工序（overlay.mjs）需要本地文件：
+    //    keepLocal=true 时保留一份底图 —— 因为叠字工序（overlay.mjs）需要本地文件：
     //    它把底图 base64 内嵌进 SVG 再截图，没有本地文件就叠不了字。
     //    实测踩过：--crop 传完就把底图删了，紧接着 overlay 报「底图不存在」，
     //    只能从飞书重新下载一遍。所以联跑时（--crop 后接 overlay）必须留一份。
-    if (meta.keepLocal && fs.existsSync(tmpOut)) {
+    //
+    // ⚠️ 留的必须是**洗过的**那份（uploadFrom），不是 tmpOut。
+    //    原来写死 copyFileSync(tmpOut) —— 元数据还在。当时没出事是因为 overlay
+    //    走 SVG→Chrome 截图会重编码、元数据自然丢掉；但那是下游偶然兜住上游的错，
+    //    不能算设计正确。
+    if (meta.keepLocal && fs.existsSync(uploadFrom)) {
       const keepPath = path.join(CACHE_DIR, meta.name || `bg-${Date.now()}.png`);
       fs.mkdirSync(path.dirname(keepPath), { recursive: true });
-      fs.copyFileSync(tmpOut, keepPath);
-      for (const f of [tmpIn, tmpWashed]) if (fs.existsSync(f)) fs.unlinkSync(f);
+      fs.copyFileSync(uploadFrom, keepPath);
+      for (const f of [tmpIn, tmpOut, tmpWashed]) if (fs.existsSync(f)) fs.unlinkSync(f);
       return { url: feishuUrl, fileToken, target: config.target, name, localPath: keepPath };
     }
     for (const f of [tmpIn, tmpOut, tmpWashed]) {

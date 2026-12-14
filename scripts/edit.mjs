@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createModelScopeEdit, ModelScopeEditClient } from '../adapters/image/modelscope-edit.mjs';
+import { stripMeta } from '../services/image-service/strip-meta.mjs';
 import { list, update, loadConfig, encDatetime } from '../adapters/feishu/records.mjs';
 import { downloadBuffer } from '../adapters/net/request.mjs';
 import { lark } from '../adapters/feishu/client.mjs';
@@ -67,18 +68,18 @@ async function postProcess(url, nameHint, size, seq) {
     console.log(`  ⚠️ 裁切失败，用原图：${e.message.slice(0, 80)}`);
   }
 
-  // 洗隐藏水印（C2PA/EXIF）
-  const washer = path.join(ROOT, 'local', 'tools', 'watermarks-remover', 'service', 'scripts', 'clean_file.py');
+  // 洗隐藏水印（C2PA/EXIF）—— 与 image-service 共用同一份实现（strip-meta.mjs）。
+  // 原来这里各写一份、调 local/tools 下的 Python 脚本，换机器就静默跳过。
   let uploadFrom = tmpIn;
-  if (fs.existsSync(washer)) {
-    try {
-      const json = execFileSync('python3', [washer, tmpIn, '-o', tmpWashed, '--json'], { encoding: 'utf8' });
-      const report = JSON.parse(json);
-      if (report.changed) console.log(`  🧹 已洗掉隐藏水印：${(report.actions || []).join('、')}`);
+  try {
+    const report = stripMeta(fs.readFileSync(tmpIn));
+    if (report.changed) {
+      fs.writeFileSync(tmpWashed, report.buf);
+      console.log(`  🧹 已洗掉隐藏水印：${report.actions.join('、')}`);
       uploadFrom = tmpWashed;
-    } catch (e) {
-      console.log(`  ⚠️ 隐藏水印清理失败，用未清理版本：${e.message.slice(0, 80)}`);
     }
+  } catch (e) {
+    console.log(`  ⚠️ 隐藏水印清理失败，用未清理版本：${e.message.slice(0, 80)}`);
   }
 
   // 规范命名并上传飞书配图文件夹

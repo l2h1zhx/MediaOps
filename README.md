@@ -39,8 +39,8 @@ trends 热点（collect-trends 每天 10/20 点采集）
 topics 选题（通过 → 自动进生产）
    ↓ autoproduce（每 10 分钟，每轮 3 条）生成三行结构：标题 / 封面文案 / 正文
 contents 内容（universal 画幅配图：9:16 满幅，内容压 3:4 安全区）
-   ↓ review-sync 同步状态 → 日历任务「待发布」
-content_calendar 发布日历
+   ↓ autoproduce 同时建日历任务「待发布」（内容直接置「通过」，无人工审核）
+content_calendar 发布日历（唯一待办中心）
    ↓ publish-check（每小时）准备工程目录 → 【人工点发布】
 publish_records 发布记录（post_url 链接回读）
    ↓ metrics-check（每天 10:15）无头浏览器回采播放/互动
@@ -65,12 +65,11 @@ npm run status      # 队列与最近运行
 | `topic-review` | 每小时 :20 | 8 道闸门自动分流 + 配额（时政/刑事硬拦，财报有实操角度放行） |
 | `topic-sync` | 每 5 分钟 | 通过选题同步状态、补跑窗口内的断点续跑 |
 | `autoproduce` | 每 10 分钟 | 生产内容 + 自动配图（card-set / 底图叠字按模板决策）+ 建日历任务 |
-| `review-sync` | 每 10 分钟 | 内容通过 → 日历待发布（只推进不回退） |
 | `publish-check` | 每小时 :00 | 到期任务准备工程目录，等人工点发布 |
-| `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘（浏览器没开则整批跳过，不弹窗） |
-| `daily-report` | 每天 10:25 | 运营日报（待发布清单是人工唯一待办）+ 顺手清理 7 天前队列记录 |
+| `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘 + 链接回读（浏览器没开则整批跳过，不弹窗） |
+| `daily-report` | 每天 10:25 | 运营日报（待发布清单是人工唯一待办） |
 | `trend-archive` | 周日 03:30 | 热点归档（判过 48h 删 / 未判 7 天报警 / 被引用永不删） |
-| `data-retention` | 周日 03:45 | 数据保留策略（放弃选题 / 旧母版满 7 天删，有日历关联不删） |
+| `data-retention` | 周日 03:45 | 数据保留（放弃选题 / 旧母版满 7 天删 / 工程目录图片 / 本地缓存过期清） |
 
 补跑窗口 2 小时：错过的 job 只在「短暂停摆」时补跑一次，正常关机过夜不补（防开机弹浏览器）。
 加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
@@ -124,7 +123,7 @@ npm run feishu:verify    # 逐字段校验
 
 ```
 MediaOps/
-├── worker/                # 调度 + 队列（SQLite）+ 13 个 job
+├── worker/                # 调度 + 队列（SQLite）+ 12 个 job
 ├── services/              # 业务层
 │   ├── trend-service/ topic-service/ content-service/
 │   ├── image-service/ publish-service/ metrics-service/

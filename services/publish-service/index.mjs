@@ -406,29 +406,31 @@ export class PublishService {
       if (!m) return { status: 'invalid_data_url', hint: 'data URL 格式不正确' };
       buf = Buffer.from(m[2], 'base64');
     } else if (/^https?:\/\//i.test(coverRef)) {
-      // ⚠️ 飞书的「组织内可阅读」链接**不能用 fetch 直接下**：
-      //    它返回的是一整页登录 HTML，状态码还是 200，看着像成功。
-      //    实测两个封面都成了 92KB 的 HTML 却被存成 cover-3x4.png，
-      //    要不是 sips 读不出尺寸，这张 HTML 就一路传给平台了。
-      //    真链接一定带 /file/ 且是 feishu 域名 → 直接拒绝，改用 token。
-      if (/feishu\.cn\/file\//i.test(coverRef)) {
-        const tok = (coverRef.match(/\/file\/([A-Za-z0-9]+)/) || [])[1];
-        return {
-          status: 'need_token',
-          hint: `cover_file_token 存的是飞书页面链接（${tok || '?'}），机器下载会拿到登录页。` +
-            '改存 file_token，或把封面图放到 封面/ 目录',
-        };
-      }
-      try {
-        const res = await fetch(coverRef);
-        if (!res.ok) return { status: 'fetch_failed', hint: `封面下载失败 HTTP ${res.status}` };
-        const ct = String(res.headers.get('content-type') || '');
-        buf = Buffer.from(await res.arrayBuffer());
-        if (!/^image\//i.test(ct) || looksLikeHtml(buf)) {
-          return { status: 'not_image', hint: `封面链接返回的不是图片（content-type=${ct || '空'}）` };
+      // 飞书云盘链接必须走 lark-cli 下载（OAuth 鉴权），裸 fetch 只会拿到登录页。
+      //
+      // ⚠️ 这里原来直接 return need_token 拒绝，理由是「页面链接 fetch 回来是登录 HTML」。
+      //    那个理由成立，但结论过时了：链接里的 token（/file/<token>）本身可以直接
+      //    `lark drive +download` 拿到真图。实测（2026-12-14）
+      //    `--file-token KyiEbHqAZoQVqXx0weMcj5Kunvg` → 784638 字节 PNG 1056×1408。
+      //    拒绝的后果是发布强制依赖本地图片：飞书存了不代表能用，本地删了就发不出去，
+      //    与「上传飞书、不保留本地」的设计直接矛盾。所以现在改成提取 token 走下载。
+      const tokMatch = coverRef.match(/feishu\.cn\/file\/([A-Za-z0-9]+)/i);
+      if (tokMatch) {
+        const got = downloadByFileToken(tokMatch[1], path.join(dir, '封面', '_tok' + path.extname(target)));
+        if (!got.ok) return { status: 'token_failed', hint: got.hint };
+        src = got.path;
+      } else {
+        try {
+          const res = await fetch(coverRef);
+          if (!res.ok) return { status: 'fetch_failed', hint: `封面下载失败 HTTP ${res.status}` };
+          const ct = String(res.headers.get('content-type') || '');
+          buf = Buffer.from(await res.arrayBuffer());
+          if (!/^image\//i.test(ct) || looksLikeHtml(buf)) {
+            return { status: 'not_image', hint: `封面链接返回的不是图片（content-type=${ct || '空'}）` };
+          }
+        } catch (e) {
+          return { status: 'fetch_failed', hint: `封面下载失败：${e.message}` };
         }
-      } catch (e) {
-        return { status: 'fetch_failed', hint: `封面下载失败：${e.message}` };
       }
     } else {
       // 纯 file_token → 走飞书 drive 下载接口（带 OAuth，无需浏览器登录态）

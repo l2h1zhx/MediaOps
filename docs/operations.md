@@ -91,7 +91,10 @@ node worker/runtime/main.mjs --once --force  # 单轮全 job（测试用）
 npm run daemon:install                     # 装机自启（macOS launchd）
 ```
 
-5 个 job：health-check / scan-calendar / collect-trends / publish-check / metrics-check。
+12 个 job：health-check / scan-calendar / collect-trends / topic-plan / topic-review /
+topic-sync / autoproduce / publish-check / metrics-check / daily-report / trend-archive / data-retention
+（完整触发时间与职责见 README「Worker」表）。
+
 单实例锁在 `local/worker.lock`，队列在 `local/queue.db`；进程被强杀后先删锁再跑。
 
 ## 六、P8 增强命令

@@ -215,6 +215,40 @@ export function cleanupTmp() {
   }
 }
 
+/**
+ * 清掉 1 小时前的临时载荷（rec-/upd-/batch-*）。
+ *
+ * 为什么必须有：每次飞书写操作都往 .tmp 落一份 `--json @` 载荷（lark-cli 只吃
+ * cwd 下相对路径），写入完成后没有任何人删它。实测（2026-12-14）攒了 4949 个
+ * 文件 / 22MB —— 一个月量级就是上万个 inode，纯垃圾。
+ *
+ * 保留 1 小时而不是全清：worker 与脚本可能并发写，删掉正在被引用的载荷会让
+ * 那次写操作失败。1 小时远大于单次 lark 调用的时长，安全。
+ */
+export function pruneTmp(maxAgeMs = 60 * 60_000) {
+  let removed = 0;
+  try {
+    if (!fs.existsSync(TMP_DIR)) return 0;
+    const cutoff = Date.now() - maxAgeMs;
+    for (const name of fs.readdirSync(TMP_DIR)) {
+      // 只删本模块生成的运行时载荷，别碰 .tmp/backup 这类人工留档
+      if (!/^(rec|upd|batch|batchupd|add|fields)-/.test(name)) continue;
+      const p = path.join(TMP_DIR, name);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) {
+          fs.unlinkSync(p);
+          removed += 1;
+        }
+      } catch {
+        /* 单个文件删不掉不影响其余 */
+      }
+    }
+  } catch {
+    /* .tmp 不可读就放弃，不影响主流程 */
+  }
+  return removed;
+}
+
 // ---------- 错误诊断 ----------
 
 /** 把错误翻译成可执行的下一步提示 */

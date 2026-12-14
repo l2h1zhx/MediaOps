@@ -5,7 +5,7 @@
  * 任何一项不过就抛错，让队列记一条失败，日志里能看到。
  */
 
-import { authStatus } from '../../adapters/feishu/client.mjs';
+import { authStatus, pruneTmp } from '../../adapters/feishu/client.mjs';
 import { list, loadConfig } from '../../adapters/feishu/records.mjs';
 import { TABLE_KEYS } from '../../adapters/feishu/schema.mjs';
 
@@ -81,6 +81,16 @@ export default {
       if (pruned.tasks) log.info(`队列清理：删 ${pruned.tasks} 条已完成任务 / ${pruned.runs} 条执行记录`);
     } catch (e) {
       log.warn(`队列清理失败：${e.message}`);
+    }
+
+    // 5. .tmp 载荷清理（同上：系统维护归自检）。
+    // 每次飞书写操作落一份 `--json @` 载荷，没人删会无限涨 —— 实测攒了 4949 个 / 22MB。
+    // 留 1 小时，避开并发写入中的载荷。
+    try {
+      const n = pruneTmp();
+      if (n) log.info(`.tmp 清理：删 ${n} 个过期载荷`);
+    } catch (e) {
+      log.warn(`.tmp 清理失败：${e.message}`);
     }
 
     const report = {
