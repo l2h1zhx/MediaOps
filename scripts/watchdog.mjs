@@ -1,7 +1,15 @@
 /**
- * Worker 看门狗
+ * Worker 看门狗 —— ⚠️ 已于 2026-12-14 废弃，launchd 服务已卸载
  *
- * 为什么必须有这个东西（2026-12-11 事故的直接教训）：
+ * 废弃原因：worker.plist 后来改成 KeepAlive=true（launchd 原生保证进程死了自动重启），
+ * 本脚本的「探测+拉起」职责被完全覆盖。两套并存反而互相抢锁：
+ * watchdog 用 node v22、launchd worker 用 v24，12-14 凌晨同时拉起过两个进程，
+ * 日志里刷「已有 Worker 在运行」。现只保留 launchd worker 一套（系统原生、零额外代码）。
+ *
+ * 下面保留当年的事故分析，供以后理解为什么 worker.plist 必须有 KeepAlive。
+ * 需要手动探活时用 `npm run alive`；不要再 `npm run watchdog:install`。
+ *
+ * 为什么曾经必须有这个东西（2026-12-11 事故的直接教训）：
  *   12-10 19:28 worker 停了，直到 12-11 11:41 才被人发现，**中间 16 小时全系统停摆**。
  *   原有的 health-check 跑在 worker 自己的队列里 —— worker 死了它就跟着死，
  *   **自己查不出自己死了**。日志里 800 行错误也没人看，因为「看日志的也是它自己」。
@@ -132,6 +140,11 @@ function install() {
   }
 }
 
-if (INSTALL) { install(); process.exit(0); }
+if (INSTALL) {
+  console.error('已废弃（2026-12-14）：worker.plist 的 KeepAlive=true 已覆盖本脚本职责。');
+  console.error('不要再装 watchdog——它和 launchd worker 用不同 node 版本，会互抢锁。');
+  console.error('需要探活用 npm run alive；需要保活靠 launchd worker 的 KeepAlive。');
+  process.exit(1);
+}
 const r = checkOnce();
 process.exit(r.alive ? 0 : 0);   // 看门狗本身永远算成功，不因「发现故障」而让 launchd 记失败

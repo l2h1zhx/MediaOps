@@ -96,10 +96,17 @@ async function main() {
 
   // 4. 调度器 + 消费者
   const jobs = jobMap();
+  // 补跑窗口可配（分钟）：默认 2 小时，只在崩溃/短暂断档时补。
+  // 设 0 表示完全不补跑。开机过夜这种长断档不该回放一整晚的 job ——
+  // 12-14 就是补跑 metrics-check 把专用 Chrome 弹了出来。
+  const catchUpMin = Number(wcfg.catch_up_window_minutes);
   const scheduler = new Scheduler({
     queue,
     log: (m, o) => logger.log(m, o),
     state: createStateStore(db),
+    maxCatchUpMs: Number.isFinite(catchUpMin) && catchUpMin >= 0
+      ? catchUpMin * 60 * 1000
+      : undefined,
   });
   for (const job of jobs.values()) scheduler.register(job);
 

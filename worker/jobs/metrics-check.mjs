@@ -19,11 +19,20 @@ export default {
     const ms = createMetricsService();
 
     const collect = await ms.collectAll({});
-    log.info(
-      `数据回采完成：新增=${collect.total_created} 更新=${collect.total_updated} 错误=${collect.errors.length}`
-    );
-    for (const err of collect.errors) {
-      log.warn(`采集 ${err.publish_id} 失败：${err.error}`);
+    // 浏览器没开是**正常且预期**的状态：专用 Chrome 只在人工发布时打开，
+    // 采集蹭它的登录态。开机补跑时浏览器当然没开——这时静默跳过，不刷错误、
+    // 也不去拉浏览器（拉了就是开机弹一堆页面的事故）。
+    // ⚠️ 但只跳过「采集」，不能连复盘一起跳过：ensureDailyReviews() 只读飞书里的
+    //    content_metrics/reviews，不碰浏览器，浏览器开着还是关着都照常生成。
+    if (collect.browser_off) {
+      log.info('专用 Chrome 未运行，跳过数据回采（未打开浏览器）；发布时打开后再采集');
+    } else {
+      log.info(
+        `数据回采完成：新增=${collect.total_created} 更新=${collect.total_updated} 错误=${collect.errors.length}`
+      );
+      for (const err of collect.errors) {
+        log.warn(`采集 ${err.publish_id} 失败：${err.error}`);
+      }
     }
 
     const reviews = await ms.ensureDailyReviews();
@@ -34,11 +43,12 @@ export default {
     }
 
     return {
-      collected: collect.collected.length,
+      collected: collect.browser_off ? 0 : collect.collected.length,
       total_created: collect.total_created,
       total_updated: collect.total_updated,
       errors: collect.errors.length,
       reviews: reviews.generated.length,
+      ...(collect.browser_off ? { browser_off: true } : {}),
     };
   },
 };

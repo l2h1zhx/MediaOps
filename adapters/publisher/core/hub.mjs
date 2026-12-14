@@ -304,7 +304,9 @@ async function collectMetrics(ep) {
   const pj = loadProject(ep.dir), day = today(), lines = []; let total = 0, totalDelta = 0, any = false;
   const tasks = getTasks(ep.id).filter(t => canPublish(t.platform) && collectors[t.platform] && pj.platforms[t.platform] && t.state === 'published' && !SKIP_METRICS.includes(t.platform));
   if (!tasks.length) return null;
-  await drv.ensure();
+  // MEDIAOPS_HEADLESS=1 由 metrics-service 在无人值守采集时注入：无头、不弹窗。
+  // 复用已有登录态的专用 Chrome profile；发布路径不带此变量，照常有头可点按钮。
+  await drv.ensure({ headless: process.env.MEDIAOPS_HEADLESS === '1' });
   for (const t of tasks) {
     const fn = collectors[t.platform], p = pj.platforms[t.platform];
     let m = null; try { m = await fn({ url: t.url, p, detail: t.detail }); } catch (e) { log(ep.id, t.platform, 'metrics-error', e.message); }

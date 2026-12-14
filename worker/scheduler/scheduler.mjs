@@ -41,8 +41,9 @@ export class Scheduler {
    * @param {object} opts
    * @param {import('../queue/queue.mjs').Queue} opts.queue
    * @param {(msg:string, extra?:object)=>void} [opts.log]
+   * @param {number} [opts.maxCatchUpMs] 补跑窗口；不传用默认 2 小时
    */
-  constructor({ queue, log, state }) {
+  constructor({ queue, log, state, maxCatchUpMs }) {
     this.queue = queue;
     this.log = log || (() => {});
     this.jobs = new Map();
@@ -54,10 +55,18 @@ export class Scheduler {
      */
     this.state = state || null;
     /**
-     * 补跑上限（7 天）：笔记本合盖放一周这种事不该触发补跑 ——
-     * 补的是「重启」，不是「补完整个历史」。
+     * 补跑上限（默认 2 小时）：只在「短暂停摆」时补跑，正常关机过夜不补。
+     *
+     * 为什么从 7 天收窄到 2 小时（2026-12-14 开机弹 Chrome 事故的第二个教训）：
+     *   7 天窗口下，每天开机都会把昨晚到今早错过的 job 全部补跑一遍。
+     *   12-14 实测开机一次补跑 11 个 job、最晚的晚了 3693 分钟，其中 metrics-check
+     *   直接拉起专用 Chrome 弹了一堆页面。补跑本意是「进程崩了马上自愈」，
+     *   不是「把关机这段时间的历史全部回放」——后者既无业务价值又制造副作用。
+     *   2 小时覆盖崩溃重启 / 短暂断网；超过它就从当前时刻往后正常排，不补账。
+     *
+     *   需要更长窗口时用 maxCatchUpMs 显式覆盖（如离线数采场景）。
      */
-    this.maxCatchUpMs = 7 * 24 * 3600 * 1000;
+    this.maxCatchUpMs = maxCatchUpMs ?? (2 * 3600 * 1000);
   }
 
   /**

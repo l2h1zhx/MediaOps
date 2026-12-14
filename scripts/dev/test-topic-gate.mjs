@@ -48,9 +48,9 @@ console.log('\n[B] 闸门 0：题材黑名单命中 → 自动放弃');
     [{ topic_title: '中央经济工作会议在北京举行', trend_score: 8.9 }, '时政'],
     [{ topic_title: '你的工作 也是宏观经济的大事', trend_score: 8.51 }, '宏观/时政'],
     [{ topic_title: '《科技向新》里的AI提效：我把政府报告的关键词，变成了3个办公场景', trend_score: 8.61 }, '政府报告'],
-    [{ topic_title: '黄仁勋年薪降至1美元', trend_score: 8.9 }, '财报/薪资'],
-    [{ topic_title: '英伟达第三财季营收1158.44亿美元', trend_score: 8.45 }, '财报'],
     [{ topic_title: '派早报：Google 发布 Nano Banana 3 等', trend_score: 8.41 }, '资讯流水账'],
+    // ⚠️ 「黄仁勋年薪」「英伟达营收」2026-12-14 已从 block 移出（用户要求放开）：
+    //    财报/薪酬是公开商业信息，可以做「AI 解读财报/薪酬结构」。见下方 [B2] 反向断言。
     [{ topic_title: '2026 年，你见过最离谱的学术造假是什么？', trend_score: 7.86 }, '提问体'],
     [{ topic_title: '如何看待诉状披露 Dario 亲自批准BT下载盗版书库', trend_score: 8.12 }, '如何看待'],
     // 收益保证是法律线，不属于「收益表达」
@@ -62,6 +62,45 @@ console.log('\n[B] 闸门 0：题材黑名单命中 → 自动放弃');
     const v = judgeTopic(cleanTopic(over));
     say(v.decision === 'auto_reject' && v.gate === 'topic_rules',
       `${tag}「${over.topic_title.slice(0, 26)}」→ 放弃（实际 ${v.decision}/${v.gate}）`);
+  }
+}
+
+console.log('\n[B2] 财报/薪酬/内部信：2026-12-14 用户要求放开 → 应能通过');
+{
+  // 财报/营收/年薪从 block 移出（改成 detect），有「撇开本体、只讲自己实操」的切入角度就放行
+  const passCases = [
+    ['黄仁勋年薪降至1美元',
+      '不是追踪薪资变化，而是拆解英伟达财报里的AI基础设施支出与毛利率数据，告诉读者AI提效的核心价值是降本增效而非直接换钱'],
+    ['英伟达营收1158.44亿美元',
+      '不谈英伟达财报本身，只聊其背后AI算力落地带来的工具可用性——拆解自己实际跑通的AI提效流程'],
+    ['字节内部全员信曝光：我用AI把AI提效建议做成了可执行清单',
+      '把字节内部全员信里公开的AI提效要求，拆解成可直接套用的AI提效工作流，只讲自己跑通过的流程'],
+  ];
+  for (const [title, angleText] of passCases) {
+    const angle = parseAngle(cleanTopic().topic_angle);
+    angle['切入角度'] = angleText;
+    const v = judgeTopic(cleanTopic({ topic_title: title, trend_score: 8.5, topic_angle: JSON.stringify(angle) }), { quota: 99 });
+    say(v.decision === 'auto_pass', `「${title.slice(0, 24)}」→ 放行（实际 ${v.decision}/${v.gate}）`);
+  }
+  // 但纯播报（没有撇开本体的加工角度）仍要人看，不能放行
+  {
+    const v = judgeTopic(cleanTopic({ topic_title: '英伟达第三财季营收1158.44亿美元', trend_score: 8.45 }));
+    say(v.decision === 'human' && v.gate === 'detect', `纯财报播报无加工角度 → 人看（实际 ${v.decision}/${v.gate}）`);
+  }
+}
+
+console.log('\n[B3] 时政/刑事：硬红线，即使有实操角度也必须放弃');
+{
+  const hardCases = [
+    ['中央经济工作会议在北京举行', 'AI 视角拆解会议关键词，我跑通了 3 个办公场景'],
+    ['总书记讲话背景下，文艺工作者如何用 AI 提效？我们跑通的 3 个工作流', '我们跑通的 3 个工作流，拆解成可套用模板'],
+    ['杨有林22亿受贿案：AI办公人，如何看懂权力下的财务红线？', '用 AI 拆解财务红线，我跑通了一套核查流程'],
+  ];
+  for (const [title, angleText] of hardCases) {
+    const angle = parseAngle(cleanTopic().topic_angle);
+    angle['切入角度'] = angleText;
+    const v = judgeTopic(cleanTopic({ topic_title: title, trend_score: 8.5, topic_angle: JSON.stringify(angle) }));
+    say(v.decision === 'auto_reject', `红线「${title.slice(0, 22)}」→ 放弃（实际 ${v.decision}/${v.gate}）`);
   }
 }
 
@@ -140,8 +179,33 @@ console.log('\n[E] 闸门 2：缺判据（旧口径）→ 必须人看，不能�
   // 当放弃 = 白丢 17 条；当通过 = 用旧口径冒充新标准。只能交人。
   const old = cleanTopic({ topic_angle: JSON.stringify({ 加权总分: 8.61, 档位: '高价值', 七维评分: {} }) });
   const v = judgeTopic(old);
-  say(v.decision === 'human' && v.gate === 'no_flags', `旧口径 → 人看（实际 ${v.decision}/${v.gate}）`);
+  say(v.decision === 'human' && v.gate === 'no_flags', `旧口径无实操 → 人看（实际 ${v.decision}/${v.gate}）`);
   say(/旧口径/.test(v.reason), '理由说明是旧口径数据，不是「不合格」');
+
+  // ---- 旧口径但标题有【完成态】实操 → 不该误杀（2026-12-14 实测）----
+  // 注意：不包含「字节内部全员信」——那条被 detect 闸门拦是**正确的**（内部材料红线），
+  // 不是误杀。误杀专指「只是格式老、内容其实做过」的题。
+  for (const t of [
+    '《流浪地球 3》片段里的 AI 视频，我跑了一遍同款流程',
+    '用AI生成沈腾在霍格沃茨上课的短视频，我跑通的全流程',
+    '我跑了3个月AI工作流，2026年真值得买的5个提效工具',
+  ]) {
+    const old2 = cleanTopic({
+      topic_title: t, trend_score: 8.5,
+      topic_angle: JSON.stringify({ 加权总分: 8.5, 档位: '高价值', 评分稳定: true, 七维评分: {} }),
+    });
+    const v2 = judgeTopic(old2, { quota: 99 });
+    say(v2.decision === 'auto_pass', `旧口径+完成态实操「${t.slice(0, 20)}」→ 放行（实际 ${v2.decision}/${v2.gate}）`);
+  }
+  // ---- 旧口径 + 只有【承诺态】→ 必须拦住 ----
+  {
+    const old3 = cleanTopic({
+      topic_title: '我打算实测一下 AI 剪辑工作流', trend_score: 8.5,
+      topic_angle: JSON.stringify({ 加权总分: 8.5, 档位: '高价值', 评分稳定: true, 七维评分: {} }),
+    });
+    const v3 = judgeTopic(old3);
+    say(v3.decision === 'human', '旧口径+只有承诺态（我打算）→ 仍判不了，不放行');
+  }
 }
 
 console.log('\n[F] 闸门 3：热点判据未全立 → 必须人看');
@@ -180,8 +244,10 @@ console.log('\n[I] 闸门 6a：AI 自认做不了 → 必须人看（这条最�
       '公开信息整理，无独家优势，但可基于 NPU 算力，做本地 AI 模型跑通测试'],
     [{ topic_title: '一键二创：Anthropic 推出 Explore 页面', trend_score: 8.45 },
       '公开信息整理，无独家优势'],
+    // ⚠️ 原用例「...但我会实测」在 2026-12-14 后已放行 —— 因为「但我会实测」是承诺态，
+    //    被转折判定挡住才对。这里换成**纯否定无转折**的形态，确保仍拦得住。
     [{ topic_title: '大公司用 Mac 的 Apple at Work 新玩法', trend_score: 8.9 },
-      '账号没有内部 Apple at Work 渠道，无法提供大公司独有的 MDM 配置，但我会实测'],
+      '账号没有内部 Apple at Work 渠道，无法提供大公司独有的 MDM 配置'],
     [{ topic_title: '用 Midjourney + Runway 做《陆判》AI 动画', trend_score: 8.51 },
       '拆解自己自制动画的完整流程，需确认是创作者本人跑通过的可复现流程'],
   ];
@@ -191,6 +257,24 @@ console.log('\n[I] 闸门 6a：AI 自认做不了 → 必须人看（这条最�
     const v = judgeTopic(cleanTopic({ ...over, topic_angle: JSON.stringify(angle) }));
     say(v.decision === 'human' && v.gate === 'self_disqualified',
       `「${over.topic_title.slice(0, 22)}」自认做不了 → 人看（实际 ${v.decision}/${v.gate}）`);
+  }
+
+  // ---- 转折肯定句不该被一票否决（2026-12-14 实测误杀）----
+  // 「我没有A，但优势在于B」，B 是具体做法 → 这是可做的，不是做不了。
+  {
+    const angle = parseAngle(cleanTopic().topic_angle);
+    angle['切入角度'] = '账号没有内部 Apple at Work 渠道，无法提供大公司独有的 MDM 配置；优势在于把公开发布的玩法按个人职场场景实际跑通并量化收益';
+    angle['理由'] = '聚焦 Mac 生态效率实践';
+    const v = judgeTopic(cleanTopic({ topic_title: '大公司用 Mac 的 Apple at Work 新玩法，我按流程重做了一遍', trend_score: 8.9, topic_angle: JSON.stringify(angle) }), { quota: 99 });
+    say(v.decision === 'auto_pass', `转折肯定「无法提供A，但优势在于B」→ 放行（实际 ${v.decision}/${v.gate}）`);
+  }
+  // ---- 但「但可基于…做跑通测试」仍是空头承诺，必须挡住（12-11 原坑）----
+  {
+    const angle = parseAngle(cleanTopic().topic_angle);
+    angle['切入角度'] = '公开信息整理，无独家优势，但可基于 NPU 算力做本地模型跑通测试';
+    const v = judgeTopic(cleanTopic({ topic_title: 'Slimbook 笔记本发布', trend_score: 8.9, topic_angle: JSON.stringify(angle) }));
+    say(v.decision === 'human' && v.gate === 'self_disqualified',
+      '「但可基于…跑通测试」仍判自认做不了（空头承诺不放行）');
   }
 }
 

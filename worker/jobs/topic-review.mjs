@@ -96,13 +96,30 @@ export default {
       if (ok) written++; else failed++;
     }
 
-    // ---- 必须人看 ----
-    // decision 保持「待决策」不动，只把审核理由写进 topic_angle，让人打开库就知道
-    // 「为什么 AI 没敢自己定」。这一步也要写，否则人看到的就是一堆没有解释的待决策。
+    // ---- 「必须人看」→ 全自动模式下按「放弃」处理（2026-12-14 用户定案）----
+    //
+    // 用户诉求：人工只做发布，选题审核不留人看。
+    // 闸门判不了的题（英文标题/AI 自认做不了/判据不足/撞车…）一律自动放弃——
+    // 宁可少产，也不能把 AI 没把握的题放进去。规则本身不动（8 道闸门照旧判），
+    // 只改「判不了之后怎么办」：原来留着等人，现在直接放弃。
+    //
+    // 例外：quota（超配额）是**排队**不是「判不了」，这类题条件达标，
+    // 保持待决策等下一轮，不能放弃——否则每轮白白扔掉 3 条之后的好题。
+    // 设 MEDIAOPS_KEEP_HUMAN_REVIEW=1 可恢复旧的「留给人看」行为。
+    const keepHuman = process.env.MEDIAOPS_KEEP_HUMAN_REVIEW === '1';
     let noted = 0;
+    let autoRejectedHuman = 0;
     for (const v of judged.human) {
-      const ok = await writeNote(v, log);
-      if (ok) noted++;
+      if (!keepHuman && v.gate !== 'quota') {
+        const ok = await writeVerdict(v, '放弃', log);
+        if (ok) { autoRejectedHuman++; written++; } else failed++;
+      } else {
+        const ok = await writeNote(v, log);
+        if (ok) noted++;
+      }
+    }
+    if (autoRejectedHuman) {
+      log.info(`全自动审核：判不了的 ${autoRejectedHuman} 条按放弃处理（quota 排队除外）`);
     }
 
     return {

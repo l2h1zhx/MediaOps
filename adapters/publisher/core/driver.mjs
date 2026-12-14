@@ -78,9 +78,17 @@ async function pluginLib() {
 
 // ---------- 对外接口（内部按 mode 分派）----------
 
-export async function ensure() {
-  if (mode === 'native') { const m = await native(); await m.cdp.ensureChrome(); return; }
+/**
+ * 确保浏览器就绪。
+ * @param {{headless?:boolean}} [opts] headless=true 只给无人值守的数据回采用；
+ *   发布路径不传（默认有头，人工要点发布按钮）。
+ */
+export async function ensure(opts = {}) {
+  if (mode === 'native') { const m = await native(); await m.cdp.ensureChrome({ headless: !!opts.headless }); return; }
   if (mode === 'plugin') return bridge.ensureBridge();
+  // direct 模式（旧插件代码）没有 headless 参数：数据回采强制要求 native，
+  // 这里不静默降级成有头弹窗，而是明确报错，避免又出现开机弹浏览器。
+  if (opts.headless) throw new Error('无头回采要求 driver=native（当前 ' + mode + '）');
   const l = await load();
   await l.shim.launchChrome();
 }

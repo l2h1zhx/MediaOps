@@ -45,17 +45,22 @@ export async function alive(port = DEFAULT_PORT) {
 }
 
 /**
- * 确保专用 Chrome 在跑。浏览器必须可见 —— 最后一步发布要人工点击，
- * 所以绝不用 headless（headless 下没有「发布」按钮可点）。
+ * 确保专用 Chrome 在跑。
+ *
+ * 默认**有头**：最后一步发布要人工点击，headless 下没有「发布」按钮可点。
+ * headless=true 只用于**数据回采**（无人值守、只读创作者后台），此时不弹窗、
+ * 复用同一个 profile 的登录态（2026-12-14 实测：无头读到真实笔记卡片）。
  *
  * --no-sandbox：部分环境（含本机）Chrome 沙箱初始化失败
  *（sandbox initialization failed: Operation not permitted），不加起不来。
  * 副作用是窗口顶部有一条黄色提示横幅，只影响这个发布专用实例。
  */
-export async function ensureChrome({ port = DEFAULT_PORT, profile = DEFAULT_PROFILE, foreground = false } = {}) {
+export async function ensureChrome({ port = DEFAULT_PORT, profile = DEFAULT_PROFILE, foreground = false, headless = false } = {}) {
   if (await alive(port)) {
+    // 端口已有实例：直接复用（可能是发布用的有头浏览器），headless 参数此时无效。
+    // 调用方据此判断「要不要在用完后关掉」——只有自己启动的实例才关。
     if (foreground) await bringToFront(port);
-    return { started: false, port, profile };
+    return { started: false, port, profile, headless: false };
   }
   fs.mkdirSync(profile, { recursive: true });
   const args = [
@@ -68,16 +73,36 @@ export async function ensureChrome({ port = DEFAULT_PORT, profile = DEFAULT_PROF
     '--disable-background-timer-throttling',
     '--window-size=1500,1000',
   ];
+  if (headless) args.push('--headless=new', '--disable-gpu');
   const proc = spawn(CHROME_BIN, args, { detached: true, stdio: 'ignore' });
   proc.unref();
   for (let i = 0; i < 40; i++) {
     await sleep(500);
     if (await alive(port)) {
       if (foreground) await bringToFront(port);
-      return { started: true, port, profile };
+      return { started: true, port, profile, headless, pid: proc.pid };
     }
   }
   throw new Error(`专用 Chrome 没启动起来：${CHROME_BIN}（检查是否安装 Chrome）`);
+}
+
+/**
+ * 关闭指定调试端口上的 Chrome（只用于无头采集实例的收尾）。
+ * ⚠️ 调用前必须确认这个实例是**自己启动的**（ensureChrome 返回 started=true），
+ *    绝不能关掉用户正在发布用的有头浏览器。
+ */
+export async function shutdownChrome(port = DEFAULT_PORT) {
+  let pids = [];
+  try {
+    const out = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' });
+    pids = out.trim().split('\n').filter(Boolean).map((x) => Number(x)).filter(Boolean);
+  } catch { return { closed: 0 }; }
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGTERM'); } catch { /* 已经退了 */ }
+  }
+  // 等端口释放，最多 5 秒
+  for (let i = 0; i < 10 && await alive(port); i++) await sleep(500);
+  return { closed: pids.length, stillAlive: await alive(port) };
 }
 
 /** 把 Chrome 窗口带到前台（登录扫码时要看得见） */

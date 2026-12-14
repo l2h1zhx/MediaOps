@@ -180,6 +180,31 @@ export class MetricsService {
     let created = 0;
     let updated = 0;
 
+    // ⚠️ 无人值守回采（2026-12-14 定案）：数据回采改用**无头 Chrome**，不弹窗。
+    //
+    // 演进：最早 hub metrics 走有头 drv.ensure()，开机补跑时会弹出一堆创作者后台页
+    //（12-14 事故）→ 先加闸门「浏览器没开就跳过」→ 现在改为无头自动采：
+    //   · 采集前记下调试端口状态；
+    //   · 端口空闲 → hub 用 MEDIAOPS_HEADLESS=1 启动无头实例（复用同 profile 登录态，
+    //     12-14 实测读到真实笔记卡片），采完由本方法统一关掉；
+    //   · 端口被占（用户正在发布/浏览器开着）→ 不另起实例，直接复用，采完不关；
+    //   · 电脑没开机 / worker 没跑 → 本机就没有采集进程，等下次开机调度再采（catchUp）。
+    // mock / manual 两条路径不碰浏览器，完全不受影响。
+    const realRun = records.length && !opts.mock && !opts.manual;
+    let cdp = null;
+    let ownedHeadless = false;
+    if (realRun) {
+      cdp = await import('../publisher/core/cdp.mjs');
+      // 端口当前是否已有浏览器。有 → 复用别人的（不关）；没有 → 我们启无头（要关）。
+      const wasAlive = await cdp.alive();
+      if (!wasAlive) {
+        // 先在进程级留下标记：_collectViaHub 起 hub 子进程时据此注入无头环境变量。
+        process.env.MEDIAOPS_HEADLESS = '1';
+        ownedHeadless = true;
+      }
+    }
+
+    try {
     for (const rec of records) {
       // 幂等：今天已有快照就跳过（除非 force）
       if (!opts.force && !opts.mock && !opts.manual) {
@@ -202,6 +227,14 @@ export class MetricsService {
         errors.push({ publish_id: rec.publish_id, error: e.message, kept_previous: prev.length > 0 });
         results.push({ publish_id: rec.publish_id, error: e.message, kept_previous: prev.length > 0 });
       }
+    }
+
+    } finally {
+      // 无头实例只在我们自己启动时要关；复用用户正在用的浏览器时绝不能关。
+      if (ownedHeadless && cdp) {
+        try { await cdp.shutdownChrome(); } catch { /* 关不掉也不影响已写入的数据 */ }
+      }
+      if (realRun) delete process.env.MEDIAOPS_HEADLESS;
     }
 
     return { collected: results, total_created: created, total_updated: updated, errors };
