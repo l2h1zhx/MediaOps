@@ -1,0 +1,65 @@
+# AGENTS.md — AI 接手手册
+
+**任何 AI（Claude Code / Cursor / Codex / WorkBuddy / 其他）接手本项目，先读完这一页。**
+最后更新：2026-12-14。历史决策依据在 `docs/`，架构总览在 `README.md`。
+
+## 项目一句话
+
+自媒体内容自动化系统：热点采集 → 选题闸门 → 内容生产 → 封面配图 → 排期 → **人工点发布** → 链接回读 → 数据回采 → 复盘。飞书多维表格是唯一数据中心，本地 Worker 是引擎。**流程里人工只做一件事：点发布。**
+
+## 最高频红线（踩过坑的，别再踩）
+
+1. **AI 底图零文字**：必须「正向描述 + 强负向尾巴 + 显式禁止空白占位区」，service 层统一补。弱否定无效（「不要出现文字」单独出现挡不住）。
+2. **发布「假成功」**：`setFileInputFiles` 静默忽略不存在的路径；判据选错元素恒真/恒假。报「找不到 X」先 dump 真实 DOM，别猜。
+3. **绝不 `toISOString()`** 做页面时间；标识符落盘前必 grep 垃圾串。
+4. **浏览器两种**：发布=有头（人工点按钮），回采/采集=**无头**（`cdp.ensureChrome({headless})`，采完 `shutdownChrome()`）。采集前查 9333：空闲才启无头、采完关；被占复用不关。**绝不允许后台路径开有头浏览器**（开机弹 Chrome 就是这个事故）。
+5. **飞书英文字段名坑**：新建英文字段（如 `cover_template`）必须在 `adapters/feishu/field-cn.mjs` 的 EXACT 表里**中英同名**映射，否则写入报 not_found 800030201。已踩三次。
+6. **飞书 list 有缓存快照**：刚写完立刻 list 可能读到旧数据，验证读写要拉新。
+7. **规则类代码必须用真实数据实测**：正则误判（单字「别」「从…到」）只看代码看不出来，跑真实样例才暴露。误判案例固化进测试。
+8. **补跑窗口 2 小时**：错过的 job 只补一次，正常关机过夜不补（防开机弹浏览器）。
+
+## 常用命令
+
+```bash
+npm test                # 离线测试 17 项，改完代码必须跑（几秒）
+npm test:live           # 浏览器组 7 项（需 Chrome 登录态 + CDP 9333）
+npm run once            # 全部 job 跑一遍再退出（改完 worker 代码先验证）
+npm run health          # 自检
+npm run card:set -- <id> --png --write    # 出整套配图
+npm run publish -- <task_id>              # 发布（有头，人工确认）
+```
+
+## 架构速查（详见 README「数据流」）
+
+- **12 个 job** 在 `worker/jobs/index.mjs` 注册；调度器补跑窗口 2h
+- **三层状态机**：topics.status（topic-sync）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（autoproduce 建任务即「待发布」；「放弃」是人改的终态）
+- **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
+- **每日上限**：`MEDIAOPS_DAILY_PUBLISH`（默认 3）节流建任务；排期槽 20:00/20:15/20:30…
+- **封面三层 cascade**：正则强信号直接判 → statement 兜底=灰区 → AI 批量仲裁只升不降 fail-open（`cover_template` 字段）
+- **视觉**：10 套预设（`card/presets.mjs`）、SVG 直出（刻意不用 HTML+Chrome，见 README 权衡表）
+
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| README.md | 架构、数据流、12 job、规则引擎总表 |
+| docs/cover-system.md | 封面系统（模板决策/色块版式/通用画布） |
+| docs/copy-rules.md | 文案规则（禁用词三级/AI 味/两段式） |
+| docs/visual-presets.md | 10 套视觉预设 |
+| docs/worker.md | worker 机制与 job 开发 |
+| docs/feishu-setup-guide.md | 飞书表结构 |
+| docs/发布操作清单.md | 人工发布步骤 |
+| docs/research/ | 调研稿归档（对标结论在 content-rules-benchmark） |
+
+## 当前状态快照（2026-12-14）
+
+- 测试 17/17 离线 + 7 项浏览器组；worker 12 job 全绿；代码全部已提交
+- 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
+- **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
+
+## 维护约定
+
+**每次实质性改动（修 bug / 加功能 / 改规则）之后**：
+1. `npm test` 过了再提交
+2. 更新本文件的「当前状态快照」和新增的红线（如果有新坑）
+3. commit message 写清「为什么」，不写「改了什么」（diff 自己会说话）
