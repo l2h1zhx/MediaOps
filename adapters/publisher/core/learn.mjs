@@ -8,11 +8,6 @@
 const REPO_URL = process.env.MEDIAOPS_REPO_URL || '';
 
 /** 生成帮助文档链接（相对仓库的 docs 路径） */
-export function docUrl(path = '') {
-  if (!REPO_URL) return '';
-  const clean = String(path).replace(/^\/+/, '');
-  return clean ? `${REPO_URL}/blob/main/docs/${clean}` : `${REPO_URL}/tree/main/docs`;
-}
 
 /** 是否显示帮助提示 */
 export const helpOn = (cfg) => !cfg || cfg.helpLinks !== false;

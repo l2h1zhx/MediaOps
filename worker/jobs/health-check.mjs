@@ -73,6 +73,16 @@ export default {
       log.warn(`待执行任务堆积 ${stats.pending} 个`);
     }
 
+    // 4. 队列清理（2026-12-14 从 daily-report 移过来：系统维护归系统自检）。
+    // 队列每次调度插一行，一天 1488 行，永不清理会无限膨胀。
+    // 留 7 天足够回查「昨天那个任务跑没跑」。清理失败不影响自检本身。
+    try {
+      const pruned = queue.prune(7);
+      if (pruned.tasks) log.info(`队列清理：删 ${pruned.tasks} 条已完成任务 / ${pruned.runs} 条执行记录`);
+    } catch (e) {
+      log.warn(`队列清理失败：${e.message}`);
+    }
+
     const report = {
       user: auth.userName,
       authExpiresInDays: auth.expiresInDays === null ? null : Number(auth.expiresInDays.toFixed(1)),

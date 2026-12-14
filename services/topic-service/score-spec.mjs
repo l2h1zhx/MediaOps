@@ -886,7 +886,6 @@ export var PRIORITY_BY_TIER = {
 };
 
 /** 反向映射，只给「老数据只有 priority」的重算脚本用 */
-export var TIER_BY_PRIORITY = { 高: 'high', 中: 'interesting', 低: 'low' };
 
 /**
  * 打破并列的二级排序（2026-12-10，治「4 条并列第 1」）。

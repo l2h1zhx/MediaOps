@@ -76,6 +76,7 @@ export const CALENDAR_STATUS = [
   '已发布',
   '待复盘',
   '已完成',
+  '放弃',
   '失败',
 ];
 

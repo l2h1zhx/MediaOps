@@ -31,8 +31,6 @@ const CHROME_BIN = process.platform === 'win32'
     : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p)) || 'google-chrome';
 
 export const DEFAULT_PORT = Number(process.env.CHROME_DEBUG_PORT || 9333);
-export const DEFAULT_PROFILE = process.env.PUBLISH_CHROME_PROFILE
-  || path.join(os.homedir(), 'publish-hub', 'chrome-profile');
 
 /** 调试端口是否活着 */
 export async function alive(port = DEFAULT_PORT) {
@@ -360,8 +358,6 @@ export const setValue = (tabId, expr, value, port = DEFAULT_PORT) => evaluate(ta
 /** 把光标放到可编辑元素末尾并聚焦 */
 export const focusEnd = (tabId, expr, port = DEFAULT_PORT) => evaluate(tabId, `(()=>{const e=${expr}; if(!e) return false; e.focus();
   const s=getSelection(); s.selectAllChildren(e); s.collapseToEnd(); return true})()`, port);
-export const focusSelectAll = (tabId, expr, port = DEFAULT_PORT) => evaluate(tabId, `(()=>{const e=${expr}; if(!e) return false; e.focus();
-  const s=getSelection(); s.selectAllChildren(e); return true})()`, port);
 
 /** 合成一整套鼠标事件（pointerdown → mousedown → pointerup → mouseup → click），给只认 mousedown 的自定义组件用 */
 export const fire = (tabId, expr, port = DEFAULT_PORT) => evaluate(tabId, `(()=>{const e=${expr}; if(!e) return false;

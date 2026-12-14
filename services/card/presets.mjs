@@ -54,13 +54,6 @@ export var WEIGHTS = {
  * 字号阶梯（按 1080×1440 画布的像素值，其它尺寸按比例缩放）。
  * 4 档，对应 guizang 的 typography guidance 表。
  */
-export var SCALE = {
-  displayMax: 128, displayMin: 84,   // 主封面标题
-  heroMax: 82, heroMin: 52,          // 页标题
-  bodyMax: 42, bodyMin: 28,          // 正文
-  metaMax: 28, metaMin: 20,          // 说明 / 元信息
-  ratioBase: 1440,                   // 上面数值对应的画布高度
-};
 
 /**
  * 预设定义。
@@ -204,11 +197,6 @@ export function isLight(hex) {
 }
 
 /** 列出所有预设（给 CLI --list-presets 和文档用） */
-export function listPresets() {
-  return Object.entries(PRESETS).map(function (e) {
-    return { id: e[0], family: e[1].family, accent: e[1].accent, label: e[1].label };
-  });
-}
 
 /**
  * 对比度自检：强调色 vs 底色 WCAG 对比度不得低于 3:1。

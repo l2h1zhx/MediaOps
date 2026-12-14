@@ -151,7 +151,6 @@ export function fieldKey(cn) {
 }
 
 /** 英文表名 → 中文表名 */
-export const tableCN = (key) => TABLE_CN[key] || String(key || '');
 /** 中文表名 → 英文表名 */
 const CN_TABLE = Object.fromEntries(Object.entries(TABLE_CN).map(([en, cn]) => [cn, en]));
 export const tableKey = (cn) => CN_TABLE[cn] || String(cn || '');

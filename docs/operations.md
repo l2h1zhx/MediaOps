@@ -108,7 +108,7 @@ npm run daily-report                       # 生成运营日报（昨日成果+�
 npm run daily-report:feishu                # 日报同步到飞书复盘库（幂等）
 ```
 
-详见 [enhancements.md](docs/enhancements.md)。
+（P8 增强清单已并入 README，原文档已删）
 
 ## 七、全链路 mock 自检（不花额度、不碰 Chrome）
 

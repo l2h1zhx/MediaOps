@@ -404,4 +404,3 @@ export default {
   },
 };
 
-export const KUAISHOU = { url: UPLOAD_URL, VIDEO_INPUT };

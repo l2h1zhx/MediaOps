@@ -83,18 +83,7 @@ export const clickText = (ctx, text, root, port) =>
 export const usable = (expr) =>
   `(()=>{const e=${expr}; return !!e && e.getClientRects().length>0 && !e.disabled})()`;
 
-/** 页面上有没有这段文字（弹窗/引导提示的通用判定） */
-export const hasText = (ctx, text, port) =>
-  evaluate(ctx.tabId, `document.body.innerText.includes(${JSON.stringify(text)})`, port);
-
 /**
  * 「我知道了」「取消」「关闭」这类引导弹窗，出现就点掉，不出现就跳过。
  * 不抛异常 —— 弹窗是概率事件，没有不是错误。
  */
-export async function dismissHints(ctx, labels = ['我知道了', '知道了'], port) {
-  for (const label of labels) {
-    const hit = await click(ctx.tabId, byText(label), port).catch(() => false);
-    if (hit) { ctx.log(`关掉了「${label}」弹窗`); await sleep(400); return label; }
-  }
-  return '';
-}

@@ -41,15 +41,6 @@ export function saveAccountVideos(db, platform, rows, now = new Date().toISOStri
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-export function accountTrafficView(db, ids) {
-  if (!ids.length) return { videos: [], history: [], statuses: [] };
-  const placeholders = ids.map(() => '?').join(',');
-  const videos = db.prepare(`SELECT platform,id,title,url,published_at AS publishedAt,views,likes,comments,favorites,shares,collected_at AS collectedAt
-    FROM account_videos WHERE active=1 AND platform IN (${placeholders}) ORDER BY published_at DESC,platform,id`).all(...ids);
-  const history = db.prepare(`SELECT day,platform,views,videos FROM account_traffic_daily WHERE platform IN (${placeholders}) AND day>=date('now','-30 day') ORDER BY day,platform`).all(...ids);
-  const saved = db.prepare(`SELECT platform AS id,synced_at AS syncedAt,count,error FROM account_traffic_state WHERE platform IN (${placeholders})`).all(...ids);
-  return { videos, history, statuses: ids.map(id => saved.find(s => s.id === id) || {id,syncedAt:null,count:0,error:''}) };
-}
 
 export async function syncAccountTraffic({ db, targets, read, currentTargets = () => targets }) {
   const owner = randomUUID(), started = Date.now(), until = started + 15 * 60000;

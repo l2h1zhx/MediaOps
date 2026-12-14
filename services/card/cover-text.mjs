@@ -20,7 +20,6 @@
 import { autoHookFrom } from './plan.mjs';
 
 /** 封面文案的合规区间（和 plan.warnings、cover-spec 的 charsMin/charsMax 同源） */
-export var HOOK_MIN = 6;
 export var HOOK_MAX = 14;
 
 /**

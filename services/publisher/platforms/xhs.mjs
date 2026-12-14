@@ -342,4 +342,3 @@ export default {
   },
 };
 
-export const XHS = { urlFor: (k) => URLS[k] || URLS.video, URLS, TITLE, EDITOR, ART_TITLE };

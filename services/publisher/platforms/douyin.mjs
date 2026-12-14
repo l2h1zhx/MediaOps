@@ -217,4 +217,3 @@ export default {
   },
 };
 
-export const DOUYIN = { urlFor: (k) => URLS[k] || URLS.video, URLS, TITLE_VIDEO, TITLE_IMAGE, EDITOR };

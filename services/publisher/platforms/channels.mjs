@@ -209,4 +209,3 @@ export default {
   },
 };
 
-export const CHANNELS = { url: UPLOAD_URL, R, SHORT, EDITOR, VIDEO_INPUT };

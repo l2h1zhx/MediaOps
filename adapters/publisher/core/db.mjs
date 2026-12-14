@@ -75,4 +75,3 @@ export function saveSnapshot(eid, project, overwrite = false) {
   if (!overwrite && db.prepare('SELECT 1 FROM snapshots WHERE episode_id=?').get(eid)) return;
   db.prepare('INSERT OR REPLACE INTO snapshots (episode_id, taken_at, project) VALUES (?,?,?)').run(eid, new Date().toISOString(), JSON.stringify(project));
 }
-export const getSnapshot = (eid) => db.prepare('SELECT * FROM snapshots WHERE episode_id=?').get(eid);

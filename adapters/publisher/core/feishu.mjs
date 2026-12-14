@@ -58,12 +58,3 @@ export async function notify(text, { quiet = false } = {}) {
   } catch (e) { console.error('飞书通知失败：', e.message); }
 }
 
-// 系统页「测试发送」：用给定的 webhook 发一条文字消息，返回成功/失败原因
-export async function testFeishu(webhook) {
-  if (!webhook) return { ok: false, error: '先填 webhook' };
-  try {
-    const j = await post({ msg_type: 'text', content: { text: 'MediaOps · 集成测试 ✅\n这是一条从系统页发出的测试消息。' } }, webhook);
-    if (j && j.code !== undefined && j.code !== 0) return { ok: false, error: (j.msg && String(j.msg).slice(0, 200)) || JSON.stringify(j).slice(0, 200) };
-    return { ok: true };
-  } catch (e) { return { ok: false, error: e.message }; }
-}

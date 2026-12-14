@@ -45,6 +45,39 @@ const DEFAULT_PLATFORMS = (process.env.MEDIAOPS_AUTOPRODUCE_PLATFORMS || 'xhs')
   .map((s) => s.trim())
   .filter(Boolean);
 
+/**
+ * 每日发布上限（2026-12-14 用户定：暂定 2~3 条）——生产侧节流阀。
+ * 为什么必须有：闸门放开后一天能过十几条，全排到今晚 20:00 = 一次点 17 次发布，
+ * 也远超账号正常节奏。取 3：宁可少产不积压，剩余选题排队（已通过状态），明天继续。
+ */
+const MAX_PUBLISH_PER_DAY = Number(process.env.MEDIAOPS_DAILY_PUBLISH || 3);
+
+/**
+ * 排期错峰（学麦田 stagger 的时间槽思路，用在排期侧）：
+ * 当天第 1 条 20:00、第 2 条 20:15、第 3 条 20:30 —— 基于日历里当天
+ * 已排的任务数顺延。发布侧的 publish-service.staggeredAt 是「发布动作」错峰
+ * （防同 IP 同时操作多账号），这里是「排期时刻」错峰（防一晚全堆同刻），
+ * 两层各管各的。
+ */
+async function scheduledSlotForToday() {
+  const { list, F, where } = await import('../../adapters/feishu/records.mjs');
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const cal = await list('content_calendar', {
+    filter: where(F.eq('status', encSelect('待发布'))),
+    all: true,
+  }).catch(() => []);
+  const todayCount = cal.filter((c) => String(c.scheduled_at || '').slice(0, 10) === todayPrefix).length;
+  const slot = new Date();
+  slot.setHours(20, Math.min(todayCount * 15, 120), 0, 0);
+  // 超过 8 个槽（22:00）顺延到明天 20:00 —— 让「每日上限」自然兜底，
+  // 而不是排到深夜没人看。
+  if (todayCount >= MAX_PUBLISH_PER_DAY + 5) {
+    slot.setDate(slot.getDate() + 1);
+    slot.setHours(20, 0, 0, 0);
+  }
+  return slot;
+}
+
 function readState() {
   try {
     return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
@@ -56,16 +89,6 @@ function readState() {
 function writeState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
-}
-
-/**
- * 今天的某个时刻（本地时区）。排期默认值用：AI 初稿当天晚上发，
- * 给人留出白天审稿改稿的时间。
- */
-function scheduleAt(hour, minute) {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  return d;
 }
 
 /**
@@ -130,9 +153,17 @@ async function scheduleCalendar(versions, master, topic, log) {
   if (!versions.length) return 0;
 
   let existingKeys = new Set();
+  let pendingToday = 0;
   try {
     const rows = await list('content_calendar', { all: true });
     existingKeys = new Set(rows.map((r) => String(r.idempotency_key || '')).filter(Boolean));
+    // 每日发布节流（2026-12-14 用户定 2~3 条/天）：当天「待发布」已满额就不再建任务，
+    // 内容留着（review_status=通过），明天 autoproduce 再排 —— 细水长流不积压。
+    const today = new Date().toISOString().slice(0, 10);
+    pendingToday = rows.filter((r) => {
+      const st = Array.isArray(r.status) ? r.status[0] : r.status;
+      return st === '待发布' && String(r.scheduled_at || '').slice(0, 10) >= today;
+    }).length;
   } catch (e) {
     log.warn(`读发布日历失败，本轮跳过建任务（避免重复建）：${e.message}`);
     return 0;
@@ -150,6 +181,13 @@ async function scheduleCalendar(versions, master, topic, log) {
     const idem = `cal_${contentId}`;
     if (existingKeys.has(idem)) continue;
 
+    // 每日上限检查（在生产动作之前拦，省掉一次白做的配图）
+    if (pendingToday >= MAX_PUBLISH_PER_DAY) {
+      log.info(`今日已排 ${pendingToday}/${MAX_PUBLISH_PER_DAY} 条，${idem} 排队明天再排（内容已是「通过」状态）`);
+      continue;
+    }
+
+    const slot = await scheduledSlotForToday();
     const fields = {
       task_id: idem,
       idempotency_key: idem,
@@ -171,10 +209,12 @@ async function scheduleCalendar(versions, master, topic, log) {
       // 因为 +record-create 对未知字段是整条拒绝，不是忽略。要加就加开始时间。
       start_at: encDatetime(new Date()),
       // 截止/定时：schema 里这两个是 core=true（必填）。给一个可用的默认排期 ——
-      // 生产完当天 20:00 发。人可以在日历里改；不给默认值建记录会被服务端拒。
-      due_at: encDatetime(scheduleAt(20, 0)),
-      scheduled_at: encDatetime(scheduleAt(20, 0)),
+      // 错峰：当天第 1 条 20:00、第 2 条 20:15…（排期槽位见 scheduledSlotForToday）。
+      // 人可以在日历里改；不给默认值建记录会被服务端拒。
+      due_at: encDatetime(slot),
+      scheduled_at: encDatetime(slot),
     };
+    pendingToday++;   // 本轮内也要计数，同轮建多条不会都拿到同一个槽
 
     try {
       // 自动配图（2026-12-14 补齐全链路缺口）：内容生成后立刻出图+上传飞书，
@@ -241,9 +281,8 @@ async function scheduleCalendar(versions, master, topic, log) {
       }
 
       await create('content_calendar', fields);
-      // 内容审核取消：把内容资产库的审核状态也提到「通过」，与日历待发布对齐。
-      // review-sync 已不再需要把待审核→待发布，但状态字段要保持一致，
-      // 否则飞书里会出现「日历待发布、内容却待审核」的割裂显示。
+      // 内容审核取消：审核状态直接提到「通过」，与日历待发布对齐。
+      // （原 review-sync job 已退役：它推进的「待审核→待发布」中间态在新流程里不再产生）
       const contentRid = v.recordId || v._record_id;
       if (contentRid) {
         try {

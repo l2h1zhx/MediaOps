@@ -67,7 +67,7 @@ node scripts/dev/test-presets.mjs
 
 ## 已知短板（待做）
 
-- 封面文案仍取正文首句（62 字上限），爆款规律要求 8~14 字独立文案（见 `content-rules-benchmark.md`）
+- 封面文案已改为独立生成 8~14 字（cover_hook，2026-12-14 落地）
 - 版式仍是 4 个（contrast/list/result/statement），未按预设区分 editorial/swiss 语汇
 - 禁用词表只有 2 个，缺极限词/诱导词（平台会限流）
 

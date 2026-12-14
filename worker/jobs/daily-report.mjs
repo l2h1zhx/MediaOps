@@ -23,17 +23,7 @@ export default {
     log.info(`运营日报已生成：${r.path}`);
     log.info(`昨日：发布${s.yPub} 播放${s.yViews} 互动${s.yInter} | 新选题${s.newTopics} 新热点${s.newHot} 新复盘${s.newReviews}`);
     log.info(`待办：到期${r.data.todos.overdue} 待发布${r.data.todos.pendingPublish.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
-
-    // 顺手清理队列旧记录（挂在日报里，不新增调度项）。
-    // 队列每次调度插一行，一天 1488 行，永不清理会无限膨胀。
-    // 留 7 天足够回查「昨天那个任务跑没跑」。清理失败不影响日报本身。
-    let pruned = { tasks: 0, runs: 0 };
-    try {
-      pruned = ctx.queue.prune(7);
-      if (pruned.tasks) log.info(`队列清理：删 ${pruned.tasks} 条已完成任务 / ${pruned.runs} 条执行记录`);
-    } catch (e) {
-      log.warn(`队列清理失败：${e.message}`);
-    }
+    // 队列清理已移到 health-check（系统维护归系统自检，不挂在业务日报上）。
 
     return {
       path: r.path,
@@ -41,7 +31,6 @@ export default {
       overdue: r.data.todos.overdue,
       pendingPublish: r.data.todos.pendingPublish.length,
       suggestions: r.data.suggestions.length,
-      pruned,
     };
   },
 };

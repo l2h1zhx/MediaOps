@@ -256,4 +256,3 @@ export default {
   },
 };
 
-export const BILIBILI = { url: UPLOAD_URL, TITLE, TAG_INPUT, TAGS, COVER_SET, IMG_INPUT };

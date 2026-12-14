@@ -86,7 +86,7 @@ npm run status      # 队列与最近运行
 | 视觉 | 10 套预设（Editorial 衬线 6 / Swiss 无衬线 4）、越大越细字重纪律、对比度自检 | `card/presets.mjs` |
 | 画幅 | universal：9:16 生成、内容压 3:4 安全区（y[413,1565]×x[86,918]），小红书发布时自动裁一刀 | `card/index.mjs` `publish-service` |
 
-详细设计见 `docs/cover-system.md`、`docs/copy-rules.md`、`docs/visual-presets.md`、`docs/content-rules-benchmark.md`。
+详细设计见 `docs/cover-system.md`、`docs/copy-rules.md`、`docs/visual-presets.md`（调研稿在 `docs/research/`）。
 
 ## 测试
 

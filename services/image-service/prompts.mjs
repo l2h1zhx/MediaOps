@@ -32,7 +32,6 @@ export const NO_TEXT_TAIL = [
 ].join('');
 
 /** 短版（有些接口对 prompt 长度敏感） */
-export const NO_TEXT_SHORT = '画面内不得出现任何文字字母汉字数字符号水印logo，仅为纯影像画面。';
 
 /**
  * 场景是「暗调」时用的替代风格。

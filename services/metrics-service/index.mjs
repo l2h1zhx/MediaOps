@@ -205,6 +205,19 @@ export class MetricsService {
     }
 
     try {
+    // ---- ① 链接回读前置（2026-12-14 修断链，跑在浏览器窗口确立之后）----
+    // 断链是什么：syncLinks 是唯一同时补 post_url + 把 publish_status 推到「已发布」
+    // 的环节，但全库只有手动命令会调它 → 人工点发布后链接永远空、状态永远
+    // 「等待人工确认」→ findPublishedRecords 永远捞不到 → 数据回不来。
+    // 修法：发布时刻已过 30 分钟、post_url 还空的任务，自动无头回读一次；
+    // 成功 → 状态推进「已发布」→ 本次 records 需要重查才含新回读的，重查一遍。
+    // 失败不阻断 —— errors 里记录，下一轮（明天）再试。
+    const staleLinks = await this._syncStaleLinks(opts);
+    if (staleLinks.relinked > 0) {
+      // 回读成功 → 状态推进「已发布」→ 本次 records 重查一遍才含新回读的
+      records = await this.findPublishedRecords();
+    }
+
     for (const rec of records) {
       // 幂等：今天已有快照就跳过（除非 force）
       if (!opts.force && !opts.mock && !opts.manual) {
@@ -237,10 +250,56 @@ export class MetricsService {
       if (realRun) delete process.env.MEDIAOPS_HEADLESS;
     }
 
-    return { collected: results, total_created: created, total_updated: updated, errors };
+    return { collected: results, total_created: created, total_updated: updated, errors, link_sync: staleLinks };
   }
 
   /** 读取启用的平台列表（config.json platforms.enabled，空=全部） */
+  /**
+   * 链接回读前置（2026-12-14 修断链）：扫「发布时刻已过 30 分钟、post_url 还空」
+   * 的日历任务，自动跑一次无头 syncLinks（collectLinks 抓管理页 → 写 post_url →
+   * publish_status 推「已发布」）。复用 collectAll 已确立的浏览器窗口，不额外开关。
+   *
+   * fail-open：单条失败记入 errors 继续；本方法自身抛错由 collectAll 的外层兜住
+   * 也不该发生（内部全 try）——回读是加分项，采集主流程不能被它拖死。
+   * @returns {{checked:number, relinked:number, failed:number, skipped_browser?:boolean}}
+   */
+  async _syncStaleLinks(opts = {}) {
+    const out = { checked: 0, relinked: 0, failed: 0 };
+    try {
+      if (opts.mock || opts.manual) return out;   // mock/人工补录路径不碰浏览器
+      const { list, F, where } = await import('../../adapters/feishu/records.mjs');
+      const calendar = await list('content_calendar', { all: true });
+      const now = Date.now();
+      const STALE_MS = 30 * 60_000;   // 发布时刻过了半小时还没链接 = 人已经点过发布但回读没跑
+      const PENDING = ['待发布', '准备发布中', '等待人工发布'];
+      const stale = calendar.filter((c) => {
+        const st = typeof c.status === 'string' ? c.status : (Array.isArray(c.status) ? c.status[0] : '');
+        const at = c.scheduled_at ? Date.parse(c.scheduled_at) : 0;
+        return PENDING.includes(st) && at && now - at > STALE_MS;
+      });
+      out.checked = stale.length;
+      if (!stale.length) return out;
+
+      const pm = await import('../publish-service/index.mjs');
+      const ps = pm.createPublishService();
+      for (const task of stale) {
+        try {
+          // syncLinks 内部：collectLinks 抓平台管理页 → 写 post_url/platform_post_id
+          // → publish_status 推「已发布」（只认适配器明确回报的已发布/定时）
+          const r = await ps.syncLinks(task);
+          if (r && r.written) out.relinked++;
+          else out.failed++;
+        } catch (e) {
+          out.failed++;
+          console.log(`  ⚠️ 链接回读失败 ${task.task_id || task._record_id}：${String(e.message).slice(0, 80)}`);
+        }
+      }
+    } catch (e) {
+      console.log(`  ⚠️ 链接回读环节异常（不影响采集主流程）：${String(e.message).slice(0, 100)}`);
+    }
+    return out;
+  }
+
   _enabledPlatforms() {
     try {
       const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'config.json'), 'utf8'));

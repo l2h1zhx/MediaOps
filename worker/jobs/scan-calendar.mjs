@@ -14,7 +14,10 @@
 import { list, parseDatetime, fmtDateTime } from '../../adapters/feishu/records.mjs';
 
 /** 终态：到了这些状态就不再算「待办」 */
-const TERMINAL = new Set(['已完成']);
+// 终态：不再提醒。「放弃」是 2026-12-14 新增的终态 —— 人不想发某条时
+// 在飞书日历里把状态改成「放弃」，scan-calendar 从此不再对它做逾期提醒。
+// 内容本身（contents.review_status=通过）保持不动：内容是好的，只是决定不发。
+const TERMINAL = new Set(['已完成', '放弃']);
 /** 需要人立刻处理的中间态 */
 const NEEDS_HUMAN = new Set(['等待人工发布']);
 
