@@ -61,3 +61,7 @@ Thumbs.db
 
 # 脚本临时文件
 .tmp/
+
+# lark-cli record-list 临时导出
+tbl*.ndjson
+tbl*.manifest.json
