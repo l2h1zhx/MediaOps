@@ -71,6 +71,10 @@ const EXACT = {
   color_palette: '配色方案', cover_style: '封面风格', image_prompt_template: '图片提示词模板',
   preferred_words: '偏好用词', forbidden_words: '禁用词', compliance_rules: '合规规则',
   reference_content: '参考内容', prompt_version: '提示词版本',
+  // 视觉预设（2026-12-14 新增）：飞书里字段名就是英文 visual_preset，
+  // 这里必须「中英同名」映射，否则 records.mjs 写入时按中文名找不到字段 →
+  // 飞书返回 not_found 800030201（踩过一次：字段其实已建，但写不进去）。
+  visual_preset: 'visual_preset',
   // 采集配置
   source_id: '来源编号', source_name: '来源名称', source_type: '来源类型',
   keywords: '关键词', collector_path: '采集器路径', enabled: '是否启用',
@@ -90,6 +94,10 @@ const EXACT = {
   // 画面描述：给生图用的「拍什么」，不含任何要写进图里的文字。
   // 必须走 EXACT —— 靠词根拼会成「视觉scene」（scene 不在 ROOT 表里）。
   visual_scene: '画面描述',
+  // 封面文案（2026-12-14）：压在封面上的那句话，8~14 字，独立于标题和正文。
+  // ⚠️ 飞书里字段名就是英文 cover_hook（不是「封面文案」），所以这里必须中英同名。
+  //    踩过一次：映射成「封面文案」后写入报 not_found 800030201。
+  cover_hook: 'cover_hook',
   hashtags: '话题标签', cover_file_token: '封面文件标识', image_file_tokens: '图片文件标识',
   version: '版本', model_provider: '模型提供方', model_name: '模型名称',
   review_status: '审核状态',

@@ -33,6 +33,8 @@ import { createGateway } from '../ai-gateway.mjs';
 import { inferScene } from '../image-service/scene.mjs';
 import { PLATFORMS, len } from '../publisher/core/project.mjs';
 import { detectFabricatedNumbers, stripUnverifiedNumbers } from '../topic-service/score-spec.mjs';
+import { auditCopy, sanitizeCopy } from './copy-audit.mjs';
+import { anglePromptList, detectAngle, auditAngleDiversity } from './title-angles.mjs';
 
 /** 生成一个稳定 content_id（母版用 topic 派生，平台版本加平台后缀） */
 function contentIdFor(topicId, platform) {
@@ -235,13 +237,67 @@ export class ContentService {
     // 现在按 PLATFORMS 的 (平台, kind) 规格截，超了就在这里断句，不留半截词。
     const platformTitle = this._fitTitle(rawTitle, platform);
 
+    // ---- 解析封面文案（2026-12-14）----
+    // 提示词要求第二行是封面文案。但模型不一定严格照做，三种情况都要兜住：
+    //   ① 给了封面文案（8~14 字、不带标点）→ 用
+    //   ② 第二行太长（>18）→ 说明它其实是正文段落，不能当封面文案，回退
+    //   ③ 第二行带「封面文案：」前缀 → 去掉前缀再用
+    // 回退时保持旧行为（plan 里 autoHook 从正文摘），所以不产也不会坏。
+    let coverHook = '';
+    const l1 = rawLines[1] ? rawLines[1].replace(/^封面文案[：:]\s*/, '').trim() : '';
+    if (l1 && !/^#/.test(rawLines[1]) && len(l1) <= 18 && !/[。！？]$/.test(l1)) {
+      coverHook = l1;
+      rawLines.splice(1, 1);   // 从正文行里摘掉，别让它混进正文
+    } else if (l1) {
+      console.log(`ℹ️ ${platformRules.cn}第二行不像封面文案（${len(l1)} 字），按正文处理，封面回退自动摘句`);
+    }
+
+    // ---- 文案质检（2026-12-14）----
+    // block 级（极限词/诱导互动）自动清理并留痕 —— 这些是平台真会罚的；
+    // warn 级（营销词/夸大词）只提示不拦 —— 「免费」「白嫖」大量博主在用，平台不管；
+    // smell 级（AI 味）打到控制台，提示人审时注意（重写代价太高，不自动改）。
+    let cleanTitle = platformTitle;
+    try {
+      const audit = auditCopy(platformTitle);
+      if (audit.block.length) {
+        const cleaned = sanitizeCopy(platformTitle);
+        cleanTitle = this._fitTitle(cleaned.text, platform);
+        console.log(`⚠️ ${platformRules.cn}标题含违规用语已清理：${audit.block.map((b) => b.hit).join('、')}`
+          + ` →「${cleanTitle}」`);
+      }
+      if (audit.warn.length) {
+        console.log(`💡 ${platformRules.cn}标题提示（不拦）：${audit.warn.map((b) => b.kind + '「' + b.hit + '」').join('、')}`);
+      }
+      // 两段式结构（2026-12-14）：逗号前要放事实，不能是「真的，」「说实话，」这种垫话。
+      // 读者滑动时只看前半句，前半句没信息等于整条标题白写。
+      if (audit.twoPart && audit.twoPart.issue) {
+        console.log(`✍️ ${platformRules.cn}标题结构建议：${audit.twoPart.issue}`);
+      }
+      if (audit.smell.length) {
+        console.log(`🤖 ${platformRules.cn}标题有 AI 味：${audit.smell.map((b) => b.kind).join('、')}`);
+      }
+      // 标题角度校验（2026-12-14）：和母版同角度 = 换个说法重复一遍，等于没换。
+      const masterTitle = String(master.platform_title || master.content_title || '');
+      if (masterTitle) {
+        const a1 = detectAngle(cleanTitle);
+        const a2 = detectAngle(masterTitle);
+        if (a1 !== 'plain' && a1 === a2) {
+          console.log(`💡 ${platformRules.cn}标题与母版同角度（${a1}），建议换角度：` +
+            `母版「${masterTitle.slice(0, 20)}」→ 本版「${cleanTitle}」`);
+        }
+      }
+    } catch (e) {
+      console.log(`文案质检跳过（不影响出稿）：${e.message}`);
+    }
+    const safeTitle = cleanTitle;
+
     const bodyStart = rawLines.slice(1);
     const cut = [];
     const firstPara = bodyStart.find((l) => !/^#/.test(l));
     for (let i = 0; i < bodyStart.length; i++) {
       // 标题（或带 # 的标题）再次出现 → 后面全是复述，丢弃
       const bare = bodyStart[i].replace(/^#+\s*/, '');
-      if (i > 2 && bare === platformTitle) break;
+      if (i > 2 && bare === safeTitle) break;
       // 第一段正文再次出现 → 同样视为复述开头
       if (i > 2 && firstPara && bodyStart[i] === firstPara) break;
       cut.push(bodyStart[i]);
@@ -266,6 +322,19 @@ export class ContentService {
     const rest = cut.join('\n') || body;
     const tags = this._extractTags(rest, platformRules.maxTags);
 
+    // 正文级质检（2026-12-14）：只报不改 —— 正文是段落，自动删含违规词的句子
+    // 往往把核心卖点一起删掉，比留着更糟。这里只把问题打到控制台，由人审时决定。
+    try {
+      const bodyAudit = auditCopy(rest);
+      if (bodyAudit.block.length) {
+        console.log(`⚠️ ${platformRules.cn}正文含违规用语（需人工改）：`
+          + bodyAudit.block.map((b) => b.kind + '「' + b.hit + '」').join('、'));
+      }
+      if (bodyAudit.smell.length) {
+        console.log(`🤖 ${platformRules.cn}正文有 AI 味：${bodyAudit.smell.map((b) => b.kind).join('、')}`);
+      }
+    } catch { /* 质检失败不影响出稿 */ }
+
     // 画面描述：在这里一并产出，而不是等生图时再猜。
     // 理由：这一环的本质是「把标题翻译成拍得到的东西」，跟改写文案是同一件事，
     // 让模型在理解完标题、写完正文的上下文里顺手给一句，比事后单看标题瞎猜准得多。
@@ -279,7 +348,7 @@ export class ContentService {
     if (savedScene) {
       scene = savedScene;
     } else {
-      const inf = await inferScene(this.ai, platformTitle, { platform, body: rest });
+      const inf = await inferScene(this.ai, safeTitle, { platform, body: rest });
       scene = inf.scene;
       if (inf.source !== 'ai') console.log(`  ⚠️ ${platform} 画面描述走了规则兜底`);
     }
@@ -306,10 +375,12 @@ export class ContentService {
 
     const final = {
       ...fields,
-      platform_title: platformTitle,
+      platform_title: safeTitle,
       platform_body: rest,
       hashtags: encSelect(tags),
       visual_scene: scene,
+      // 封面文案：模型独立产的那句（8~14 字）。空则 plan 回退到从正文摘。
+      cover_hook: coverHook || '',
     };
 
     if (existing) {
@@ -460,8 +531,28 @@ export class ContentService {
       `**标题硬上限 ${rules.titleMax} 字，超过会被平台直接截断成残句，一个字都不能超。**`,
       `正文硬上限 ${rules.bodyMax} 字。`,
       '保留母版核心信息与风格，但按平台习惯重组。',
-      '输出格式：第一行平台标题（不带 #），第二行起正文。',
-      // 和母版同一个约束：母版里的数字是过了校验的，改写时不许新增。
+      '输出格式（严格三行结构）：',
+      '  第一行：平台标题（不带 # 号）',
+      '  第二行：封面文案（压在封面图上的那一句）',
+      '  第三行起：正文',
+      // 标题角度库（2026-12-14）：原来只有「数字+收益+反差」一个套路，
+      // 所有标题长得一样。这里要求按角度清单挑一个，并且不许和母版标题同角度。
+      '**标题角度要求（重要）**：从下面挑一个最贴合内容的角度来写，不要每次都套「数字+收益」：',
+      anglePromptList(5),
+      '标题要和母版标题换一个角度 —— 同一件事换个说法，才能被不同人群点开。',
+      // 封面文案是 2026-12-14 新增的独立环节。为什么不能从正文摘：
+      //   正文首句是给「读正文的人」看的，通常带上下文；封面是给「滑过去的人」看的，
+      //   必须在半秒内说清一件事。两者目的不同，硬摘会得到「我亲自跑了一遍从零开发流程」
+      //   这种对象不明确的句子。所以要求模型单独想一句。
+      '**封面文案规则（很重要，封面决定点击率）**：',
+      '  - 8~14 个字，越短越好，最多 14 字。',
+      '  - 只传达一个信息：要么一个具体结果，要么一个反差，要么一个明确动作。',
+      '  - 必须是能画出来的具体事，不要抽象判断（「效率提升」不行，「3步跑完上架」可以）。',
+      '  - 不要重复标题原话；封面和标题是一唱一和，不是复读。',
+      '  - 不要带标点收尾（末尾不加句号），不要带 emoji。',
+      '  - 禁止使用：最好/第一/绝对/万能/100% 这类极限词。',
+      '  - 参考句式：「3个工具顶掉手动流程」/「卡了2周，其实只差配置」/「先跑通再优化」。',
+      '输出时封面文案单独占一行，不要加「封面文案：」前缀，不要引号。',
       '**不许新增母版里没有的数字**（耗时/花费/个数/步骤数/收入）；母版没有就用定性描述。',
       s.tone ? `整体语气贴合账号设定：${s.tone}` : '',
     ].filter(Boolean).join('\n');

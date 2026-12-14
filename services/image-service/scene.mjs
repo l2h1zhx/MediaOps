@@ -13,7 +13,7 @@
  * 最差也要出一张跟题材沾边的干净图，不能让运营卡在这一步。
  */
 
-import { SCENE_SYSTEM, sceneUserPrompt, cleanScene, guessScene } from './prompts.mjs';
+import { SCENE_SYSTEM, sceneUserPrompt, cleanScene, guessScene, detectGenericScene } from './prompts.mjs';
 
 /**
  * 调 AI 从标题推一句画面描述。
@@ -33,8 +33,39 @@ export async function inferScene(ai, title, opts = {}) {
       // 这里不重试：生图才是主流程，推断失败有规则兜底，没必要为它多花几倍时间。
       { max_tokens: 400, thinking: false }
     );
-    const scene = cleanScene(raw, t);
-    if (scene) return { scene, source: 'ai' };
+    let scene = cleanScene(raw, t);
+    if (scene) {
+      // 通用度检测（2026-12-14）：出图前挡住「桌面+电脑+咖啡」这类通用套。
+      // 命中就**重试一次**，并把问题明确告诉模型；再命中就放行但告警
+      // （挡死会让人交不了货，而且有时通用图也能用）。
+      const gen = detectGenericScene(scene, t);
+      if (gen.generic) {
+        console.log(`  ⚠️ 画面描述过于通用：${gen.reason}；重试一次`);
+        try {
+          const raw2 = await ai.text(
+            'cover_scene',
+            SCENE_SYSTEM,
+            sceneUserPrompt(t, { platform: opts.platform, body: opts.body })
+              + `\n\n上一次写的是「${scene}」，太通用了（换个标题也成立）。`
+              + '请换一个**只有这条内容才成立**的视觉锚点，不要用桌面/电脑/咖啡/笔/浅景深。',
+            { max_tokens: 400, thinking: false }
+          );
+          const scene2 = cleanScene(raw2, t);
+          if (scene2) {
+            const gen2 = detectGenericScene(scene2, t);
+            if (!gen2.generic) {
+              console.log(`  ✓ 重试后锚点具体了：${scene2.slice(0, 40)}`);
+              return { scene: scene2, source: 'ai' };
+            }
+            console.log(`  ⚠️ 重试仍通用（${gen2.reason}），采用第二次结果但需人审`);
+            return { scene: scene2, source: 'ai', warning: '画面描述仍偏通用，建议人工改「画面描述」栏' };
+          }
+        } catch { /* 重试失败就用第一次的结果 */ }
+        console.log(`  ⚠️ 重试未改善，沿用第一次（偏通用）：${scene.slice(0, 40)}`);
+        return { scene: scene, source: 'ai', warning: '画面描述偏通用，建议人工改「画面描述」栏' };
+      }
+      return { scene, source: 'ai' };
+    }
     // 判空的原因要打出来：模型确实返回了东西，只是没过清洗（含写字内容/白纸/无实物/抄标题）。
     // 不打这行的话，看到「走了规则兜底」会误判成 AI 挂了，白白去查网络。
     console.log(`  ⚠️ AI 返回的描述没过清洗，改用规则兜底；原文：${String(raw).slice(0, 60)}`);
