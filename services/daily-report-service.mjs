@@ -64,7 +64,10 @@ export class DailyReportService {
       const st = one(c.status);
       return (st === '待发布' || st === '准备中') && c.scheduled_at && new Date(c.scheduled_at).getTime() < now.getTime() + 15 * 60_000;
     });
-    const pendingReview = contents.filter((c) => one(c.review_status) === '待审核');
+    // 待办口径（2026-12-14）：内容审核已取消（autoproduce 直接建待发布），
+    // 「待审核」统计里只剩母版（永远没人审）—— 改统计日历待发布，
+    // 那是人工流程里唯一真正的动作：点发布。
+    const pendingPublish = calendar.filter((c) => one(c.status) === '待发布');
     const pendingDecision = topics.filter((t) => one(t.decision) === '待决策');
 
     // 选题建议：混排 + 三条标注（2026-12-10 调整）
@@ -141,7 +144,7 @@ export class DailyReportService {
       todos: {
         overdue: dueOverdue.length,
         due: dueOverdue.slice(0, 8).map((c) => ({ task_id: c.task_id, title: String(c.task_title || c.task_id || ''), at: String(c.scheduled_at || '').slice(0, 16) })),
-        pendingReview: pendingReview.slice(0, 8).map((c) => ({ title: String(c.content_title || c.content_id || ''), id: c.content_id })),
+        pendingPublish: pendingPublish.slice(0, 8).map((c) => ({ title: String(c.task_title || c.task_id || ''), at: String(c.scheduled_at || '').slice(0, 16) })),
       },
       suggestions,
       regionCount,
@@ -175,9 +178,9 @@ export class DailyReportService {
       L.push('- 今日无到期发布任务');
       L.push('');
     }
-    if (d.todos.pendingReview.length) {
-      L.push(`### 待审核内容（${d.todos.pendingReview.length} 条）`);
-      for (const t of d.todos.pendingReview) L.push(`- [ ] ${t.title}`);
+    if (d.todos.pendingPublish.length) {
+      L.push(`### 待发布任务（${d.todos.pendingPublish.length} 条，人工点发布）`);
+      for (const t of d.todos.pendingPublish) L.push(`- [ ] ${t.title}（${t.at}）`);
       L.push('');
     }
     L.push('## 🎯 今日选题建议');

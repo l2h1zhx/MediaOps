@@ -354,9 +354,6 @@ export async function upsertByKey(key, primaryField, fields) {
 /** select 字段：统一成数组 */
 export const encSelect = (v) => (v == null ? null : Array.isArray(v) ? v : [v]);
 
-/** checkbox：布尔兜底 */
-export const encCheckbox = (v) => Boolean(v);
-
 /** number：空值转 null，字符串数字转 number */
 export const encNumber = (v) =>
   v === '' || v === null || v === undefined ? null : Number(v);

@@ -62,9 +62,6 @@ const CANONICAL = {
   rss: 'zsz',
 };
 
-/** 内部别名 → 规范 key（幂等：规范 key 传进来原样返回） */
-export const platformCanon = (k) => CANONICAL[String(k ?? '')] || String(k ?? '');
-
 /**
  * 中文显示名 → 平台 key（反向）。
  *
@@ -118,5 +115,3 @@ export const promptCN = (key) => PROMPT_CN[String(key ?? '')] || String(key ?? '
 // ---------- 读取飞书：中文 → key ----------
 export const platformKey = (v) => CN_PLATFORM[first(v)] || first(v);
 export const periodKey = (v) => CN_PERIOD[first(v)] || first(v);
-export const providerKey = (v) => CN_PROVIDER[first(v)] || first(v);
-export const promptKey = (v) => CN_PROMPT[first(v)] || first(v);

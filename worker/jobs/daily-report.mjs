@@ -22,7 +22,7 @@ export default {
     const s = r.data.summary;
     log.info(`运营日报已生成：${r.path}`);
     log.info(`昨日：发布${s.yPub} 播放${s.yViews} 互动${s.yInter} | 新选题${s.newTopics} 新热点${s.newHot} 新复盘${s.newReviews}`);
-    log.info(`待办：到期${r.data.todos.overdue} 待审核${r.data.todos.pendingReview.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
+    log.info(`待办：到期${r.data.todos.overdue} 待发布${r.data.todos.pendingPublish.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
 
     // 顺手清理队列旧记录（挂在日报里，不新增调度项）。
     // 队列每次调度插一行，一天 1488 行，永不清理会无限膨胀。
@@ -39,7 +39,7 @@ export default {
       path: r.path,
       summary: s,
       overdue: r.data.todos.overdue,
-      pendingReview: r.data.todos.pendingReview.length,
+      pendingPublish: r.data.todos.pendingPublish.length,
       suggestions: r.data.suggestions.length,
       pruned,
     };

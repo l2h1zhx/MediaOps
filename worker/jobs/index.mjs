@@ -19,8 +19,9 @@ import autoproduce from './autoproduce.mjs';
 import reviewSync from './review-sync.mjs';
 import dailyReport from './daily-report.mjs';
 import trendArchive from './trend-archive.mjs';
+import dataRetention from './data-retention.mjs';
 
-export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicReview, topicSync, autoproduce, reviewSync, dailyReport, trendArchive];
+export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicReview, topicSync, autoproduce, reviewSync, dailyReport, trendArchive, dataRetention];
 
 /** job 名 → 定义 */
 export function jobMap() {

@@ -370,7 +370,6 @@ export const TABLE_KEYS = Object.keys(TABLES);
 /** 统计字段数 */
 export const countFields = (k) => TABLES[k]?.fields.length ?? 0;
 export const countCoreFields = (k) => TABLES[k]?.fields.filter((f) => f.core).length ?? 0;
-export const fieldNames = (k) => (TABLES[k]?.fields ?? []).map((f) => f.name);
 
 /** 展示用类型名 */
 export function typeLabel(def) {
