@@ -12,7 +12,6 @@
 /** 表名：英文 key → 中文显示名 */
 export const TABLE_CN = {
   accounts: '账号管理',
-  account_styles: '账号风格库',
   sources: '采集配置',
   trends: '热点库',
   topics: '选题库',
@@ -60,25 +59,21 @@ const EXACT = {
   account_id: '账号编号', platform: '平台', status: '状态', owner: '负责人',
   created_at: '创建时间', updated_at: '更新时间', published_at: '发布时间',
   collected_at: '采集时间', error_message: '错误信息',
-  // 账号管理
-  account_name: '账号名称', account_url: '账号主页', account_positioning: '账号定位',
-  target_audience: '目标人群', content_pillars: '内容支柱', style_id: '风格编号',
-  publish_frequency: '发布频率',
-  // 账号风格库
-  style_id2: '风格编号', brand_positioning: '品牌定位', tone: '语气风格',
+  // 账号管理（含原账号风格库字段，2026-12-15 合并）
+  account_name: '账号名称', target_audience: '目标人群', content_pillars: '内容支柱',
+  brand_positioning: '品牌定位', tone: '语气风格',
   writing_style: '写作风格', sentence_structure: '句式结构', title_patterns: '标题范式',
-  opening_patterns: '开头范式', content_structure: '内容结构', visual_style: '视觉风格',
-  color_palette: '配色方案', cover_style: '封面风格', image_prompt_template: '图片提示词模板',
+  opening_patterns: '开头范式', content_structure: '内容结构',
   preferred_words: '偏好用词', forbidden_words: '禁用词', compliance_rules: '合规规则',
-  reference_content: '参考内容', prompt_version: '提示词版本',
+  prompt_version: '提示词版本',
   // 视觉预设（2026-12-14 新增）：飞书里字段名就是英文 visual_preset，
   // 这里必须「中英同名」映射，否则 records.mjs 写入时按中文名找不到字段 →
   // 飞书返回 not_found 800030201（踩过一次：字段其实已建，但写不进去）。
   visual_preset: 'visual_preset',
   // 采集配置
   source_id: '来源编号', source_name: '来源名称', source_type: '来源类型',
-  keywords: '关键词', collector_path: '采集器路径', enabled: '是否启用',
-  refresh_interval: '刷新间隔', last_collected_at: '最近采集时间', last_status: '最近状态',
+  collector_path: '采集器路径', enabled: '是否启用',
+  refresh_interval: '刷新间隔',
   // 热点库
   trend_id: '热点编号', keyword: '关键词', title: '标题', url: '链接',
   heat_score: '热度分值', summary: '摘要',
@@ -106,9 +101,7 @@ const EXACT = {
   version: '版本', model_provider: '模型提供方', model_name: '模型名称',
   review_status: '审核状态',
   // 发布日历
-  task_id: '任务编号', task_title: '任务标题', task_type: '任务类型',
-  start_at: '开始时间', due_at: '截止时间', scheduled_at: '定时时间',
-  actual_published_at: '实际发布时间',
+  task_id: '任务编号', task_title: '任务标题', due_at: '截止时间', scheduled_at: '定时时间',
  idempotency_key: '幂等键',
   // 发布记录
   publish_id: '发布编号', platform_post_id: '平台帖子编号', post_url: '帖子链接',

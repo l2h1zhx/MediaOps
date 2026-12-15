@@ -2,7 +2,7 @@
  * 飞书多维表格表结构定义（单一真相源）
  *
  * 用途：
- *   1. scripts/setup-feishu.mjs 用它自动建 10 张表 + 字段 + 视图 + 仪表盘
+ *   1. scripts/setup-feishu.mjs 用它自动建全部表 + 字段 + 视图 + 仪表盘
  *   2. scripts/verify-feishu.mjs 用它逐字段校验已有的 Base
  *   3. Worker 用它做字段映射，避免代码里散落硬编码字段名
  *
@@ -149,7 +149,7 @@ export const TREND_PLATFORM_OPTIONS = [
 ];
 
 /**
- * 10 张业务表定义
+ * 业务表定义（当前 9 张）
  *
  * 字段属性：
  *   name      字段名（必须与飞书中完全一致）
@@ -170,39 +170,22 @@ export const TABLES = {
       { name: 'account_id', type: T.TEXT, core: true },
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
       { name: 'account_name', type: T.TEXT, core: true },
-      { name: 'account_url', type: T.TEXT, style: 'url', core: false },
-      { name: 'account_positioning', type: T.TEXT, core: false },
-      { name: 'target_audience', type: T.TEXT, core: false },
-      { name: 'content_pillars', type: T.SELECT, multiple: true, core: false },
-      { name: 'style_id', type: T.TEXT, core: false },
-      { name: 'publish_frequency', type: T.TEXT, core: false },
       { name: 'status', type: T.SELECT, options: ['启用', '停用'], core: true },
-    ],
-  },
-
-  account_styles: {
-    cn: '账号风格库',
-    primary: 'style_id',
-    fields: [
-      { name: 'style_id', type: T.TEXT, core: true },
-      { name: 'account_id', type: T.TEXT, core: true },
-      { name: 'brand_positioning', type: T.TEXT, core: false },
+      { name: 'content_pillars', type: T.SELECT, multiple: true, core: false },
       { name: 'target_audience', type: T.TEXT, core: false },
+      // —— 原「账号风格库」字段（2026-12-15 并入本表：一个账号一行，风格跟着账号走）——
+      { name: 'brand_positioning', type: T.TEXT, core: true },
       { name: 'tone', type: T.TEXT, core: true },
       { name: 'writing_style', type: T.TEXT, core: true },
       { name: 'sentence_structure', type: T.TEXT, core: false },
       { name: 'title_patterns', type: T.TEXT, core: true },
       { name: 'opening_patterns', type: T.TEXT, core: true },
       { name: 'content_structure', type: T.TEXT, core: true },
-      { name: 'visual_style', type: T.TEXT, core: false },
-      { name: 'color_palette', type: T.TEXT, core: false },
-      { name: 'cover_style', type: T.TEXT, core: false },
-      { name: 'image_prompt_template', type: T.TEXT, core: false },
-      { name: 'preferred_words', type: T.SELECT, multiple: true, core: false },
-      { name: 'forbidden_words', type: T.SELECT, multiple: true, core: true },
+      { name: 'preferred_words', type: T.SELECT, multiple: true, options: ['具体', '可执行'], core: false },
+      { name: 'forbidden_words', type: T.SELECT, multiple: true, options: ['夸大', '绝对化', '虚假', '震惊', '稳赚'], core: true },
       { name: 'compliance_rules', type: T.TEXT, core: true },
-      { name: 'reference_content', type: T.ATTACHMENT, core: false },
       { name: 'prompt_version', type: T.TEXT, core: false },
+      { name: 'visual_preset', type: T.SELECT, options: ['swiss-ikb', 'swiss-lemon', 'swiss-orange', 'swiss-green', 'ink', 'indigo', 'kraft', 'dune', 'forest', 'midnight'], core: false },
     ],
   },
 
@@ -214,12 +197,9 @@ export const TABLES = {
       { name: 'source_name', type: T.TEXT, core: true },
       { name: 'source_type', type: T.SELECT, options: ['python', 'http', 'rss'], core: true },
       { name: 'platform', type: T.SELECT, options: SOURCE_PLATFORM_OPTIONS, core: true },
-      { name: 'keywords', type: T.SELECT, multiple: true, core: false },
       { name: 'collector_path', type: T.TEXT, core: true },
       { name: 'enabled', type: T.CHECKBOX, core: true },
       { name: 'refresh_interval', type: T.NUMBER, core: false },
-      { name: 'last_collected_at', type: T.DATETIME, core: false },
-      { name: 'last_status', type: T.SELECT, options: ['成功', '失败'], core: false },
       { name: 'error_message', type: T.TEXT, core: false },
     ],
   },
@@ -281,6 +261,9 @@ export const TABLES = {
       // 画面描述：给生图用的「拍什么」。AI 只出纯净底图，这张图的画面由这一行决定，
       // 标题/文字一律后期 overlay 叠 —— 所以这一栏里**不许写要出现在图上的字**。
       { name: 'visual_scene', type: T.TEXT, core: false },
+      // 封面文案（独立于标题/正文，8~14 字）、封面模板（灰区仲裁结果）—— 飞书里字段名就是英文
+      { name: 'cover_hook', type: T.TEXT, core: true },
+      { name: 'cover_template', type: T.TEXT, core: false },
       { name: 'cover_file_token', type: T.TEXT, core: false },
       { name: 'image_file_tokens', type: T.TEXT, core: false },
       { name: 'version', type: T.NUMBER, core: true },
@@ -303,12 +286,9 @@ export const TABLES = {
       { name: 'account_id', type: T.TEXT, core: true },
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
       { name: 'task_title', type: T.TEXT, core: true },
-      { name: 'task_type', type: T.SELECT, options: ['选题', '写文案', '制作图片', '审核', '发布', '复盘'], core: true },
       { name: 'priority', type: T.SELECT, options: ['高', '中', '低'], core: true },
-      { name: 'start_at', type: T.DATETIME, core: false },
       { name: 'due_at', type: T.DATETIME, core: true },
       { name: 'scheduled_at', type: T.DATETIME, core: true },
-      { name: 'actual_published_at', type: T.DATETIME, core: false },
       { name: 'status', type: T.SELECT, options: CALENDAR_STATUS, core: true },
       { name: 'idempotency_key', type: T.TEXT, core: true },
     ],

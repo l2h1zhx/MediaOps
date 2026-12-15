@@ -56,12 +56,13 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 当前状态快照（2026-12-15）
 
-- 测试 18/18 离线 + 7 项浏览器组；worker 12 job 全绿；代码全部已提交
+- 测试 18/18 离线 + 7 项浏览器组；worker 12 job 全绿；代码全部已提交；飞书 9 表 / 127 字段 / 14 视图（verify 全绿）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
 
 ## 最近变更（倒序，每条一行）
 
+- **12-15 审核精简（A/B/C）**：删 3 个根目录 .command + scripts/launcher 副本 + watchdog + 一次性脚本 + 旧残留；清 config 死键与 `browser_off` 死分支；**飞书表对齐**：schema 补 `cover_hook/cover_template/visual_preset`、verify 多出字段也算失败；**账号风格库并入账号管理**（删除 account_styles 表，accounts 18 列），删 14 个无代码使用字段 → **9 表 / 127 字段 / 14 视图**；修 buildMatrix 读 content_pillars、chain-check 计数、快手无采集器跳过；`data/`→`scripts/guide-content.mjs`、`config/skills|profiles`→`docs/skills|profiles`；card 6 个分部并成 svg-parts + svg-pages；小白手册重写为 launchd 自启口径
 - **12-15 极简收尾 #85-#91**：发布准备加 MAX/PREPARE 上限与超期闸门；日志 14 天 TTL + launchd 日志 2MB 截断；日历状态 14→4 同步飞书；删死分支/死文件；card+template 合并进 card-set；**整体移除 adapters/publisher（24 文件 ~2900 行，含插件通道/make-publish/hub）**——publish.json 改由 publish-service 直接生成，采集器迁到 services/publisher/metrics.mjs，平台开关挪到 config.publish.disabled；修回 cdp.mjs 被误删的 DEFAULT_PROFILE（ensureChrome 之前一调用就 ReferenceError）
 
 - **12-14 空间与清洗收敛**：删 `local/tools/remove-ai-watermarks`（1.1GB 死重）+ `watermarks-remover`（3.7MB，改用自带 `strip-meta.mjs`，输出与 Python 版逐字节一致）；项目 1.1GB→48MB

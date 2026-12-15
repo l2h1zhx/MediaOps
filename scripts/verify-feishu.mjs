@@ -257,7 +257,7 @@ async function main() {
     }
     const fields = fl?.fields || fl?.items || [];
     const r = compareTable(key, fields);
-    const hasIssue = r.missingCore.length || r.typeMismatch.length || r.optionMissing.length;
+    const hasIssue = r.missingCore.length || r.typeMismatch.length || r.optionMissing.length || r.extra.length;
 
     if (!hasIssue && !r.missingOptional.length) {
       ok(`${key}（${def.cn}）：${fields.length} 字段，结构完整`);
@@ -283,8 +283,8 @@ async function main() {
         `  ${C.yellow('选项不全')} ${m.field}：缺 ${m.lack.length}/${m.total} → ${m.lack.slice(0, 8).join('、')}${m.lack.length > 8 ? ' ...' : ''}`
       )
     );
-    if (r.extra.length && VERBOSE) {
-      info(`  ${C.gray('多余字段')}：${r.extra.join(', ')}`);
+    if (r.extra.length) {
+      info(`  ${C.yellow('多余字段（schema 未声明）')}：${r.extra.join(', ')}`);
     }
     if (VERBOSE) console.log('');
   }

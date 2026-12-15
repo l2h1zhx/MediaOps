@@ -4,8 +4,8 @@
  *
  * 检查四件事：
  *   1. 飞书授权是否可用、还剩几天
- *   2. config.json 里的 base_token / 10 个 table_id 是否齐
- *   3. 10 张表是否都能读，以及里面有多少条记录
+ *   2. config.json 里的 base_token / 全部 table_id 是否齐
+ *   3. 所有业务表是否都能读，以及里面有多少条记录
  *   4. 本地队列状态
  *
  * 用法：
@@ -83,7 +83,7 @@ async function main() {
       bad(`缺 ${missing.length} 个 table_id：${missing.join(', ')} → 跑 verify 脚本同步`);
       failed++;
     } else {
-      ok(`10 个 table_id 齐备`);
+      ok(`${TABLE_KEYS.length} 个 table_id 齐备`);
     }
   } catch (e) {
     bad(e.message);
@@ -143,7 +143,7 @@ async function main() {
   //
   // 2026-12-11 事故：worker 停了 16 小时，而 `npm run health` 全程报「通过」——
   // 因为它只查「表能不能读、队列有几条」，**从不查那个该干活的进程还在不在**。
-  // 队列里有 done 3716 条、授权有效、10 张表全绿，看着一切正常，
+  // 队列里有 done 3716 条、授权有效、表全绿，看着一切正常，
   // 实际上没有任何东西在消费队列。
   //
   // 所以这一项必须查，而且必须查**心跳**而不是只查 PID

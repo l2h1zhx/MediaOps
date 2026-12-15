@@ -18,7 +18,7 @@
         │
         ▼
    飞书工作空间
-   ├── 多维表格（10 张业务表）
+   ├── 多维表格（9 张业务表）
    ├── 云文档（母版长文）
    ├── 云盘（图片素材）
    ├── 日历视图（发布排期）
@@ -62,10 +62,8 @@
 |--------|------|
 | `feishu/` | 飞书多维表格：经 `lark-cli` 读写记录、上传附件、操作云盘与云文档 |
 | `trend_collector/` | 热点采集：Python 脚本 / HTTP 服务 / RSS 三种协议 |
-| `publisher/` | 发布引擎：素材转换、格式校验、状态机、防重、人工确认 |
 | `llm/` | 文本模型统一接口，支持多 Provider 切换 |
 | `image/` | 图像模型统一接口 |
-| `platforms/` | 平台专用适配：小红书、抖音、微信公众号 |
 
 ### 3. Service 层（`services/`）
 
@@ -77,16 +75,17 @@
 | `topic-service/` | 选题生成、评分、账号匹配 |
 | `content-service/` | 母版生成、多平台改写、版本管理 |
 | `image-service/` | 视觉策划、提示词生成、图片生产、模板排版 |
-| `publish-service/` | 发布准备、幂等校验、人工确认流程、结果回写 |
+| `publisher/` | 原生 CDP 发布底座（5 个国内平台适配器 + `metrics.mjs` 采集器），不含任何浏览器插件 |
+| `publish-service/` | 发布准备（生成 publish.json）、幂等校验、人工确认流程、结果回写 |
 | `metrics-service/` | 指标采集、快照记录、互动率计算 |
 
 ### 4. Config 层（`config/`）
 
 - `models/`：模型 Provider 配置与任务路由
-- `collectors/`：采集源配置
-- `platforms/`：平台适配参数
-- `skills/`：AI 技能提示词与模板
-- `profiles/`：账号画像模板
+- `account-matrix.json`：账号错峰矩阵
+- `trend-sources.json`：采集源离线兜底（运行时优先读飞书「采集配置」表）
+- `docs/skills/`：AI 技能提示词与模板（文档资产，运行时不读取）
+- `docs/profiles/`：账号画像模板（文档资产）
 
 ### 5. Local 层（`local/`）
 

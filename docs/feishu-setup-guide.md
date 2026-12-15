@@ -5,7 +5,7 @@
 完成后你会得到：
 
 - 一个多维表格 Base「MediaOps 内容运营中心」
-- 10 张业务表、141 个字段、14 个视图、4 屏仪表盘
+- 9 张业务表、127 个字段、14 个视图、4 屏仪表盘
 - 自动填好的 `config/config.json`
 
 ---
@@ -36,7 +36,7 @@ P1 最初的设计是「创建企业自建应用 + 开通 API 权限 + 把应用
 代价只有一个：**授权会过期，需要定期刷新**（见文末「授权维护」）。
 
 > **非 WorkBuddy 环境**的完整配置步骤（建应用 → 开权限 → 发布 → 配 MCP → `-t` 工具参数）写在
-> [`config/skills/feishu-bootstrap/SKILL.md`](../config/skills/feishu-bootstrap/SKILL.md) 的「路线 B」章节，
+> [`docs/skills/feishu-bootstrap/SKILL.md`](../skills/feishu-bootstrap/SKILL.md) 的「路线 B」章节，
 > 本文只讲连接器这条线。
 
 ---
@@ -98,10 +98,10 @@ node scripts/setup-feishu.mjs
 |------|--------|
 | 1 | 检查 `lark-cli` 与授权状态 |
 | 2 | 确定目标 Base（没有就新建，有就复用） |
-| 3 | 建 10 张表 + 141 个字段（含单选/多选选项） |
+| 3 | 建 9 张表 + 127 个字段（含单选/多选选项） |
 | 4 | 建 14 个视图 |
 | 5 | 建 4 屏仪表盘 + 13 个图表卡片 |
-| 6 | 回填 `base_token` 和 10 个 `table_id` 到 `config/config.json` |
+| 6 | 回填 `base_token` 和 9 个 `table_id` 到 `config/config.json` |
 | 7 | 汇总结果 |
 
 参数：
@@ -119,260 +119,12 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 # 表结构参考
 
-> 这是**唯一真相源**在 `adapters/feishu/schema.mjs`。本文档是它的可读说明，两者不一致时以代码为准。
->
-> 想随时打印最新清单：`node scripts/setup-feishu.mjs --schema`
+> 字段明细见 [feishu-schema.md](feishu-schema.md)（唯一真相源 `adapters/feishu/schema.mjs`；机器可读版 `docs/skills/feishu-bootstrap/schema.json`）。
+> 这里只列与搭建有关的要点，不再重复整张字段表（避免 5 处拷贝互相漂移）。
 
-共 **10 张表 / 141 个字段**，其中 **72 个必需**字段。字段类型用 lark-cli 的字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`。
-
-## 表 1：`accounts`（账号管理）
-
-| 字段名 | 类型 | 选项/说明 |
-|--------|------|-----------|
-| `account_id` | 文本 | 主键，如 `acc_xhs_001` |
-| `platform` | 单选 | 选项：`xhs`、`douyin`、`bilibili`、`channels`、`wechat-mp`、`youtube`、`x`、`instagram`、`threads`、`zsz` |
-| `account_name` | 文本 | 账号名称 |
-| `account_url` | 超链接 | 账号主页（`text` + `style.type=url`） |
-| `account_positioning` | 文本 | 账号定位 |
-| `target_audience` | 文本 | 目标受众 |
-| `content_pillars` | 多选 | 内容支柱 |
-| `style_id` | 文本 | 关联风格库的 style_id |
-| `owner` | 人员 | 负责人 |
-| `publish_frequency` | 文本 | 如「每周 3 篇」 |
-| `status` | 单选 | 选项：`启用`、`停用` |
-
----
-
-## 表 2：`account_styles`（账号风格库）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `style_id` | 文本 | 主键，如 `sty_xhs_001` |
-| `account_id` | 文本 | 对应账号 ID |
-| `brand_positioning` | 文本 | 品牌定位 |
-| `target_audience` | 文本 | 目标受众 |
-| `tone` | 文本 | 语调，如「亲切、专业」 |
-| `writing_style` | 文本 | 写作风格 |
-| `sentence_structure` | 文本 | 句式特征 |
-| `title_patterns` | 文本 | 标题模式，可写多个示例 |
-| `opening_patterns` | 文本 | 开头 Hook 模式 |
-| `content_structure` | 文本 | 内容结构模板 |
-| `visual_style` | 文本 | 视觉风格 |
-| `color_palette` | 文本 | 色盘，如 `#FF6B6B, #4ECDC4` |
-| `cover_style` | 文本 | 封面风格 |
-| `image_prompt_template` | 文本 | 图片提示词模板 |
-| `preferred_words` | 多选 | 偏好词 |
-| `forbidden_words` | 多选 | 禁忌词 |
-| `compliance_rules` | 文本 | 合规规则 |
-| `reference_content` | 附件 | 参考内容文件 |
-| `prompt_version` | 文本 | 如 `v1.0` |
-
----
-
-## 表 3：`sources`（采集配置）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `source_id` | 文本 | 主键，如 `src_weibo_hot` |
-| `source_name` | 文本 | 数据源名称 |
-| `source_type` | 单选 | 选项：`python`、`http`、`rss` |
-| `platform` | 单选 | 选项：`weibo`、`douyin`、`zhihu`、`bilibili`、`baidu`、`toutiao`、`custom` |
-| `keywords` | 多选 | 关键词 |
-| `collector_path` | 文本 | 采集器路径或 URL |
-| `enabled` | 复选框 | 是否启用 |
-| `refresh_interval` | 数字 | 刷新间隔（分钟） |
-| `last_collected_at` | 日期 | 最后采集时间（含时分） |
-| `last_status` | 单选 | 选项：`成功`、`失败` |
-| `error_message` | 文本 | 错误信息 |
-
----
-
-## 表 4：`trends`（热点库）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `trend_id` | 文本 | 主键 |
-| `source_id` | 文本 | 来源 ID |
-| `platform` | 单选 | 来源平台 |
-| `keyword` | 文本 | 关键词 |
-| `title` | 文本 | 标题 |
-| `url` | 超链接 | 原文链接 |
-| `published_at` | 日期 | 发布时间 |
-| `collected_at` | 日期 | 采集时间 |
-| `heat_score` | 数字 | 热度评分 |
-| `summary` | 文本 | AI 摘要 |
-| `dedup_key` | 文本 | 去重键 |
-| `trend_status` | 单选 | 选项：`新采集`、`已分析`、`已采用`、`已忽略` |
-
-> 💡 `dedup_key` 建议在飞书网页端设为唯一索引（表格右上「···」→ 字段设置），防止重复入库。这一步 API 不支持，需手动。
-
----
-
-## 表 5：`topics`（选题库）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `topic_id` | 文本 | 主键 |
-| `trend_ids` | 多选 | 关联热点 ID |
-| `account_id` | 文本 | 目标账号 |
-| `topic_title` | 文本 | 选题标题 |
-| `topic_angle` | 文本 | 选题角度 |
-| `target_audience` | 文本 | 目标受众 |
-| `audience_pain` | 文本 | 受众痛点 |
-| `content_value` | 文本 | 内容价值 |
-| `trend_score` | 数字 | 趋势评分 0-100 |
-| `account_fit_score` | 数字 | 账号匹配 0-100 |
-| `risk_score` | 数字 | 风险评分 0-100 |
-| `priority` | 单选 | 选项：`高`、`中`、`低` |
-| `owner` | 人员 | 负责人 |
-| `decision` | 单选 | 选项：`待决策`、`通过`、`放弃` |
-| `status` | 单选 | 选项：`待拍板`、`待确认`、`已通过`、`已放弃`、`创作中`、`已完成` |
-| `created_at` | 日期 | 创建时间 |
-
----
-
-## 表 6：`contents`（内容资产库）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `content_id` | 文本 | 主键 |
-| `topic_id` | 文本 | 关联选题 |
-| `account_id` | 文本 | 目标账号 |
-| `content_title` | 文本 | 内容标题 |
-| `master_doc_url` | 超链接 | 母版云文档链接 |
-| `content_type` | 单选 | 选项：`母版`、`平台版本` |
-| `platform` | 单选 | 目标平台 |
-| `platform_title` | 文本 | 平台标题 |
-| `platform_body` | 文本 | 平台正文长文本 |
-| `hashtags` | 多选 | 话题标签 |
-| `cover_file_token` | 文本 | 封面文件 Token |
-| `image_file_tokens` | 文本 | 图片 Token 列表（逗号分隔） |
-| `version` | 数字 | 版本号 |
-| `model_provider` | 文本 | 如 `openai` |
-| `model_name` | 文本 | 如 `gpt-4o` |
-| `prompt_version` | 文本 | 提示词版本 |
-| `review_status` | 单选 | 选项：`待审核`、`通过`、`退回` |
-| `approved_by` | 人员 | 审核人 |
-| `created_at` | 日期 | 创建时间 |
-| `updated_at` | 日期 | 更新时间 |
-
----
-
-## 表 7：`content_calendar`（发布日历）★ 核心表
-
-> 这是**唯一的待办和排期中心**。不要另建待办表。
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `task_id` | 文本 | 主键 |
-| `content_id` | 文本 | 关联内容 |
-| `topic_id` | 文本 | 关联选题 |
-| `account_id` | 文本 | 目标账号 |
-| `platform` | 单选 | 发布平台 |
-| `task_title` | 文本 | 任务标题 |
-| `task_type` | 单选 | 选项：`选题`、`写文案`、`制作图片`、`审核`、`发布`、`复盘` |
-| `owner` | 人员 | 负责人 |
-| `priority` | 单选 | 选项：`高`、`中`、`低` |
-| `start_at` | 日期 | 开始时间 |
-| `due_at` | 日期 | 截止时间 |
-| `scheduled_at` | 日期 | **计划发布时间（日历视图用这个字段）** |
-| `actual_published_at` | 日期 | 实际发布时间 |
-| `status` | 单选 | 选项见下方 |
-| `reviewer` | 人员 | 审核人 |
-| `publisher` | 人员 | 发布执行人 |
-| `publish_task_id` | 文本 | 发布任务 ID |
-| `error_message` | 文本 | 错误信息 |
-| `idempotency_key` | 文本 | 幂等键（防重复） |
-
-### status 单选选项（4 个）
-
-```
-待发布
-已完成
-放弃
-失败
-```
-
-> 2026-12-14 从 14 个收敛到 4 个，依据是实测：代码只写 `待发布`/`已完成`，
-> 人只点 `放弃`，其余 11 个从来没进过库。删掉的理由见 `docs/feishu-schema.md` 表 7 的状态表。
-
-> 这个字段的选项顺序有意义：Worker 的状态机按顺序推进，选项不能少、不能改名。
-
----
-
-## 表 8：`publish_records`（发布记录）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `publish_id` | 文本 | 主键 |
-| `task_id` | 文本 | 关联任务 |
-| `content_id` | 文本 | 关联内容 |
-| `account_id` | 文本 | 目标账号 |
-| `platform` | 单选 | 平台 |
-| `platform_post_id` | 文本 | 平台作品 ID |
-| `post_url` | 超链接 | 作品链接 |
-| `publish_status` | 单选 | 选项：`准备中`、`等待人工确认`、`已发布`、`失败` |
-| `prepared_at` | 日期 | 填写完成时间 |
-| `published_at` | 日期 | 发布时间 |
-| `last_sync_at` | 日期 | 最后同步时间 |
-| `error_message` | 文本 | 错误信息 |
-
-> 同一内容发 3 个平台 = 3 条记录。
-
----
-
-## 表 9：`content_metrics`（作品数据）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `metric_id` | 文本 | 主键 |
-| `publish_id` | 文本 | 关联发布记录 |
-| `account_id` | 文本 | 账号 |
-| `platform` | 单选 | 平台 |
-| `post_url` | 超链接 | 作品链接 |
-| `views` | 数字 | 播放/曝光 |
-| `reads` | 数字 | 阅读量 |
-| `likes` | 数字 | 点赞 |
-| `comments` | 数字 | 评论 |
-| `saves` | 数字 | 收藏 |
-| `shares` | 数字 | 转发 |
-| `followers_total` | 数字 | 粉丝总数 |
-| `engagement_rate` | 数字 | 互动率（`precision: 4`） |
-| `collected_at` | 日期 | 采集时间 |
-| `data_source` | 单选 | 选项：`官方API`、`浏览器读取`、`人工补录` |
-| `data_quality` | 单选 | 选项：`完整`、`部分`、`估算` |
-
-### 快照字段（同表 4 个文本字段）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `day1_snapshot` | 文本 | 第 1 天指标 JSON |
-| `day3_snapshot` | 文本 | 第 3 天指标 JSON |
-| `day7_snapshot` | 文本 | 第 7 天指标 JSON |
-| `day30_snapshot` | 文本 | 第 30 天指标 JSON |
-
-> 采用「更新累计记录」方式，不每小时新增行，节省免费版 2000 行限制。
-
----
-
-## 表 10：`reviews`（复盘库）
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `review_id` | 文本 | 主键 |
-| `content_id` | 文本 | 关联内容 |
-| `publish_id` | 文本 | 关联发布记录 |
-| `review_period` | 单选 | 选项：`D1`、`D3`、`D7`、`D30`、`周报` |
-| `performance_summary` | 文本 | 表现总结 |
-| `views_comparison` | 文本 | 播放/阅读对比 |
-| `engagement_comparison` | 文本 | 互动对比 |
-| `strengths` | 文本 | 优势 |
-| `weaknesses` | 文本 | 不足 |
-| `topic_insights` | 文本 | 选题洞察 |
-| `style_insights` | 文本 | 风格洞察 |
-| `next_actions` | 文本 | 后续动作 |
-| `reviewer` | 人员 | 复盘人 |
-| `reviewed_at` | 日期 | 复盘时间 |
+- 当前规模：**9 张业务表 / 127 个字段 / 14 个视图 / 4 屏仪表盘 13 张卡片**（2026-12-15：账号风格库已并入账号管理表，账号表 18 字段）
+- 字段类型用 lark-cli 字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`
+- 改字段流程：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` → `node scripts/setup-feishu.mjs` 补齐 → `node scripts/verify-feishu.mjs`（缺字段/多字段都会报）
 
 ---
 
@@ -382,7 +134,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 | 表 | 视图名 | 类型 | 说明 |
 |----|--------|------|------|
-| `content_calendar` | 发布日历 | 日历 | `timebar` 起止都用 `scheduled_at`（单点＝发布时刻），筛掉已发布/已完成/失败 |
+| `content_calendar` | 发布日历 | 日历 | `timebar` 起止都用 `scheduled_at`（单点＝发布时刻），筛掉已完成/放弃/失败 |
 | | 按平台看板 | 看板 | 分组 `platform` |
 | | 按优先级看板 | 看板 | 分组 `priority`（账号编号是文本，看板不能按它分组） |
 | | 按状态看板 | 看板 | 分组 `status` |
@@ -431,7 +183,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 # 配置文件说明
 
-**不用手填。** 脚本第 6 步会自动回填 `base_app_token` 和 10 个 `table_id`。
+**不用手填。** 脚本第 6 步会自动回填 `base_app_token` 和 9 个 `table_id`。
 
 `config/config.json` 里 `feishu` 段的结构：
 
@@ -443,7 +195,6 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
     "base_app_token": "BP2RbsIeEapzLFs6qT4c7xjvnnx",
     "tables": {
       "accounts": "tblMzcJEiU3ARaic",
-      "account_styles": "tblsNZkssvk32LDL",
       "sources": "tblBCoO1T2wMB1ZB",
       "trends": "tbl04ypyXFNuLFe3",
       "topics": "tblz54076YF89eXf",
@@ -485,8 +236,8 @@ node scripts/verify-feishu.mjs
 | 1 | `lark-cli auth status`，用户身份是否可用 |
 | 2 | Base 是否可访问，打印名称和 URL |
 | 3 | 列出 Base 里所有数据表 |
-| 4 | **逐字段比对** 141 个字段：缺必需、缺可选、类型错、选项漏、多余字段 |
-| 5 | 视图数量（20/20）、仪表盘数量（4/4） |
+| 4 | **逐字段比对** 127 个字段：缺必需、缺可选、类型错、选项漏、多余字段（都算失败） |
+| 5 | 视图数量（14/14）、仪表盘数量（4/4） |
 
 参数：
 
@@ -635,9 +386,9 @@ lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> 
 # 完成检查清单
 
 - [ ] `lark-cli auth status` 返回 `ok: true` 且 `user.available: true`
-- [ ] 跑了 `node scripts/setup-feishu.mjs`，10 张表全部建成
-- [ ] `config/config.json` 里 `base_app_token` 和 10 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
-- [ ] 跑了 `node scripts/verify-feishu.mjs`，**10 张表结构完整、视图 20/20、仪表盘 4/4**
+- [ ] 跑了 `node scripts/setup-feishu.mjs`，9 张表全部建成
+- [ ] `config/config.json` 里 `base_app_token` 和 9 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
+- [ ] 跑了 `node scripts/verify-feishu.mjs`，**9 张表结构完整、视图 14/14、仪表盘 4/4**
 - [ ] 打开 Base 能看到 4 屏仪表盘
 - [ ] `content_calendar` 的 `status` 有 4 个选项且顺序正确（待发布 / 已完成 / 放弃 / 失败）
 - [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权

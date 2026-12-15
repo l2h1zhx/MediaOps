@@ -368,9 +368,9 @@ export class TopicService {
     };
   }
 
-  /** 取账号风格库（账号匹配维度用） */
+  /** 取账号配置（含写作风格，账号匹配维度用） */
   async getStyles() {
-    return list('account_styles', { all: true });
+    return list('accounts', { all: true });
   }
 
   /**
@@ -762,7 +762,7 @@ export class TopicService {
     const { accountId = '', dryRun = false } = opts;
     const styles = await this.getStyles();
     const style = accountId ? styles.find((s) => s.account_id === accountId) : styles[0];
-    if (!style) return { error: '账号风格库为空，先建一条' };
+    if (!style) return { error: '账号表为空，先建一条' };
 
     const user = [
       `账号定位：${style.brand_positioning || ''}`,

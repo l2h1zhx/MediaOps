@@ -2,9 +2,9 @@
   "$comment": "由 scripts/export-schema.mjs 从 adapters/feishu/schema.mjs 生成，请勿手改。改结构请改 .mjs 后重跑导出。",
   "version": 1,
   "stats": {
-    "tables": 10,
-    "fields": 141,
-    "required_fields": 72,
+    "tables": 9,
+    "fields": 127,
+    "required_fields": 71,
     "views": 14,
     "dashboards": 4,
     "dashboard_blocks": 13
@@ -77,48 +77,6 @@
           "open_api": 1
         },
         {
-          "name": "account_url",
-          "type": "text:url",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 15
-        },
-        {
-          "name": "account_positioning",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "target_audience",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "content_pillars",
-          "type": "select:multi",
-          "required": false,
-          "lark_cli": "select",
-          "open_api": 4
-        },
-        {
-          "name": "style_id",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "publish_frequency",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
           "name": "status",
           "type": "select:single",
           "required": true,
@@ -128,39 +86,25 @@
             "启用",
             "停用"
           ]
-        }
-      ]
-    },
-    {
-      "key": "account_styles",
-      "name_cn": "账号风格库",
-      "primary_field": "style_id",
-      "fields": [
-        {
-          "name": "style_id",
-          "type": "text",
-          "required": true,
-          "lark_cli": "text",
-          "open_api": 1
         },
         {
-          "name": "account_id",
+          "name": "content_pillars",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
+        },
+        {
+          "name": "target_audience",
           "type": "text",
-          "required": true,
+          "required": false,
           "lark_cli": "text",
           "open_api": 1
         },
         {
           "name": "brand_positioning",
           "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "target_audience",
-          "type": "text",
-          "required": false,
+          "required": true,
           "lark_cli": "text",
           "open_api": 1
         },
@@ -207,46 +151,29 @@
           "open_api": 1
         },
         {
-          "name": "visual_style",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "color_palette",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "cover_style",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
-          "name": "image_prompt_template",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
           "name": "preferred_words",
           "type": "select:multi",
           "required": false,
           "lark_cli": "select",
-          "open_api": 4
+          "open_api": 4,
+          "options": [
+            "具体",
+            "可执行"
+          ]
         },
         {
           "name": "forbidden_words",
           "type": "select:multi",
           "required": true,
           "lark_cli": "select",
-          "open_api": 4
+          "open_api": 4,
+          "options": [
+            "夸大",
+            "绝对化",
+            "虚假",
+            "震惊",
+            "稳赚"
+          ]
         },
         {
           "name": "compliance_rules",
@@ -256,18 +183,30 @@
           "open_api": 1
         },
         {
-          "name": "reference_content",
-          "type": "attachment",
-          "required": false,
-          "lark_cli": "attachment",
-          "open_api": 17
-        },
-        {
           "name": "prompt_version",
           "type": "text",
           "required": false,
           "lark_cli": "text",
           "open_api": 1
+        },
+        {
+          "name": "visual_preset",
+          "type": "select:single",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "swiss-ikb",
+            "swiss-lemon",
+            "swiss-orange",
+            "swiss-green",
+            "ink",
+            "indigo",
+            "kraft",
+            "dune",
+            "forest",
+            "midnight"
+          ]
         }
       ]
     },
@@ -328,13 +267,6 @@
           ]
         },
         {
-          "name": "keywords",
-          "type": "select:multi",
-          "required": false,
-          "lark_cli": "select",
-          "open_api": 4
-        },
-        {
           "name": "collector_path",
           "type": "text",
           "required": true,
@@ -354,24 +286,6 @@
           "required": false,
           "lark_cli": "number",
           "open_api": 2
-        },
-        {
-          "name": "last_collected_at",
-          "type": "datetime",
-          "required": false,
-          "lark_cli": "datetime",
-          "open_api": 5
-        },
-        {
-          "name": "last_status",
-          "type": "select:single",
-          "required": false,
-          "lark_cli": "select",
-          "open_api": 3,
-          "options": [
-            "成功",
-            "失败"
-          ]
         },
         {
           "name": "error_message",
@@ -710,6 +624,27 @@
           "open_api": 4
         },
         {
+          "name": "visual_scene",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "cover_hook",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "cover_template",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
           "name": "cover_file_token",
           "type": "text",
           "required": false,
@@ -839,21 +774,6 @@
           "open_api": 1
         },
         {
-          "name": "task_type",
-          "type": "select:single",
-          "required": true,
-          "lark_cli": "select",
-          "open_api": 3,
-          "options": [
-            "选题",
-            "写文案",
-            "制作图片",
-            "审核",
-            "发布",
-            "复盘"
-          ]
-        },
-        {
           "name": "priority",
           "type": "select:single",
           "required": true,
@@ -864,13 +784,6 @@
             "中",
             "低"
           ]
-        },
-        {
-          "name": "start_at",
-          "type": "datetime",
-          "required": false,
-          "lark_cli": "datetime",
-          "open_api": 5
         },
         {
           "name": "due_at",
@@ -887,31 +800,15 @@
           "open_api": 5
         },
         {
-          "name": "actual_published_at",
-          "type": "datetime",
-          "required": false,
-          "lark_cli": "datetime",
-          "open_api": 5
-        },
-        {
           "name": "status",
           "type": "select:single",
           "required": true,
           "lark_cli": "select",
           "open_api": 3,
           "options": [
-            "待选题",
-            "待写文案",
-            "待制作图片",
-            "待审核",
-            "待修改",
-            "已审核",
             "待发布",
-            "准备发布中",
-            "等待人工发布",
-            "已发布",
-            "待复盘",
             "已完成",
+            "放弃",
             "失败"
           ]
         },
@@ -1307,12 +1204,12 @@
               [
                 "状态",
                 "isNot",
-                "已发布"
+                "已完成"
               ],
               [
                 "状态",
                 "isNot",
-                "已完成"
+                "放弃"
               ],
               [
                 "状态",

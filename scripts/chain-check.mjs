@@ -134,23 +134,25 @@ async function main() {
     if (rec.platform_post_id) ok(`作品 ID：${rec.platform_post_id}`);
     else warn('作品 ID：空');
 
-    // ②工程目录
+    // ②工程目录（已发布的缺工程 = 硬失败；还没发布的只是提示）
+    const isPublished = status === '已发布';
     const dir = path.join(PUBLISH_DIR, episodeId);
+    const flag = (m, hard = isPublished) => { (hard ? bad : warn)(m); if (hard) failed++; };
     if (!fs.existsSync(dir)) {
-      bad(`工程目录缺失：local/publish/${episodeId}`);
+      flag(`工程目录缺失：local/publish/${episodeId}`);
       if (fs.existsSync(path.join(PUBLISH_DIR, String(rec.publish_id || '')))) {
-        bad('  ↑ 发现同名 p_ 前缀目录 —— 说明有地方把 publish_id 当目录名用了');
+        flag('  ↑ 发现同名 p_ 前缀目录 —— 说明有地方把 publish_id 当目录名用了');
       }
     } else {
       const pj = path.join(dir, 'publish.json');
-      if (!fs.existsSync(pj)) bad(`工程目录里没有 publish.json：${episodeId}`);
+      if (!fs.existsSync(pj)) flag(`工程目录里没有 publish.json：${episodeId}`);
       else {
         try {
           const d = JSON.parse(fs.readFileSync(pj, 'utf8'));
           const hasPlat = !!(d.platforms && d.platforms[platform]);
           if (hasPlat) ok(`工程目录：${episodeId}（含 ${platform} 素材）`);
-          else bad(`工程目录缺 ${platform} 素材段：${episodeId}`);
-        } catch (e) { bad(`publish.json 解析失败：${e.message}`); }
+          else flag(`工程目录缺 ${platform} 素材段：${episodeId}`);
+        } catch (e) { flag(`publish.json 解析失败：${e.message}`); }
       }
     }
 
@@ -179,7 +181,7 @@ async function main() {
         const v = Number(m.views);
         return m.views != null && (!isFinite(v) || v < 0);
       });
-      if (badRate.length) bad(`有 ${badRate.length} 条指标 views 非法`);
+      if (badRate.length) { bad(`有 ${badRate.length} 条指标 views 非法`); failed++; }
       else ok(`content_metrics ${mrows.length} 条，views 均为合法非负数`);
     }
   } catch (e) { bad(`读 content_metrics 失败：${e.message}`); failed++; }

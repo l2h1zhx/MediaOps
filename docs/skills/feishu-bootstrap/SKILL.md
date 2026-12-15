@@ -1,7 +1,7 @@
 ---
 name: feishu-bootstrap
 description: >
-  在飞书里从零搭出 MediaOps 的数据中心：10 张业务表、160 个字段、20 个视图、4 屏仪表盘。
+  在飞书里从零搭出 MediaOps 的数据中心：9 张业务表、127 个字段、14 个视图、4 屏仪表盘。
   当用户说"搭飞书""建多维表格""初始化数据中心""飞书还没配好""把表建起来""连飞书"时使用。
   不依赖本项目的 Node 脚本，任何能调飞书接口的 AI agent 都能按本文件执行完成。
 layer: setup
@@ -9,7 +9,7 @@ layer: setup
 
 # 飞书数据中心搭建
 
-> 目标：把 MediaOps 需要的 10 张表建进飞书多维表格，让 Worker 能读写。
+> 目标：把 MediaOps 需要的 9 张表建进飞书多维表格，让 Worker 能读写。
 >
 > **本文件是给 AI 执行的操作手册，不是给人一步步点的教程。** 你读完应该直接动手，而不是把步骤转述给用户。
 
@@ -30,7 +30,7 @@ layer: setup
 | 能力 | A · WorkBuddy 连接器 | B · 飞书官方 MCP | C · 手动 |
 |------|---------------------|------------------|---------|
 | 建 Base | ✅ | ✅ | ✅ |
-| 建 10 张表 + 160 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
+| 建 9 张表 + 127 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
 | 建 20 个视图 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
 | **建 4 屏仪表盘** | ✅ | ❌ **接口不支持** | ✅ 手点 |
 | 读写记录 | ✅ | ✅ | ✅ |
@@ -67,7 +67,7 @@ lark-cli auth status
 
 ```bash
 cd <项目根目录>
-node scripts/setup-feishu.mjs      # 建 Base + 10 表 + 160 字段 + 20 视图 + 4 屏仪表盘
+node scripts/setup-feishu.mjs      # 建 Base + 9 表 + 127 字段 + 14 视图 + 4 屏仪表盘
 node scripts/verify-feishu.mjs     # 逐字段校验
 ```
 
@@ -183,7 +183,7 @@ bitable_v1_appDashboard_list      列仪表盘（只能列，不能建）
 唯一真相源：
 
 ```
-config/skills/feishu-bootstrap/schema.json
+docs/skills/feishu-bootstrap/schema.json
 ```
 
 （由 `scripts/export-schema.mjs` 从 `adapters/feishu/schema.mjs` 生成，**别手改 JSON**）
@@ -319,7 +319,7 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
     "app_secret": "",
     "base_app_token": "BP2RbsIeEapzLFs6qT4c7xjvnnx",
     "tables": {
-      "accounts": "tblXXX", "account_styles": "tblXXX",
+      "accounts": "tblXXX",
       "sources": "tblXXX", "trends": "tblXXX", "topics": "tblXXX",
       "contents": "tblXXX", "content_calendar": "tblXXX",
       "publish_records": "tblXXX", "content_metrics": "tblXXX", "reviews": "tblXXX"
@@ -340,7 +340,7 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 
 | 检查项 | 判定 |
 |--------|------|
-| 表数量 | 10 张，表名与 schema 的 `key` 完全一致 |
+| 表数量 | 9 张，表名与 schema 的 `key` 完全一致 |
 | 表内字段数 | 与 schema 一致 |
 | **必需字段**（`required: true`） | **一个都不能少** |
 | 字段类型 | 与 schema 对应 |
@@ -359,7 +359,7 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 Base：MediaOps 内容运营中心
 https://xxx.feishu.cn/base/<token>
 
-✓ 10 张表 / 160 字段（73 必需）
+✓ 9 张表 / 127 字段（71 必需）
 ✓ 20 个视图
 ✗ 4 屏仪表盘：官方 MCP 无创建接口，需在网页手动建（约 3 分钟）
 ⚠️ 视图筛选条件需在网页手动加（API 不支持）

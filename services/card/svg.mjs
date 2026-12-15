@@ -1,10 +1,8 @@
 /** 整页组装：外壳 + 页眉页脚 + 该页内容 → 完整 SVG 字符串 */
 
 import { SIZES, THEMES } from './index.mjs';
-import { shell, chrome } from './_page.mjs';
-import { renderCover } from './_cover.mjs';
-import { renderBody } from './_body.mjs';
-import { renderClosing } from './_closing.mjs';
+import { shell, chrome } from './svg-parts.mjs';
+import { renderCover, renderBody, renderClosing } from './svg-pages.mjs';
 import { resolvePreset, themeFromPreset } from './presets.mjs';
 
 /**

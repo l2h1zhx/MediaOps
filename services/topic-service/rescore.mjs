@@ -58,7 +58,7 @@ export async function rescoreTopics(opts = {}) {
   const ts = createTopicService();
   const styles = await ts.getStyles();
   const style = styles[0] || null;
-  if (!style) return { error: '账号风格库为空，无法评「账号匹配」，先补一条 account_styles' };
+  if (!style) return { error: '账号表为空，无法评「账号匹配」，先补一条 accounts' };
 
   const all = await list('topics', { all: true });
   // 只重评「待决策」：已通过/已放弃的是人拍过的板，不该被 AI 改动

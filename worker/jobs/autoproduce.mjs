@@ -191,7 +191,6 @@ async function scheduleCalendar(versions, master, topic, log) {
     const fields = {
       task_id: idem,
       idempotency_key: idem,
-      task_type: encSelect('发布'),
       task_title: String(c.platform_title || c.content_title || topic.topic_title || '').slice(0, 100),
       topic_id: topic.topic_id || '',
       content_id: contentId,
@@ -207,7 +206,6 @@ async function scheduleCalendar(versions, master, topic, log) {
       // 注意：日历表**没有 created_at 字段**（只有 开始时间/截止时间/定时时间/
       // 实际发布时间/审核通过时间）。早先在这里传 created_at 直接报 not_found，
       // 因为 +record-create 对未知字段是整条拒绝，不是忽略。要加就加开始时间。
-      start_at: encDatetime(new Date()),
       // 截止/定时：schema 里这两个是 core=true（必填）。给一个可用的默认排期 ——
       // 错峰：当天第 1 条 20:00、第 2 条 20:15…（排期槽位见 scheduledSlotForToday）。
       // 人可以在日历里改；不给默认值建记录会被服务端拒。

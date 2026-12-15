@@ -212,7 +212,14 @@ export class MetricsService {
       records = await this.findPublishedRecords();
     }
 
+    const { collectors } = await import('../publisher/index.mjs');
     for (const rec of records) {
+      // 该平台没有采集器（如快手）：跳过，不当作错误天天刷「采集无数据」
+      const platKey = platformKey(first(rec.platform));
+      if (!collectors[platKey]) {
+        results.push({ publish_id: rec.publish_id, skipped: `no_collector:${platKey}` });
+        continue;
+      }
       // 幂等：今天已有快照就跳过（除非 force）
       if (!opts.force && !opts.mock && !opts.manual) {
         const existing = await this.metricsFor(rec.publish_id);

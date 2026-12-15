@@ -9,7 +9,7 @@
 ```
 
 1. **预设库**：`services/card/presets.mjs`，10 套，按领域调性分组
-2. **账号绑定**：飞书「账号风格库」表的 `visual_preset` 字段，每个号选一套
+2. **账号绑定**：飞书「账号管理」表的 `visual_preset` 字段，每个号选一套
 3. **单次覆盖**：`card-set <content_id> --preset swiss-ikb`
 
 优先级：`--preset` > 账号 `visual_preset` > 默认 `ink`

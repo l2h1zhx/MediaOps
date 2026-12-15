@@ -7,7 +7,7 @@
  *
  * 一次性完成：
  *   1. 创建 Base（或在已有 Base 上补齐）
- *   2. 创建 10 张业务表 + 全部字段（含单选/多选选项）
+ *   2. 创建全部业务表 + 字段（含单选/多选选项）
  *   3. 创建视图（日历视图、看板视图）
  *   4. 创建四屏仪表盘 + 图表卡片
  *   5. 回填 base_token / table_id 到 config.json
@@ -324,7 +324,7 @@ async function main() {
     existingTables = [];
   }
   // 表名同时按「中文名」和「英文 key」登记：飞书里表已全中文，
-  // 用英文 key 匹配不到会重复建表（历史踩坑：多出 10 张英文空表）。
+  // 用英文 key 匹配不到会重复建表（历史踩坑：多出 N 张英文空表）。
   const nameToTable = new Map();
   for (const t of existingTables) {
     const n = t.name || t.table_name;

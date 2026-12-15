@@ -28,10 +28,6 @@ local/publish/
 local/testdata-backup/
 # 本地回滚备份（含配置快照/删除的模块），不进版本库
 local/backup/
-data/*
-# 手册内容源是源码（非运行数据），必须进版本库
-!data/guide-content.mjs
-
 # 运行时配置（含密钥、webhook、登录路径，禁止提交）
 config/config.json
 

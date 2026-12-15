@@ -246,7 +246,7 @@ npm run card:set -- <content_id> --covers --write
 
 ## 四、字体与视觉规则（封面与正文卡通用）
 
-来源：`config/skills/card-design/SKILL.md`（9 种风格 + 五步法）
+来源：`docs/skills/card-design/SKILL.md`（9 种风格 + 五步法）
 
 ### 五步法
 1. **先选风格**（9 选 1）：瑞士极简/杂志编辑/新中式墨韵/奶油温柔/多巴胺Y2K/高奢黑金/手账贴纸/极客终端/植物清新。用户没指定就列 3-4 个候选。

@@ -9,7 +9,7 @@
  *
  * 三层选择模型：
  *   ① 预设库（本文件，10 套，按领域调性分组）
- *   ② 账号绑定默认（飞书 account_styles.visual_preset，每号一套）
+ *   ② 账号绑定默认（飞书 accounts.visual_preset，每号一套）
  *   ③ 单次覆盖（card-set --preset xxx）
  *
  * 每个预设**锁死三件事**：
@@ -145,7 +145,7 @@ export function resolvePreset(name) {
 /**
  * 把预设转成正文卡渲染用的 THEMES 形状。
  * 旧 THEMES 的字段是 bg/accent/title/body/tag/muted，这里做一次映射，
- * 让现有的 _page.mjs / _body.mjs 不用改就能吃预设。
+ * 让 svg-parts / svg-pages 不用改就能吃预设。
  */
 export function themeFromPreset(p) {
   return {

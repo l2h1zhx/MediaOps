@@ -197,7 +197,7 @@ async function main() {
       const rows = await listRec('contents', { filter: where(F.eq('content_id', contentId)), all: true });
       const accId = rows[0] && (Array.isArray(rows[0].account_id) ? rows[0].account_id[0] : rows[0].account_id);
       if (accId) {
-        const styles = await listRec('account_styles', { all: true });
+        const styles = await listRec('accounts', { all: true });
         const mine = styles.find((s) => {
           const a = Array.isArray(s.account_id) ? s.account_id[0] : s.account_id;
           return a === accId;

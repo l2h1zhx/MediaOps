@@ -999,7 +999,6 @@ export class PublishService {
     if (result.stage === 'published') {
       await update('content_calendar', task._record_id, {
         status: encSelect('已完成'),
-        actual_published_at: encDatetime(now),
       });
     }
     return { publishId, recordCreated: r.created, ...fields };
@@ -1074,7 +1073,6 @@ export class PublishService {
         try {
           await update('content_calendar', task._record_id, {
             status: encSelect('已完成'),
-            actual_published_at: encDatetime(publishedAt || new Date()),
           });
         } catch { /* 日历更新失败不影响链接落库 */ }
       }

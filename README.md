@@ -109,8 +109,8 @@ npm run metrics:mock                             # 不开额度验证回采链�
 
 ## 飞书环境搭建（一次性）
 
-表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 166 字段 / 20 视图），`schema.json` 由 `npm run feishu:export` 生成，别手改。
-`config/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
+表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 127 字段 / 14 视图），`schema.json` 由 `npm run feishu:export` 生成，别手改。
+`docs/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
 
 ```bash
 npm run feishu:setup     # 建 Base + 表 + 视图 + 仪表盘（可重复执行，只补缺失）
@@ -131,7 +131,7 @@ MediaOps/
 │   └── daily-report-service.mjs
 ├── adapters/              # feishu / llm / image / net / trend_collector（发布插件通道已整体移除）
 ├── scripts/               # CLI + dev/ 测试（run-tests.mjs 聚合入口）
-├── config/                # config.json / models / collectors / trend-sources
+├── config/                # config.json / models / account-matrix / trend-sources
 ├── docs/                  # 设计文档
 └── local/                 # 运行时（不入库）：日志 / 队列 / 卡片 / 备份
 ```

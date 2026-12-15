@@ -17,7 +17,7 @@
  *   node scripts/export-schema.mjs
  *   node scripts/export-schema.mjs --out <path>
  *
- * 输出默认写到 config/skills/feishu-bootstrap/schema.json
+ * 输出默认写到 docs/skills/feishu-bootstrap/schema.json
  */
 
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGV = process.argv.slice(2);
 const OUT = ARGV.includes('--out')
   ? path.resolve(ROOT, ARGV[ARGV.indexOf('--out') + 1])
-  : path.join(ROOT, 'config', 'skills', 'feishu-bootstrap', 'schema.json');
+  : path.join(ROOT, 'docs', 'skills', 'feishu-bootstrap', 'schema.json');
 
 /**
  * 语义类型 → 两套 API 的映射。

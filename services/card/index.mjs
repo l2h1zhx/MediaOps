@@ -3,8 +3,7 @@
  */
 
 import { plan, summarize } from './plan.mjs';
-import { buildRows } from './_rows.mjs';
-import { createPainter, tx } from './_painter.mjs';
+import { buildRows, createPainter } from './svg-parts.mjs';
 import { wrapText, esc } from './text.mjs';
 
 export var SIZES = {

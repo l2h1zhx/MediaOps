@@ -41,11 +41,11 @@ async function main() {
   const size = val('--size') || 'xhs';
   const theme = val('--theme') || 'fresh';
   // 视觉预设（2026-12-14）：账号矩阵按号选风格。
-  // 优先级：--preset > 账号风格库的 visual_preset > ink（默认）
+  // 优先级：--preset > 账号表的 visual_preset > ink（默认）
   // 传了 preset 就用预设配色/字体/字重，忽略 --theme（旧参数仍然可用）。
   let preset = val('--preset') || '';
   if (!preset && !srcFile && id) {
-    // 在线模式：从账号风格库读该内容所属账号的预设。
+    // 在线模式：从账号表读该内容所属账号的预设。
     // ⚠️ 用 list+filter 而不是 get —— records.mjs 没有 get 单条方法，
     //    之前调 get 会抛错被 catch 吞掉，看起来像「账号没配预设」。
     try {
@@ -54,7 +54,7 @@ async function main() {
       const content = rows[0];
       const accId = content && (Array.isArray(content.account_id) ? content.account_id[0] : content.account_id);
       if (accId) {
-        const styles = await listRec('account_styles', { all: true });
+        const styles = await listRec('accounts', { all: true });
         const mine = styles.find((s) => {
           const a = Array.isArray(s.account_id) ? s.account_id[0] : s.account_id;
           return a === accId;

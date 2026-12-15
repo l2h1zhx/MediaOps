@@ -6,9 +6,9 @@
 
 > 📌 **本文是「方式二：本机跑脚本」的说明（WorkBuddy + Node 环境）。**
 >
-> - 想交给 AI 帮你建 → 看 [`config/skills/feishu-bootstrap/SKILL.md`](../config/skills/feishu-bootstrap/SKILL.md)
+> - 想交给 AI 帮你建 → 看 [`docs/skills/feishu-bootstrap/SKILL.md`](../skills/feishu-bootstrap/SKILL.md)
 > - 不是 WorkBuddy 的 agent（Claude Code / Cursor / Codex）→ 同上那份 SKILL.md，走官方 MCP 分支
-> - 想手动建 → 照 [`config/skills/feishu-bootstrap/schema.json`](../config/skills/feishu-bootstrap/schema.json)
+> - 想手动建 → 照 [`docs/skills/feishu-bootstrap/schema.json`](../skills/feishu-bootstrap/schema.json)
 >
 > 表结构三条路径一致。唯一差异：**官方 MCP 建不了 4 屏仪表盘**（飞书 Open API 只有 list/copy，没有 create 接口），走那条路的需要在网页手动建。
 
@@ -19,7 +19,7 @@
 | 谁做 | 做什么 | 耗时 |
 |------|--------|------|
 | 你 | 确认飞书连接器已授权（截图里那个「确认链接」） | 10 秒 |
-| **脚本** | **建 Base + 10 业务表 + 1 使用说明表 + 166 字段 + 20 视图 + 4 屏仪表盘 + 回填配置** | **约 3 分钟** |
+| **脚本** | **建 Base + 9 业务表 + 1 使用说明表 + 127 字段 + 14 视图 + 4 屏仪表盘 + 回填配置** | **约 3 分钟** |
 
 ---
 
@@ -66,10 +66,10 @@ node scripts/setup-feishu.mjs
 就这一条。它会：
 
 1. 自动创建 Base「MediaOps 内容运营中心」（或者用你已有的，见下方 `--base`）
-2. 建 10 张业务表，141 个字段，单选/多选选项全部按规范设置
-3. 建 14 个视图（1 个日历视图 + 3 个表格视图 + 10 个看板视图）
+2. 建 9 张业务表，127 个字段，单选/多选选项全部按规范设置
+3. 建 14 个视图（1 个日历视图 + 13 个看板视图）
 4. 建 4 屏仪表盘，13 个图表卡片
-5. 把 `base_token` 和 10 个 `table_id` 回填到 `config/config.json`
+5. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
 
 跑完会看到：
 
@@ -87,22 +87,21 @@ node scripts/setup-feishu.mjs
   已清理占位表 init tblXXXXXX
 
 [3/7] 创建数据表与字段
-✓ 1/10 accounts（账号管理）11 个字段 tblMzcJEiU3ARaic
-✓ 2/10 account_styles（账号风格库）19 个字段 tblsNZkssvk32LDL
+✓ 1/9 accounts（账号管理）18 个字段 tblMzcJEiU3ARaic
 ...
-✓ 10/10 reviews（复盘库）14 个字段 tblH8rvVpE5Ge4Ss
+✓ 9/9 reviews（复盘库）13 个字段 tblH8rvVpE5Ge4Ss
 
 [4/7] 创建视图
-✓ 视图：新建 20 个
+✓ 视图：新建 14 个
 
 [5/7] 创建仪表盘
 ✓ 仪表盘：新建 4 个，图表 13 个
 
 [6/7] 回填 config.json
-✓ 已写入 base_token + 10 个 table_id
+✓ 已写入 base_token + 9 个 table_id
 
 [7/7] 完成
-✓ 新建表 10 张
+✓ 新建表 9 张
   配置已更新：config/config.json
 
 ✓ 飞书数据中心搭建完成
@@ -125,16 +124,16 @@ node scripts/verify-feishu.mjs
 [2/5] 检查 Base
 ✓ Base 可访问：「MediaOps 内容运营中心」
 [3/5] 读取数据表
-✓ 共 10 张数据表
-[4/5] 逐表校验（11 张表 / 166 字段）
-✓ accounts（账号管理）：11 字段，结构完整
+✓ 共 9 张数据表
+[4/5] 逐表校验（9 张表 / 127 字段）
+✓ accounts（账号管理）：18 字段，结构完整
 ...
 [5/5] 检查视图与仪表盘
-✓ 视图 20/20 全部就绪
+✓ 视图 14/14 全部就绪
 ✓ 仪表盘 4/4 全部就绪
 
 == 结果 ==
-✓ 11 张表结构完整
+✓ 9 张表结构完整
 ✓ 飞书数据中心校验通过
   下一步：进入 P2 阶段（Worker 开发）
 ```
@@ -151,7 +150,7 @@ node scripts/verify-feishu.mjs
 | `node scripts/setup-feishu.mjs --base <token>` | 在指定的已有 Base 上补齐（不新建） |
 | `node scripts/setup-feishu.mjs --dry-run` | 预览会建什么，不写入任何数据 |
 | `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图，跳过仪表盘 |
-| `node scripts/setup-feishu.mjs --schema` | 打印 11 张表 166 个字段的完整清单（不联网） |
+| `node scripts/setup-feishu.mjs --schema` | 打印 9 张表 127 个字段的完整清单（不联网） |
 | `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
 | `node scripts/verify-feishu.mjs --table content_calendar` | 只校验某一张表 |
 | `node scripts/verify-feishu.mjs --verbose` | 展开每个字段的比对明细 |

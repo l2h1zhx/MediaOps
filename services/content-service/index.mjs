@@ -5,7 +5,7 @@
  *
  * 依赖：
  *   - AI Gateway（services/ai-gateway.mjs）：文本/图片生成，官方/中转站无感知
- *   - 飞书 records（adapters/feishu/records.mjs）：读写 topics / contents / account_styles
+ *   - 飞书 records（adapters/feishu/records.mjs）：读写 topics / contents / accounts
  *
  * 对外接口（给 Worker job / 手动脚本用）：
  *   generateMaster(topicId)        选题 → 母版
@@ -87,9 +87,9 @@ export class ContentService {
     });
   }
 
-  /** 读账号风格库（按 account_id） */
+  /** 读账号配置（含写作风格，按 account_id） */
   async getAccountStyle(accountId) {
-    const rows = await list('account_styles', {
+    const rows = await list('accounts', {
       filter: where(F.eq('account_id', accountId)),
       limit: 1,
     });
@@ -112,7 +112,7 @@ export class ContentService {
     const style = await this.getAccountStyle(accountId);
     if (!style) {
       throw new Error(
-        `账号风格库没有 account_id=${accountId} 的记录，先在 account_styles 表建一条`
+        `账号表没有 account_id=${accountId} 的记录，先在 accounts 表建一条`
       );
     }
 

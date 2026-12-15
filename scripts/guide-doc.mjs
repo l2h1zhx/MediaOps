@@ -6,7 +6,7 @@
  *
  * 与表格版的区别：表格一行行很难读；这里按分组生成一篇结构化文档，
  * 同事打开飞书文档就能像读手册一样看，标题/编号步骤/提示框齐全。
- * 内容来自 data/guide-content.mjs，与表格 seed 共用一份。
+ * 内容来自 scripts/guide-content.mjs（使用说明表的镜像）。
  *
  * 幂等：config.json 里记了 guide_doc_token，已存在则 overwrite 更新，不重复建文档。
  */
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { GUIDE } from '../data/guide-content.mjs';
+import { GUIDE } from './guide-content.mjs';
 import { lark, ROOT } from '../adapters/feishu/client.mjs';
 import { loadConfig, saveConfig } from '../adapters/feishu/records.mjs';
 
