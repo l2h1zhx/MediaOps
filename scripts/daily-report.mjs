@@ -49,7 +49,7 @@ async function main() {
   const rc = r.data.regionCount || {};
   console.log(`待决策选题 ${rc.total || 0} 条（中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
     (rc.unknown ? ` · 未归类 ${rc.unknown}` : '') + `）`);
-  console.log(`待办：到期${r.data.todos.overdue} 待审核${r.data.todos.pendingReview.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
+  console.log(`待办：到期${r.data.todos.overdue} 待发布${r.data.todos.pendingPublish.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
 }
 
 main().catch((e) => { console.error('失败:', e.message); process.exit(1); });

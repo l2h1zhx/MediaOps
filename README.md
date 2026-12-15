@@ -21,7 +21,7 @@
 | 视频号 | 视频（wujie Shadow DOM 表单） |
 | 快手 | 视频 |
 
-加平台 = 在 `platforms/` 加一个适配器 + `platforms/index.mjs` 注册一行 + `config.json` 的 `publish.platforms` 加一个 id，引擎不用改。
+加平台 = 在 `services/publisher/platforms/` 加一个适配器 + `platforms/index.mjs` 注册一行 + `config.json` 的 `publish.platforms` 加一个 id（要自动采集再补 `services/publisher/metrics.mjs` 采集器），引擎不用改。
 
 ## 技术栈与原则
 
@@ -66,7 +66,7 @@ npm run status      # 队列与最近运行
 | `topic-sync` | 每 5 分钟 | 通过选题同步状态、补跑窗口内的断点续跑 |
 | `autoproduce` | 每 10 分钟 | 生产内容 + 自动配图（card-set / 底图叠字按模板决策）+ 建日历任务 |
 | `publish-check` | 每小时 :00 | 到期任务准备工程目录，等人工点发布 |
-| `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘 + 链接回读（浏览器没开则整批跳过，不弹窗） |
+| `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘 + 链接回读（端口空闲自动起无头 Chrome，采完关；不弹窗） |
 | `daily-report` | 每天 10:25 | 运营日报（待发布清单是人工唯一待办） |
 | `trend-archive` | 周日 03:30 | 热点归档（判过 48h 删 / 未判 7 天报警 / 被引用永不删） |
 | `data-retention` | 周日 03:45 | 数据保留（放弃选题 / 旧母版满 7 天删 / 工程目录图片 / 本地缓存过期清） |
@@ -92,7 +92,7 @@ npm run status      # 队列与最近运行
 ## 测试
 
 ```bash
-npm test            # 离线组 17 项，几秒跑完（改完代码必须跑）
+npm test            # 离线组 18 项，几秒跑完（改完代码必须跑）
 npm test:live       # 浏览器组 7 项：平台 DOM 探针，需要 Chrome 登录态 + CDP 9333
 ```
 
@@ -126,10 +126,10 @@ MediaOps/
 ├── worker/                # 调度 + 队列（SQLite）+ 12 个 job
 ├── services/              # 业务层
 │   ├── trend-service/ topic-service/ content-service/
-│   ├── image-service/ publish-service/ metrics-service/
+│   ├── image-service/ publish-service/ metrics-service/ publisher/（原生 CDP 发布底座 + 采集器）
 │   ├── card/              # 卡片渲染（plan / svg / presets / 封面模板决策 / 叠字）
 │   └── daily-report-service.mjs
-├── adapters/              # feishu / publisher / llm / image / net / trend_collector
+├── adapters/              # feishu / llm / image / net / trend_collector（发布插件通道已整体移除）
 ├── scripts/               # CLI + dev/ 测试（run-tests.mjs 聚合入口）
 ├── config/                # config.json / models / collectors / trend-sources
 ├── docs/                  # 设计文档
