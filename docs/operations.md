@@ -5,7 +5,7 @@
 
 ## 飞书中文化约定
 
-飞书表格**全中文**：9 张业务表名 + 1 张使用说明表、127 个字段名、所有字段值（平台=小红书、周期=第1天、
+飞书表格**全中文**：9 张业务表名 + 1 个使用手册文档块、120 个字段名、所有字段值（平台=小红书、周期=第1天、
 模型=NVIDIA NIM、提示词=第1版…）。
 
 **代码里继续用英文 key**（`r.publish_id`、`list('reviews')`）——两层映射自动转换，代码无需关心：
@@ -91,8 +91,8 @@ node worker/runtime/main.mjs --once --force  # 单轮全 job（测试用）
 npm run daemon:install                     # 装机自启（macOS launchd）
 ```
 
-12 个 job：health-check / scan-calendar / collect-trends / topic-plan / topic-review /
-topic-sync / autoproduce / publish-check / metrics-check / daily-report / trend-archive / data-retention
+11 个 job：health-check / scan-calendar / collect-trends / topic-plan / topic-review /
+autoproduce / publish-check / metrics-check / daily-report / trend-archive / data-retention
 （完整触发时间与职责见 README「Worker」表）。
 
 单实例锁在 `local/worker.lock`，队列在 `local/queue.db`；进程被强杀后先删锁再跑。
@@ -105,8 +105,6 @@ npm run topic -- --matrix                  # 内容矩阵
 npm run topic -- --competitors             # 竞品规律+内容缺口
 npm run topic -- --check-dup               # 选题撞车检测（精确+语义）
 npm run card -- <content_id> --theme warm  # SVG 图文卡片（1080x1440）
-npm run dashboard                          # 生成 local/dashboard.html 数据大屏
-npm run dashboard:feishu                   # 同步 KPI/异常快筛到飞书第一屏仪表盘
 npm run daily-report                       # 生成运营日报（昨日成果+今日待办+选题建议）
 npm run daily-report:feishu                # 日报同步到飞书复盘库（幂等）
 ```

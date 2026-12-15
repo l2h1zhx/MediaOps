@@ -3,8 +3,8 @@
  *
  * 从飞书聚合出「昨天发生了什么 + 今天该干什么」：
  *   - 昨日成果：昨日新增发布数 / 播放互动增量 / 新选题 / 新热点 / 新复盘
- *   - 今日待办：到期未发任务、待审核内容、待决策选题
- *   - 选题建议：按优先级列出待决策选题 top N（供人工挑选）
+ *   - 今日待办：到期未发任务、待审核内容、待拍板选题
+ *   - 选题建议：按优先级列出待拍板选题 top N（供人工挑选）
  *   - 撞车提醒：新选题与历史选题的语义撞车（吸收 Beav 账号记忆）
  *
  * 输出：生成一份 Markdown 日报（写 local/reports/ 目录），CLI 可预览，也可落 reviews 表。
@@ -68,7 +68,7 @@ export class DailyReportService {
     // 「待审核」统计里只剩母版（永远没人审）—— 改统计日历待发布，
     // 那是人工流程里唯一真正的动作：点发布。
     const pendingPublish = calendar.filter((c) => one(c.status) === '待发布');
-    const pendingDecision = topics.filter((t) => one(t.decision) === '待决策');
+    const pendingDecision = topics.filter((t) => one(t.status) === '待拍板');
 
     // 选题建议：混排 + 三条标注（2026-12-10 调整）
     //
@@ -110,9 +110,9 @@ export class DailyReportService {
       .sort(compareTopics);
 
     const regionCount = countByRegion(allSuggestions);
-    // 名次：在**全部待决策**里排，不受地区筛选影响。
+    // 名次：在**全部待拍板**里排，不受地区筛选影响。
     // 为什么要有这个（2026-12-11 修 priority 全「高」）：
-    //   33 条待决策分数全在 7.67~8.9，即全落在「高价值」档（7.6~8.9），
+    //   33 条待拍板分数全在 7.67~8.9，即全落在「高价值」档（7.6~8.9），
     //   所以 priority 按档位映射必然全是「高」—— 这不是 bug，是分数分布的事实。
     //   但「高」看着像「有人核验过」，实际只是「AI 粗判它属于第二档」。
     //   补一个真实名次（#3/33），人一眼知道它到底在什么位置，
@@ -194,7 +194,7 @@ export class DailyReportService {
       // 有了这三个标注，人自己就能判断要不要跨平台比 —— 系统不替他排。
       const rc = d.regionCount || {};
       if (rc.total) {
-        L.push(`> 共 ${rc.total} 条待决策：中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
+        L.push(`> 共 ${rc.total} 条待拍板：中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
           (rc.unknown ? ` · 未归类 ${rc.unknown}` : '') +
           (d.regionFilter && d.regionFilter !== 'all'
             ? `（当前只看${REGION_LABEL[d.regionFilter] || d.regionFilter}）` : '')
@@ -213,7 +213,7 @@ export class DailyReportService {
       if (prSet.size === 1 && d.suggestions.length >= 3) {
         L.push('');
         L.push(`> ℹ️ 上面 ${d.suggestions.length} 条 priority 都是「${[...prSet][0]}」，` +
-          `因为待决策选题的分数集中在同一档区间内 —— **「${[...prSet][0]}」只代表 AI 粗判它属于这一档，不代表有人核验过**。` +
+          `因为待拍板选题的分数集中在同一档区间内 —— **「${[...prSet][0]}」只代表 AI 粗判它属于这一档，不代表有人核验过**。` +
           `看名次「#几」比看这个标签有用。`);
       }
       if (d.regionCount && d.regionCount.unknown) {
@@ -222,10 +222,10 @@ export class DailyReportService {
           `地区标成了「未归类」。请把这些 source_id 补进 SOURCE_META。`);
       }
     } else if (this.region && this.region !== 'all') {
-      L.push(`- 当前筛选「只看${REGION_LABEL[this.region] || this.region}」下没有待决策选题。`);
+      L.push(`- 当前筛选「只看${REGION_LABEL[this.region] || this.region}」下没有待拍板选题。`);
       L.push('- 去掉筛选看全部：`npm run daily-report -- --region all`');
     } else {
-      L.push('- 暂无待决策选题，可跑 `npm run topic -- --evaluate` 从热点生成');
+      L.push('- 暂无待拍板选题，可跑 `npm run topic -- --evaluate` 从热点生成');
     }
     L.push('');
     if (d.dupAlerts.length) {

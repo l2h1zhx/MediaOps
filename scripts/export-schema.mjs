@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TABLES, TABLE_KEYS, VIEWS, DASHBOARDS } from '../adapters/feishu/schema.mjs';
+import { TABLES, TABLE_KEYS, VIEWS } from '../adapters/feishu/schema.mjs';
 import { fieldCN } from '../adapters/feishu/field-cn.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -117,11 +117,6 @@ function build() {
     })),
   }));
 
-  const dashboards = DASHBOARDS.map((d) => ({
-    name: d.name,
-    blocks: d.blocks.map((b) => ({ name: b.name, type: b.type, config: b.config })),
-  }));
-
   const fieldTotal = tables.reduce((n, t) => n + t.fields.length, 0);
   const coreTotal = tables.reduce((n, t) => n + t.fields.filter((f) => f.required).length, 0);
 
@@ -134,8 +129,6 @@ function build() {
       fields: fieldTotal,
       required_fields: coreTotal,
       views: views.reduce((n, v) => n + v.views.length, 0),
-      dashboards: dashboards.length,
-      dashboard_blocks: dashboards.reduce((n, d) => n + d.blocks.length, 0),
     },
     type_hints: {
       '字段为什么有两套类型': '不同接入方式的字段类型定义不一样，按你用的工具取对应那套。',
@@ -167,7 +160,6 @@ function build() {
     },
     tables,
     views,
-    dashboards,
   };
 }
 
@@ -181,6 +173,6 @@ const rel = path.relative(ROOT, OUT);
 console.log(`✓ 已导出 ${rel}`);
 console.log(
   `  ${data.stats.tables} 张表 / ${data.stats.fields} 字段（${data.stats.required_fields} 必需）` +
-    ` / ${data.stats.views} 视图 / ${data.stats.dashboards} 仪表盘 ${data.stats.dashboard_blocks} 图表`
+    ` / ${data.stats.views} 自定义视图`
 );
 console.log(`  ${(json.length / 1024).toFixed(1)} KB`);

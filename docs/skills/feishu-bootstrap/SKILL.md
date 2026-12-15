@@ -1,7 +1,7 @@
 ---
 name: feishu-bootstrap
 description: >
-  在飞书里从零搭出 MediaOps 的数据中心：9 张业务表、127 个字段、14 个视图、4 屏仪表盘。
+  在飞书里从零搭出 MediaOps 的数据中心：9 张业务表、120 个字段、1 个自定义视图（发布日历，其余表用默认表格）。
   当用户说"搭飞书""建多维表格""初始化数据中心""飞书还没配好""把表建起来""连飞书"时使用。
   不依赖本项目的 Node 脚本，任何能调飞书接口的 AI agent 都能按本文件执行完成。
 layer: setup
@@ -30,15 +30,13 @@ layer: setup
 | 能力 | A · WorkBuddy 连接器 | B · 飞书官方 MCP | C · 手动 |
 |------|---------------------|------------------|---------|
 | 建 Base | ✅ | ✅ | ✅ |
-| 建 9 张表 + 127 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
-| 建 20 个视图 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
-| **建 4 屏仪表盘** | ✅ | ❌ **接口不支持** | ✅ 手点 |
+| 建 9 张表 + 120 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
+| 建 1 个自定义视图（发布日历） | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
 | 读写记录 | ✅ | ✅ | ✅ |
 | 需要自建应用 | ❌ 不要 | ✅ 要 | 看情况 |
 | 需要加 Base 协作者 | ❌ 不要 | 看 token 模式 | ❌ 不要 |
 | 授权有效期 | 7 天，需续 | 长期（App Secret） | — |
 
-**B 路线最重要的限制**：飞书 Open API 的仪表盘只有 `list` 和 `copy`，**没有创建接口**。所以用官方 MCP 建不出那 4 屏。表建完系统就能跑，仪表盘是给人看的，让用户在网页点 4 下即可（B5 节有指引）。
 
 ---
 
@@ -67,7 +65,7 @@ lark-cli auth status
 
 ```bash
 cd <项目根目录>
-node scripts/setup-feishu.mjs      # 建 Base + 9 表 + 127 字段 + 14 视图 + 4 屏仪表盘
+node scripts/setup-feishu.mjs      # 建 Base + 9 表 + 120 字段 + 1 个发布日历视图
 node scripts/verify-feishu.mjs     # 逐字段校验
 ```
 
@@ -162,19 +160,9 @@ bitable_v1_appTableView_create    建视图
 bitable_v1_appTableRecord_create  建记录
 bitable_v1_appTableRecord_search  查记录
 bitable_v1_appTableRecord_update  改记录
-bitable_v1_appDashboard_list      列仪表盘（只能列，不能建）
 ```
 
 **参数怎么填**：工具名与飞书 Open API 接口一一对应，参数就是那个接口的请求体。报参数错误就去 https://open.feishu.cn/document 查同名接口（如 `bitable_v1_appTable_create` 对应「新增数据表」）。
-
-## B5. 仪表盘怎么办
-
-官方 MCP 建不了。两个选择，先问用户：
-
-1. **先不建**（推荐）—— 表和视图建完系统就能跑，仪表盘后面补
-2. **手动建** —— 打开 Base → 左侧「仪表盘」→ 新建 4 个，命名照 `schema.json` 的 `dashboards[].name`（`第一屏 · 团队运营总览` / `第二屏 · 平台表现` / `第三屏 · 内容效果` / `第四屏 · 复盘分析`），每屏按 `dashboards[].blocks` 加图表卡片
-
----
 
 # 通用建表流程（A / B 都要走）
 
@@ -190,7 +178,7 @@ docs/skills/feishu-bootstrap/schema.json
 
 ```jsonc
 {
-  "stats": { "tables": 10, "fields": 160, "required_fields": 73, "views": 20, "dashboards": 4 },
+  "stats": { "tables": 9, "fields": 120, "required_fields": 70, "views": 1 },
   "tables": [
     {
       "key": "accounts",              // ← 表名用这个，必须完全一致
@@ -206,8 +194,7 @@ docs/skills/feishu-bootstrap/schema.json
       ]
     }
   ],
-  "views": [ { "table": "content_calendar", "views": [...] } ],
-  "dashboards": [ { "name": "第一屏 · 团队运营总览", "blocks": [...] } ]
+  "views": [ { "table": "content_calendar", "views": [...] } ]
 }
 ```
 
@@ -345,7 +332,7 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 | **必需字段**（`required: true`） | **一个都不能少** |
 | 字段类型 | 与 schema 对应 |
 | 单选选项数 | schema 列几个，表里就几个 |
-| 视图数 | 20 |
+| 自定义视图 | 1 个（发布日历）；其余表只允许默认「表格」，不许多余视图 |
 
 有 Node 时：`node scripts/verify-feishu.mjs`（`--verbose` 展开明细）。
 没 Node 就自己调 list 接口逐表比。**校验结果必须贴真实输出**，不许写"应该没问题"。
@@ -359,16 +346,14 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 Base：MediaOps 内容运营中心
 https://xxx.feishu.cn/base/<token>
 
-✓ 9 张表 / 127 字段（71 必需）
-✓ 20 个视图
-✗ 4 屏仪表盘：官方 MCP 无创建接口，需在网页手动建（约 3 分钟）
-⚠️ 视图筛选条件需在网页手动加（API 不支持）
+✓ 9 张表 / 120 字段（70 必需）
+✓ 1 个自定义视图（发布日历），无多余视图
 
-配置：config/config.json 已回填 base_token + 10 个 table_id
+配置：config/config.json 已回填 base_token + 9 个 table_id
 授权：7 天后需重新授权（连接器）/ 长期有效（官方 MCP）
 ```
 
-路线 A 能建仪表盘就写 ✓；路线 B 就写 ✗ 并说明原因。**不要假装全都建成了。**
+**不要假装全都建成了。**
 
 ---
 

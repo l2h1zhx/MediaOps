@@ -132,20 +132,18 @@ export class MetricsService {
       platform: encSelect(platformCN(platform)),
       post_url: postUrl,
       views: encNumber(numbers.views),
-      reads: encNumber(numbers.reads),
       likes: encNumber(numbers.likes),
       comments: encNumber(numbers.comments),
       saves: encNumber(numbers.saves ?? numbers.favorites),
       shares: encNumber(numbers.shares),
-      followers_total: encNumber(numbers.followers_total),
       engagement_rate: encNumber(engagement),
       collected_at: encDatetime(new Date()),
       data_source: encSelect(source),
       data_quality: encSelect(dataQuality),
     };
-    // 上游额外指标（投币/弹幕/推荐等）塞进 day1_snapshot 保留，不丢数据
+    // 上游额外指标（投币/弹幕/推荐等）存 extra_metrics JSON，不丢数据
     if (numbers.extra && Object.keys(numbers.extra).length) {
-      fields.day1_snapshot = JSON.stringify(numbers.extra);
+      fields.extra_metrics = JSON.stringify(numbers.extra);
     }
 
     if (opts.dryRun) return { metric_id: metricId, dryRun: true, fields, source };
@@ -432,7 +430,6 @@ export class MetricsService {
       comments: 5 + rnd(80),
       saves: 10 + rnd(150),
       shares: 2 + rnd(50),
-      followers_total: 10000 + rnd(90000),
     };
   }
 

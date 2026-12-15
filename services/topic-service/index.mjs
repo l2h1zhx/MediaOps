@@ -25,9 +25,9 @@
  *   - stripUnverifiedNumbers()  改写是否编造了原热点没有的数字，能剥则剥、否则退回原题
  *
  * 数据落在飞书 topics 表：
- *   - trend_score（档位分）/ account_fit_score（可做度）/ priority / decision / status
+ *   - trend_score（档位分）/ account_fit_score（可做度）/ priority / status
  *   - 明细存 topic_angle（JSON 字符串，飞书文本字段，中文键），含热点原文与改写锚定结论
- * 选题由 AI 产出但「decision=通过」仍需人工确认——不自动进入内容生产。
+ * status 流转：待拍板 →（topic-review 审核）已通过/已放弃 → 创作中 → 已完成（人工审核已取消）。
  */
 
 import { list, create, update, F, where, encSelect, encNumber, encDatetime } from '../../adapters/feishu/records.mjs';
@@ -387,7 +387,7 @@ export class TopicService {
     // minScore 默认 7：与 DECISION_THRESHOLD.do 对齐，只有「做」档进选题库。
     // 原来是 5，等于把「改方向」（5-7 分）也全放进来了 —— 实测 394 条选题里
     // 262 条是 5-7 分的「改方向」，选题库被稀释成流水账，人工挑不出重点。
-    // 现在：>=7 进选题库（待决策），<7 热点标「已忽略」、不落选题。
+    // 现在：>=7 进选题库（待拍板），<7 热点标「已忽略」、不落选题。
     const { limit = 20, accountId = '', minScore = 7, dryRun = false, budgetMs = 480000 } = opts;
     const startedAt = Date.now();
     const trends = await this.getNewTrends(limit);
@@ -726,7 +726,6 @@ export class TopicService {
         //      档位字段彻底失去区分度，人看列表时没有任何优先级线索。
         // 改成按档位映射，与「突破/高价值/有意思/低价值」的语义一一对应。
         priority: encSelect(PRIORITY_BY_TIER[merged.tier] || '中'),
-        decision: encSelect('待决策'),   // AI 只建议，人工确认
         status: encSelect('待拍板'),
         created_at: encDatetime(new Date()),
       };
@@ -786,7 +785,7 @@ export class TopicService {
     const matrix = Array.isArray(parsed['矩阵']) ? parsed['矩阵'] : [];
 
     if (!dryRun && matrix.length) {
-      // 把矩阵里的选题写进 topics（待决策），用矩阵标记来源
+      // 把矩阵里的选题写进 topics（待拍板），用矩阵标记来源
       for (const item of matrix.slice(0, 20)) {
         const topicId = `m_${Date.now()}_${this._slug(String(item['选题'] || '')).slice(0, 16)}`;
         await create('topics', {
@@ -795,7 +794,6 @@ export class TopicService {
           topic_title: String(item['选题'] || '').slice(0, 120),
           topic_angle: JSON.stringify({ 支柱: item['支柱'], 格式: item['格式'], 蓝海程度: item['蓝海程度'], 理由: item['理由'], 来源: '内容矩阵' }),
           priority: encSelect(item['蓝海程度'] === '高' ? '高' : '中'),
-          decision: encSelect('待决策'),
           status: encSelect('待拍板'),
           created_at: encDatetime(new Date()),
         });
@@ -848,7 +846,6 @@ export class TopicService {
         topic_id: `insight_${Date.now()}`,
         topic_title: `竞品与缺口分析（${new Date().toLocaleDateString('zh-CN')}）`,
         topic_angle: JSON.stringify(parsed),
-        decision: encSelect('待决策'),
         status: encSelect('待拍板'),
         priority: encSelect('中'),
         created_at: encDatetime(new Date()),
@@ -1032,7 +1029,6 @@ export class TopicService {
       `热点标题：${title}`,
       `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
       `热度：${trend.heat_score || ''}`,
-      `摘要：${trend.summary || ''}`,
       '',
       lane,
     ].filter(Boolean).join('\n');
@@ -1096,7 +1092,6 @@ export class TopicService {
   async _rewriteOnce({ title, trend, style }) {
     const user = [
       `热点标题：${title}`,
-      `摘要：${trend.summary || ''}`,
       style ? `账号定位：${style.brand_positioning || ''}` : '',
       style ? `目标人群：${style.target_audience || ''}` : '',
       style ? `语气：${style.tone || ''}` : '',
@@ -1131,7 +1126,6 @@ export class TopicService {
       `热点标题：${title}`,
       `来源平台：${Array.isArray(trend.platform) ? trend.platform[0] : trend.platform || ''}`,
       `热度：${trend.heat_score || ''}`,
-      `摘要：${trend.summary || ''}`,
       style ? `账号定位：${style.brand_positioning || ''}\n目标人群：${style.target_audience || ''}\n语气：${style.tone || ''}` : '',
     ].filter(Boolean).join('\n');
 

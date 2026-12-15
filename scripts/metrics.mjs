@@ -58,7 +58,7 @@ async function main() {
 
   const manualId = val('--manual');
   if (manualId) {
-    const numKeys = ['views', 'reads', 'likes', 'comments', 'saves', 'shares', 'followers_total'];
+    const numKeys = ['views', 'likes', 'comments', 'saves', 'shares'];
     const numbers = {};
     for (const k of numKeys) {
       const v = val(`--${k}`);

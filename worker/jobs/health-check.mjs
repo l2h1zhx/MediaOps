@@ -5,9 +5,9 @@
  * 任何一项不过就抛错，让队列记一条失败，日志里能看到。
  */
 
-import { authStatus, pruneTmp } from '../../adapters/feishu/client.mjs';
-import { list, loadConfig } from '../../adapters/feishu/records.mjs';
+import { pruneTmp } from '../../adapters/feishu/client.mjs';
 import { TABLE_KEYS } from '../../adapters/feishu/schema.mjs';
+import { checkAuth, checkConfig, probeTables } from '../../services/health.mjs';
 
 export default {
   name: 'health-check',
@@ -28,32 +28,19 @@ export default {
     const { log, queue, config } = ctx;
     const problems = [];
 
-    // 1. 授权
-    const auth = await authStatus();
-    if (!auth.available) problems.push('飞书用户身份不可用，执行 lark-cli auth login --recommend');
+    // 1. 授权（与手动 health-check 共用 services/health.mjs）
+    const auth = await checkAuth();
+    if (!auth.ok) problems.push(auth.error ? `授权检查失败：${auth.error}` : '飞书用户身份不可用，执行 lark-cli auth login --recommend');
     if (auth.expiresInDays !== null && auth.expiresInDays < 3) {
       log.warn(`飞书授权 ${auth.expiresInDays.toFixed(1)} 天后过期，记得续期`);
     }
 
-    // 2. 逐表可读（只取 1 条，轻量）
-    const tables = loadConfig()?.feishu?.tables || {};
-    const missing = TABLE_KEYS.filter((k) => !tables[k]);
-    if (missing.length) problems.push(`config.json 缺 table_id：${missing.join(', ')}`);
-
-    // 只探 3 张：一张核心业务表（topics）、一张空表可能存在的表（sources）、
-    // 一张高频写的表（trends）。全表都读没有必要 —— table_id 缺失已经由上面
-    // 的 missing 检查覆盖，而「表存在但读不到」几乎只可能是授权/权限问题，
-    // 授权挂了第一张就会报。用 3 次往返换掉 10 次，单轮从 17 秒降到 5 秒左右。
-    const PROBE = ['topics', 'sources', 'trends'];
-    const unreadable = [];
-    for (const key of PROBE) {
-      if (!tables[key]) continue;
-      try {
-        await list(key, { limit: 1 });
-      } catch (e) {
-        unreadable.push(`${key}(${e.message.slice(0, 60)})`);
-      }
-    }
+    // 2. 配置 + 轻量探 3 张表（核心业务/最易空/高频写）—— table_id 缺失单独报
+    const cfg = checkConfig();
+    if (cfg.missing.length) problems.push(`config.json 缺 table_id：${cfg.missing.join(', ')}`);
+    const unreadable = (await probeTables(['topics', 'sources', 'trends'].filter((k) => cfg.tables[k])))
+      .filter((r) => !r.ok)
+      .map((r) => `${r.key}(${r.error.slice(0, 60)})`);
     if (unreadable.length) problems.push(`不可读的表：${unreadable.join(', ')}`);
 
     // 3. 队列

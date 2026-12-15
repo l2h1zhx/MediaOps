@@ -4,37 +4,38 @@
 > 机器可读版：`docs/skills/feishu-bootstrap/schema.json`（`npm run feishu:export` 重新导出，别手改）。
 > 想直接打印清单：`node scripts/setup-feishu.mjs --schema`
 
-共 **9 张业务表 / 127 个字段（71 个必需）/ 14 个视图 / 4 屏仪表盘 13 张卡片**。
+共 **9 张业务表 / 120 个字段（70 个必需）/ 1 个自定义视图**（另有每表 1 个默认「表格」视图，共 10 个标签页；无仪表盘）。
 
 ## 统一约定
 
 - 主键用稳定的业务编号（如 `xhs_main` / `c_...`），**建好后尽量不改**：账号、内容、选题、日历任务、发布记录全部按编号关联。
-- 飞书列名一律中文，代码里用英文字段名，由 `adapters/feishu/field-cn.mjs` 双向映射；新建英文字段（如 `visual_preset`/`cover_hook`/`cover_template`）必须在 EXACT 里补中英同名映射，否则写入报 not_found 800030201。
+- 飞书列名一律中文，代码里用英文字段名，由 `adapters/feishu/field-cn.mjs` 双向映射；英文列名字段（`visual_preset`/`cover_hook`/`cover_template`/`extra_metrics`）必须在 EXACT 里中英同名映射，否则写入报 not_found 800030201。
 - 单选/多选的值同样是中文显示、代码里用中文常量；改选项要同步改 `schema.mjs` 对应 `options` 与飞书表。
 - **账号风格已并入账号管理表**（2026-12-15）：一个账号一行，基础信息 + 写作风格 + 视觉预设都在 `accounts`，不再有 `account_styles` 表。
+- **选题只有一列 `status`**（待拍板/待确认/已通过/已放弃/创作中/已完成）；原 `decision` 列已删（2026-12-15），AI 审核直接写 status。
 
 ## 表 1：账号管理 `accounts`
 
 | 字段（代码 key） | 飞书列名 | 类型 | 选项 / 说明 |
 |---|---|---|---|
-| `account_id` | 账号编号 | 文本 | 主键；必需字段；基础信息 |
-| `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需字段；基础信息 |
-| `account_name` | 账号名称 | 文本 | 必需字段；基础信息 |
-| `status` | 状态 | 单选 | 选项：`启用`、`停用`；必需字段；基础信息 |
-| `content_pillars` | 内容支柱 | 多选 | 多选；基础信息 |
-| `target_audience` | 目标人群 | 文本 | 基础信息 |
-| `brand_positioning` | 品牌定位 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `tone` | 语气风格 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `writing_style` | 写作风格 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `sentence_structure` | 句式结构 | 文本 | 写作风格（AI 写作提示词读取） |
-| `title_patterns` | 标题范式 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `opening_patterns` | 开头范式 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `content_structure` | 内容结构 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `preferred_words` | 偏好用词 | 多选 | 选项：`具体`、`可执行`；多选；写作风格（AI 写作提示词读取） |
-| `forbidden_words` | 禁用词 | 多选 | 选项：`夸大`、`绝对化`、`虚假`、`震惊`、`稳赚`；多选；必需字段；写作风格（AI 写作提示词读取） |
-| `compliance_rules` | 合规规则 | 文本 | 必需字段；写作风格（AI 写作提示词读取） |
-| `prompt_version` | 提示词版本 | 文本 | 写作风格（AI 写作提示词读取） |
-| `visual_preset` | visual_preset | 单选 | 选项：`swiss-ikb`、`swiss-lemon`、`swiss-orange`、`swiss-green`、`ink`、`indigo`、`kraft`、`dune`、`forest`、`midnight`；封面视觉预设 |
+| `account_id` | 账号编号 | 文本 | 主键；必需字段 |
+| `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需字段 |
+| `account_name` | 账号名称 | 文本 | 必需字段 |
+| `status` | 状态 | 单选 | 选项：`启用`、`停用`；必需字段 |
+| `content_pillars` | 内容支柱 | 多选 | 多选 |
+| `target_audience` | 目标人群 | 文本 |  |
+| `brand_positioning` | 品牌定位 | 文本 | 必需字段 |
+| `tone` | 语气风格 | 文本 | 必需字段 |
+| `writing_style` | 写作风格 | 文本 | 必需字段 |
+| `sentence_structure` | 句式结构 | 文本 |  |
+| `title_patterns` | 标题范式 | 文本 | 必需字段 |
+| `opening_patterns` | 开头范式 | 文本 | 必需字段 |
+| `content_structure` | 内容结构 | 文本 | 必需字段 |
+| `preferred_words` | 偏好用词 | 多选 | 选项：`具体`、`可执行`；多选 |
+| `forbidden_words` | 禁用词 | 多选 | 选项：`夸大`、`绝对化`、`虚假`、`震惊`、`稳赚`；多选；必需字段 |
+| `compliance_rules` | 合规规则 | 文本 | 必需字段 |
+| `prompt_version` | 提示词版本 | 文本 |  |
+| `visual_preset` | visual_preset | 单选 | 选项：`swiss-ikb`、`swiss-lemon`、`swiss-orange`、`swiss-green`、`ink`、`indigo`、`kraft`、`dune`、`forest`、`midnight` |
 
 ## 表 2：采集配置 `sources`
 
@@ -46,8 +47,6 @@
 | `platform` | 平台 | 单选 | 选项：`weibo`、`douyin`、`zhihu`、`bilibili`、`baidu`、`toutiao`、`x`、`youtube`、`xiaohongshu`、`wechat`、`instagram`、`threads`、`hackernews`、`reddit`、`rss`、`custom`；必需字段 |
 | `collector_path` | 采集器路径 | 文本 | 必需字段 |
 | `enabled` | 是否启用 | 复选框 | 必需字段 |
-| `refresh_interval` | 刷新间隔 | 数字 |  |
-| `error_message` | 错误信息 | 文本 |  |
 
 ## 表 3：热点库 `trends`
 
@@ -56,13 +55,11 @@
 | `trend_id` | 热点编号 | 文本 | 主键；必需字段 |
 | `source_id` | 来源编号 | 文本 | 必需字段 |
 | `platform` | 平台 | 单选 | 选项：`微博`、`抖音`、`知乎`、`B站`、`百度`、`头条`、`小红书`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需字段 |
-| `keyword` | 关键词 | 文本 |  |
 | `title` | 标题 | 文本 | 必需字段 |
 | `url` | 链接 | 超链接 | 必需字段 |
 | `published_at` | 发布时间 | 日期 |  |
 | `collected_at` | 采集时间 | 日期 | 必需字段 |
 | `heat_score` | 热度分值 | 数字 | 必需字段 |
-| `summary` | 摘要 | 文本 |  |
 | `dedup_key` | 去重键 | 文本 | 必需字段 |
 | `trend_status` | 热点状态 | 单选 | 选项：`新采集`、`已分析`、`已采用`、`已忽略`；必需字段 |
 
@@ -82,7 +79,6 @@
 | `account_fit_score` | 账号契合评分 | 数字 |  |
 | `risk_score` | 风险评分 | 数字 |  |
 | `priority` | 优先级 | 单选 | 选项：`高`、`中`、`低`；必需字段 |
-| `decision` | 决策 | 单选 | 选项：`待决策`、`通过`、`放弃`；必需字段 |
 | `status` | 状态 | 单选 | 选项：`待拍板`、`待确认`、`已通过`、`已放弃`、`创作中`、`已完成`；必需字段 |
 | `created_at` | 创建时间 | 日期 | 必需字段 |
 
@@ -155,17 +151,15 @@
 | `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需字段 |
 | `post_url` | 帖子链接 | 超链接 |  |
 | `views` | 播放量 | 数字 |  |
-| `reads` | 阅读量 | 数字 |  |
 | `likes` | 点赞数 | 数字 |  |
 | `comments` | 评论数 | 数字 |  |
 | `saves` | 收藏数 | 数字 |  |
 | `shares` | 分享数 | 数字 |  |
-| `followers_total` | 粉丝总数 | 数字 |  |
 | `engagement_rate` | 互动率 | 数字 |  |
 | `collected_at` | 采集时间 | 日期 | 必需字段 |
 | `data_source` | 数据来源 | 单选 | 选项：`官方API`、`浏览器读取`、`人工补录` |
 | `data_quality` | 数据质量 | 单选 | 选项：`完整`、`部分`、`估算` |
-| `day1_snapshot` | 第1天快照 | 文本 |  |
+| `extra_metrics` | extra_metrics | 文本 |  |
 
 ## 表 9：复盘库 `reviews`
 
@@ -185,53 +179,15 @@
 | `next_actions` | 下一步行动 | 文本 | 必需字段 |
 | `reviewed_at` | 复盘时间 | 日期 | 必需字段 |
 
-## 视图（14 个）
+## 视图（1 个自定义）
 
 | 表 | 视图 | 类型 | 配置 |
 |---|---|---|---|
 | `content_calendar` | 发布日历 | calendar | timebar=scheduled_at / scheduled_at（按状态筛掉终态） |
-| `content_calendar` | 按平台看板 | kanban | 分组 platform |
-| `content_calendar` | 按优先级看板 | kanban | 分组 priority |
-| `content_calendar` | 按状态看板 | kanban | 分组 status |
-| `topics` | 按优先级看板 | kanban | 分组 priority |
-| `topics` | 按状态看板 | kanban | 分组 status |
-| `contents` | 按平台看板 | kanban | 分组 platform |
-| `contents` | 按审核状态看板 | kanban | 分组 review_status |
-| `publish_records` | 按平台看板 | kanban | 分组 platform |
-| `publish_records` | 按发布状态看板 | kanban | 分组 publish_status |
-| `trends` | 按状态看板 | kanban | 分组 trend_status |
-| `trends` | 按平台看板 | kanban | 分组 platform |
-| `content_metrics` | 按平台看板 | kanban | 分组 platform |
-| `accounts` | 按平台看板 | kanban | 分组 platform |
 
-## 运营仪表盘（4 屏 / 13 卡片）
-
-### 第一屏 · 团队运营总览
-
-- 选题总数（statistics · `topics`）
-- 发布记录数（statistics · `publish_records`）
-- 任务总数（statistics · `content_calendar`）
-- 总播放量（statistics · `content_metrics`）
-- 总互动量（statistics · `content_metrics`）
-
-### 第二屏 · 平台表现
-
-- 各平台播放量（column · `content_metrics`）
-- 各平台互动量（column · `content_metrics`）
-- 平台播放占比（pie · `content_metrics`）
-
-### 第三屏 · 内容效果
-
-- 选题状态分布（ring · `topics`）
-- 内容类型分布（pie · `contents`）
-- 任务状态分布（column · `content_calendar`）
-
-### 第四屏 · 复盘分析
-
-- 复盘总数（statistics · `reviews`）
-- 复盘周期分布（pie · `reviews`）
+> 每张表另带 1 个默认「表格」视图（已用 `view-set-visible-fields` 只显示关键列）；其余未声明的视图会被 `verify-feishu` 判为失败。
 
 ---
 
-**改表结构流程**：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` 更新 schema.json → 飞书表按需用 `setup-feishu.mjs`/`lark-cli base +field-*` 同步 → `npm run feishu:verify` 必须 9/9 全绿（多出字段也算失败，防漂移）。
+**改表结构流程**：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` 更新 schema.json → 飞书表按需用 `setup-feishu.mjs`/`lark-cli base +field-*` 同步 → `npm run feishu:verify` 必须 9/9 全绿（缺字段/多字段/多余视图都算失败）。
 

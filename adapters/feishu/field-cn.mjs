@@ -36,7 +36,7 @@ const ROOT = {
   interval: '间隔', heat: '热度', keyword: '关键词', words: '词', tags: '标签',
   hashtags: '话题标签', cover: '封面', image: '图片', images: '图片', visual: '视觉',
   color: '配色', palette: '色板', audience: '人群', pain: '痛点', value: '价值',
-  angle: '角度', priority: '优先级', decision: '决策',
+  angle: '角度', priority: '优先级',
   approved: '审核通过', confirmed: '确认', manual: '人工', prepared: '准备',
   sync: '同步', actual: '实际', due: '截止', scheduled: '定时', start: '开始',
   views: '播放量', reads: '阅读量', likes: '点赞', comments: '评论', saves: '收藏',
@@ -73,16 +73,15 @@ const EXACT = {
   // 采集配置
   source_id: '来源编号', source_name: '来源名称', source_type: '来源类型',
   collector_path: '采集器路径', enabled: '是否启用',
-  refresh_interval: '刷新间隔',
   // 热点库
-  trend_id: '热点编号', keyword: '关键词', title: '标题', url: '链接',
-  heat_score: '热度分值', summary: '摘要',
- dedup_key: '去重键', trend_status: '热点状态',
+  trend_id: '热点编号', title: '标题', url: '链接',
+  heat_score: '热度分值',
+  dedup_key: '去重键', trend_status: '热点状态',
   // 选题库
   topic_id: '选题编号', trend_ids: '关联热点编号', topic_title: '选题标题',
   topic_angle: '切入角度', audience_pain: '人群痛点', content_value: '内容价值',
   trend_score: '热点评分', account_fit_score: '账号契合评分', risk_score: '风险评分',
-  decision: '决策', priority: '优先级',
+  priority: '优先级',
   // 内容资产库
   content_id: '内容编号', content_title: '内容标题',
   content_type: '内容类型', platform_title: '平台标题', platform_body: '平台正文',
@@ -108,11 +107,11 @@ const EXACT = {
   publish_status: '发布状态', prepared_at: '准备时间',
   last_sync_at: '最近同步时间',
   // 作品数据
-  metric_id: '数据编号', views: '播放量', reads: '阅读量', likes: '点赞数',
-  comments: '评论数', saves: '收藏数', shares: '分享数', followers_total: '粉丝总数',
+  metric_id: '数据编号', views: '播放量', likes: '点赞数',
+  comments: '评论数', saves: '收藏数', shares: '分享数',
   engagement_rate: '互动率', data_source: '数据来源', data_quality: '数据质量',
-  day1_snapshot: '第1天快照', day3_snapshot: '第3天快照',
-  day7_snapshot: '第7天快照', day30_snapshot: '第30天快照',
+  // 英文列名（同 visual_preset：飞书字段名就是英文，必须中英同名映射）
+  extra_metrics: 'extra_metrics',
   // 复盘库
   review_id: '复盘编号', review_period: '复盘周期', performance_summary: '表现总评',
   views_comparison: '播放量对比', engagement_comparison: '互动率对比',

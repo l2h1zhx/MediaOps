@@ -117,8 +117,6 @@ export class TrendService {
       // 飞书 checkbox 读回是 true/false；历史数据可能是 1/0 或缺失
       const rawEnabled = r.enabled;
       const enabled = rawEnabled === true || rawEnabled === 1 || rawEnabled === 'true';
-      // refresh_interval 为分钟还是秒：表里存的是秒（600），与 JSON 的 refresh_seconds 对齐
-      const refresh = Number(r.refresh_interval) || 0;
       const platform = Array.isArray(r.platform) ? r.platform[0] : r.platform;
       const script = String(r.collector_path || '').trim();
       const name = String(r.source_name || '').trim();
@@ -130,8 +128,6 @@ export class TrendService {
         platform: platform || id,
         _fromTable: true,
       };
-      if (refresh > 0) item.refresh_seconds = refresh;
-
       if (BUILTIN_IDS.has(id)) {
         // 内置平台：执行方式固定走 builtin.py，表里的 collector_path 只作展示
         item.type = 'python';
@@ -376,13 +372,11 @@ export class TrendService {
         trend_id: `t_${sourceId}_${itemId}`.replace(/[^\w-]/g, '_'),
         source_id: sourceId,
         platform: encSelect(platformLabel),
-        keyword: it.keyword || '',
         title: it.title || '',
         url: it.url || '',
         published_at: encDatetime(it.published_at || null),
         collected_at: encDatetime(fetchedAt),
         heat_score: encNumber(heatVal),
-        summary: it.summary || '',
         dedup_key: dedupKey,
         trend_status: encSelect('新采集'),
       };

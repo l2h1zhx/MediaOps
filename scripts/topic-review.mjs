@@ -2,10 +2,10 @@
  * 选题自动审核 CLI（手动触发版，与 worker 里的 topic-review job 同一套逻辑）
  *
  *   node scripts/topic-review.mjs                 预览：只打印分流结果，不写飞书
- *   node scripts/topic-review.mjs --write         真写：放弃/通过改 decision，人看的补理由
+ *   node scripts/topic-review.mjs --write         真写：待拍板分流为已通过/已放弃，人看的补理由
  *   node scripts/topic-review.mjs --quota 5       本轮自动通过上限（默认 3）
  *   node scripts/topic-review.mjs --limit 20      本轮最多处理几条（默认 50）
- *   node scripts/topic-review.mjs --all           不按创建时间取前 N，处理全部待决策
+ *   node scripts/topic-review.mjs --all           不按创建时间取前 N，处理全部待拍板
  *
  * 为什么默认 dry-run：
  *   这个命令会**真的改飞书里的决策**，进而让 autoproduce 自动生产内容。
@@ -45,11 +45,11 @@ function toMs(v) {
 }
 
 const pending = await list('topics', {
-  filter: where(F.eq('decision', encSelect('待决策'))),
+  filter: where(F.eq('status', encSelect('待拍板'))),
   all: true,
 });
 
-console.log(C.b(`待决策 ${pending.length} 条`) + C.d(`（配额 ${QUOTA}，上限 ${LIMIT}${ALL ? '，处理全部' : ''}）`));
+console.log(C.b(`待拍板 ${pending.length} 条`) + C.d(`（配额 ${QUOTA}，上限 ${LIMIT}${ALL ? '，处理全部' : ''}）`));
 if (!pending.length) process.exit(0);
 
 const sorted = [...pending].sort((a, b) => toMs(a.created_at) - toMs(b.created_at));

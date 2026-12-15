@@ -126,7 +126,6 @@ async function main() {
         heat,
         topic_id: r.topic_id || '',
         priority: Array.isArray(r.priority) ? r.priority[0] : r.priority || '',
-        decision: Array.isArray(r.decision) ? r.decision[0] : r.decision || '',
         status: Array.isArray(r.status) ? r.status[0] : r.status || '',
         // 写回要用飞书的记录 ID（topic_id 是业务键，不能当 record-id 传给 update）
         _record_id: r._record_id,
@@ -182,7 +181,7 @@ async function main() {
     // ---- 写回：把推荐结果标成「待确认」，进入人工审核队列 ----
     //
     // 语义边界（很重要，想清楚才动）：
-    //   ❌ 不把 decision 改成「通过」 —— AI 只出分，拍板归人。
+    //   ❌ 不把 status 改成「已通过」 —— AI 只出分，拍板归人。
     //      自动改「通过」等于让模型替人做决定，而且下游 autoproduce 会直接开始做，
     //      做错一条的成本远高于人多看一眼。
     //   ❌ 不把落选的 202 条标「放弃」 —— 它们是下一批的候选，标放弃等于把库清空，
@@ -207,7 +206,7 @@ async function main() {
       }
       console.log(`\n=== 写回完成 ===`);
       console.log(`  标为「待确认」${ok} 条${fail ? `，失败 ${fail} 条` : ''}`);
-      console.log(`  decision 一律不动（仍是「待决策」）—— AI 只出分，拍板归人`);
+      console.log(`  status 一律不动（仍是「待拍板」）—— AI 只出分，拍板归人`);
       console.log(`  落选的 ${q.skipped.length} 条原样保留，是下一批候选`);
     }
     return;

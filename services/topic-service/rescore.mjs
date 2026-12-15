@@ -1,5 +1,5 @@
 /**
- * 选题批量重评：把库里「待决策」的老选题用 5 档 + 双评口径重新评一遍。
+ * 选题批量重评：把库里「待拍板」的老选题用 5 档 + 双评口径重新评一遍。
  *
  * ⚠️ 2026-12-09 状态说明（A 方案上线后，别按旧理解用这个命令）：
  *   主流程已改成**两段**（热点门槛 → 选题改写），第 1 段判原热点、第 2 段写标题。
@@ -21,7 +21,7 @@
  * 设计约束（都很要紧）：
  *   1. **旧分必须原样保留**（存 `旧加权分`），新分另存 → 能新旧并列对比，
  *      而不是覆盖掉证据后自说自话「新口径更好」。
- *   2. **不动 decision / status**：AI 只出分，拍板权归人。重评不是替人决策。
+ *   2. **不动 status**：重评只改分，不改流转状态。
  *   3. **断点续跑**：topic_angle 里已有 `档位id` 就算重评过，跳过。
  *      OAuth 剩 6.9 天、428 次调用，中途断掉要能接着跑，不能重头再来。
  *   4. **--dry-run 默认开启**：214 条要写 214 次飞书，先看结果再落盘。
@@ -44,7 +44,7 @@ function readAngle(raw) {
   try { return JSON.parse(raw || '{}'); } catch { return {}; }
 }
 
-/** decision/status 读回是数组 */
+/** status 读回是数组 */
 const pick = (v) => (Array.isArray(v) ? v[0] : v || '');
 
 export async function rescoreTopics(opts = {}) {
@@ -61,8 +61,8 @@ export async function rescoreTopics(opts = {}) {
   if (!style) return { error: '账号表为空，无法评「账号匹配」，先补一条 accounts' };
 
   const all = await list('topics', { all: true });
-  // 只重评「待决策」：已通过/已放弃的是人拍过的板，不该被 AI 改动
-  const pending = all.filter((t) => pick(t.decision) === '待决策');
+  // 只重评「待拍板」：已通过/已放弃的是拍过的板，不该被 AI 改动
+  const pending = all.filter((t) => pick(t.status) === '待拍板');
 
   // 断点续跑：已有 档位id 的跳过（上一轮重评过的）
   const todo = [];

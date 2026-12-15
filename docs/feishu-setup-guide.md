@@ -1,11 +1,11 @@
 # 飞书数据中心搭建手册（P1 阶段）
 
-本文档是 MediaOps 飞书数据中心的**完整参考手册**。日常搭建只需要看 [feishu-quickstart.md](feishu-quickstart.md)（两步搞定），本文用于查阅表结构、视图、仪表盘的每一项设计。
+本文档是 MediaOps 飞书数据中心的**完整参考手册**。日常搭建只需要看 [feishu-quickstart.md](feishu-quickstart.md)（两步搞定），本文用于查阅表结构与视图设计。
 
 完成后你会得到：
 
 - 一个多维表格 Base「MediaOps 内容运营中心」
-- 9 张业务表、127 个字段、14 个视图、4 屏仪表盘
+- 9 张业务表、120 个字段、1 个自定义视图（发布日历；其余表用默认表格）
 - 自动填好的 `config/config.json`
 
 ---
@@ -16,10 +16,10 @@ P1 最初的设计是「创建企业自建应用 + 开通 API 权限 + 把应用
 
 现在**按环境分流**：
 
-| 环境 | 走哪条 | 成本 | 仪表盘 |
-|------|--------|------|--------|
-| WorkBuddy | 飞书连接器（底层 `lark-cli`） | 点一下授权 | ✅ 能建 |
-| Claude Code / Cursor / Codex 等 | 飞书官方 MCP（`@larksuiteoapi/lark-mcp`） | 建应用 + 开权限 + 发布版本 | ❌ 需手动建 |
+| 环境 | 走哪条 | 成本 |
+|------|--------|------|
+| WorkBuddy | 飞书连接器（底层 `lark-cli`） | 点一下授权 |
+| Claude Code / Cursor / Codex 等 | 飞书官方 MCP（`@larksuiteoapi/lark-mcp`） | 建应用 + 开权限 + 发布版本 |
 
 连接器用**你本人的 OAuth 身份**操作飞书，等价于你在网页上手动点，因此省掉三步：
 
@@ -30,7 +30,6 @@ P1 最初的设计是「创建企业自建应用 + 开通 API 权限 + 把应用
 | 加 Base 协作者 | 要，漏了就 FORBIDDEN | 不要 |
 | 发布应用版本 | 要 | 不要 |
 | 建表命令 | 自己写 HTTP 请求 | `lark-cli base +table-create` |
-| 建仪表盘 | **接口不支持**（只有 list/copy） | 支持 |
 | 授权有效期 | 长期（App Secret） | 7 天 refresh，需定期刷新 |
 
 代价只有一个：**授权会过期，需要定期刷新**（见文末「授权维护」）。
@@ -92,28 +91,26 @@ cd /Users/lzh/MediaOps
 node scripts/setup-feishu.mjs
 ```
 
-脚本走七步：
+脚本走六步：
 
 | 步骤 | 做什么 |
 |------|--------|
 | 1 | 检查 `lark-cli` 与授权状态 |
 | 2 | 确定目标 Base（没有就新建，有就复用） |
-| 3 | 建 9 张表 + 127 个字段（含单选/多选选项） |
-| 4 | 建 14 个视图 |
-| 5 | 建 4 屏仪表盘 + 13 个图表卡片 |
-| 6 | 回填 `base_token` 和 9 个 `table_id` 到 `config/config.json` |
-| 7 | 汇总结果 |
+| 3 | 建 9 张表 + 120 个字段（含单选/多选选项） |
+| 4 | 建 1 个自定义视图「发布日历」（其余表用默认表格） |
+| 5 | 回填 `base_token` 和 9 个 `table_id` 到 `config/config.json` |
+| 6 | 汇总结果 |
 
 参数：
 
 ```bash
 node scripts/setup-feishu.mjs --dry-run            # 预览，不写入
 node scripts/setup-feishu.mjs --base <base_token>  # 指定已有 Base，不新建
-node scripts/setup-feishu.mjs --skip-dashboard     # 跳过仪表盘
 node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（不联网）
 ```
 
-**幂等保证**：表按表名匹配、视图按名称匹配、仪表盘按名称匹配，已存在的全部跳过。表存在但字段不全时，会自动补建缺失字段（`fillMissingFields`）。所以跑多少次都安全。
+**幂等保证**：表按表名匹配、视图按名称匹配，已存在的全部跳过。表存在但字段不全时，会自动补建缺失字段（`fillMissingFields`）。所以跑多少次都安全。
 
 ---
 
@@ -122,62 +119,21 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 > 字段明细见 [feishu-schema.md](feishu-schema.md)（唯一真相源 `adapters/feishu/schema.mjs`；机器可读版 `docs/skills/feishu-bootstrap/schema.json`）。
 > 这里只列与搭建有关的要点，不再重复整张字段表（避免 5 处拷贝互相漂移）。
 
-- 当前规模：**9 张业务表 / 127 个字段 / 14 个视图 / 4 屏仪表盘 13 张卡片**（2026-12-15：账号风格库已并入账号管理表，账号表 18 字段）
+- 当前规模：**9 张业务表 / 120 个字段 / 1 个自定义视图「发布日历」**（其余 8 表用默认表格；无仪表盘；2026-12-15：账号风格库并入账号管理表，账号表 18 字段）
 - 字段类型用 lark-cli 字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`
 - 改字段流程：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` → `node scripts/setup-feishu.mjs` 补齐 → `node scripts/verify-feishu.mjs`（缺字段/多字段都会报）
 
 ---
 
-# 视图设计（14 个，脚本自动建）
+# 视图设计（1 个自定义视图，脚本自动建）
 
-定义在 `adapters/feishu/schema.mjs` 的 `VIEWS`。脚本用 `lark-cli base +view-create` 逐个创建，按名称去重。
+定义在 `adapters/feishu/schema.mjs` 的 `VIEWS`。脚本用 `lark-cli base +view-create` 创建并去重；每张表另带 1 个自动生成的默认「表格」视图（合计 10 个标签页）。
 
 | 表 | 视图名 | 类型 | 说明 |
 |----|--------|------|------|
 | `content_calendar` | 发布日历 | 日历 | `timebar` 起止都用 `scheduled_at`（单点＝发布时刻），筛掉已完成/放弃/失败 |
-| | 按平台看板 | 看板 | 分组 `platform` |
-| | 按优先级看板 | 看板 | 分组 `priority`（账号编号是文本，看板不能按它分组） |
-| | 按状态看板 | 看板 | 分组 `status` |
-| `topics` | 按优先级看板 | 看板 | 分组 `priority` |
-| | 按状态看板 | 看板 | 分组 `status` |
-| `contents` | 按平台看板 | 看板 | 分组 `platform` |
-| | 按审核状态看板 | 看板 | 分组 `review_status` |
-| `publish_records` | 按平台看板 | 看板 | 分组 `platform` |
-| | 按发布状态看板 | 看板 | 分组 `publish_status` |
-| `trends` | 按状态看板 | 看板 | 分组 `trend_status` |
-| | 按平台看板 | 看板 | 分组 `platform` |
-| `content_metrics` | 按平台看板 | 看板 | 分组 `platform` |
-| `accounts` | 按平台看板 | 看板 | 分组 `platform` |
 
-**视图类型只有 5 种**：`grid`（表格）/ `kanban`（看板）/ `gallery`（画册）/ `calendar`（日历）/ `gantt`（甘特）。表单视图走单独的 form 命令。
-
-> **筛选条件无法通过 API 设置**。脚本建的是「空筛选」的视图骨架，筛选需要你在网页端手动加（比如「今日待办」加 `due_at = 今天`）。这属于飞书 API 的能力边界，不是脚本的问题。
-
----
-
-# 仪表盘设计（4 屏 / 13 图表，脚本自动建）
-
-定义在 `DASHBOARDS`。脚本用 `+dashboard-create` 建屏，`+dashboard-block-create` 建图表卡片。
-
-| 屏 | 图表 | 类型 | 数据 |
-|----|------|------|------|
-| 第一屏 · 团队运营总览 | 选题总数 | 指标卡 | `topics` 计数 |
-| | 发布记录数 | 指标卡 | `publish_records` 计数 |
-| | 任务总数 | 指标卡 | `content_calendar` 计数 |
-| | 总播放量 | 指标卡 | `content_metrics.views` SUM |
-| | 总互动量 | 指标卡 | `content_metrics.likes` SUM |
-| 第二屏 · 平台表现 | 各平台播放量 | 柱状图 | 按 `platform` 分组 SUM `views` |
-| | 各平台互动量 | 柱状图 | 按 `platform` 分组 SUM `likes` |
-| | 平台播放占比 | 饼图 | 按 `platform` 分组 SUM `views` |
-| 第三屏 · 内容效果 | 选题状态分布 | 环形图 | `topics` 按 `status` |
-| | 内容类型分布 | 饼图 | `contents` 按 `content_type` |
-| | 任务状态分布 | 柱状图 | `content_calendar` 按 `status` |
-| 第四屏 · 复盘分析 | 复盘总数 | 指标卡 | `reviews` 计数 |
-| | 复盘周期分布 | 饼图 | `reviews` 按 `review_period` |
-
-**15 种可用图表类型**：`column` / `bar` / `line` / `pie` / `ring` / `area` / `combo` / `scatter` / `funnel` / `wordCloud` / `radar` / `ranking` / `statistics` / `nps` / `text`。
-
-> 数据为空时图表显示「暂无数据」是正常的。往表里写几条记录就有了。
+> 2026-12-15 审核精简：原 13 个看板视图与旧手工视图已全部删除（看板在数据量小/分组值常量时没有信息量），各表默认表格视图只显示关键列（`view-set-visible-fields`）。verify 会把未声明的视图判为失败。
 
 ---
 
@@ -236,8 +192,8 @@ node scripts/verify-feishu.mjs
 | 1 | `lark-cli auth status`，用户身份是否可用 |
 | 2 | Base 是否可访问，打印名称和 URL |
 | 3 | 列出 Base 里所有数据表 |
-| 4 | **逐字段比对** 127 个字段：缺必需、缺可选、类型错、选项漏、多余字段（都算失败） |
-| 5 | 视图数量（14/14）、仪表盘数量（4/4） |
+| 4 | **逐字段比对** 120 个字段：缺必需、缺可选、类型错、选项漏、多余字段（都算失败） |
+| 5 | 视图：发布日历 1/1 就绪，且无多余视图（仅各表默认表格 + 声明视图） |
 
 参数：
 
@@ -278,7 +234,6 @@ node scripts/verify-feishu.mjs --verbose                   # 展开每个字段�
 |------|------|------|
 | `Base 不可访问` | token 错 / 不属于你 | 换 `--base <token>`，或去掉让它自动建 |
 | 建表成功但字段少几个 | 某字段类型不被 API 支持 | 看 warning，手动在网页补 |
-| 图表创建失败 | 仪表盘 API 对字段/聚合有限制 | 手动在网页补，不影响主流程 |
 | `record-list` 返回 0 条 | **分页参数问题，不是没写进去** | 用 `+record-get --record-id` 精确查 |
 | 写完立刻读不到最新值 | 多维表格写入是异步生效的 | 等 1-2 秒再读 |
 | `config.json 不是合法 JSON` | 有注释 / 中文引号 / 多余逗号 | 删掉 `#`、`//`，换成英文引号 |
@@ -355,11 +310,6 @@ lark-cli base +view-list --base-token <token> --table-id <tid>
 lark-cli base +view-create --base-token <token> --table-id <tid> \
   --json '{"name":"按平台看板","type":"kanban"}'
 
-# 仪表盘
-lark-cli base +dashboard-list --base-token <token>
-lark-cli base +dashboard-create --base-token <token> --name "第一屏"
-lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> \
-  --name "总播放量" --type statistics --data-config @cfg.json
 ```
 
 **写记录时的坑**：单选字段的值必须是**数组**
@@ -378,7 +328,7 @@ lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> 
 
 如果上面表格和代码不一致，以代码为准：
 
-- `adapters/feishu/schema.mjs` —— 表结构、视图、仪表盘的**唯一定义**
+- `adapters/feishu/schema.mjs` —— 表结构、视图的**唯一定义**
 - `lark-base-field-schema.md`（连接器内置）—— lark-cli 字段类型的官方规范
 
 ---
@@ -388,8 +338,7 @@ lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> 
 - [ ] `lark-cli auth status` 返回 `ok: true` 且 `user.available: true`
 - [ ] 跑了 `node scripts/setup-feishu.mjs`，9 张表全部建成
 - [ ] `config/config.json` 里 `base_app_token` 和 9 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
-- [ ] 跑了 `node scripts/verify-feishu.mjs`，**9 张表结构完整、视图 14/14、仪表盘 4/4**
-- [ ] 打开 Base 能看到 4 屏仪表盘
+- [ ] 跑了 `node scripts/verify-feishu.mjs`，**9 张表结构完整、发布日历视图 1/1、无多余视图**
 - [ ] `content_calendar` 的 `status` 有 4 个选项且顺序正确（待发布 / 已完成 / 放弃 / 失败）
 - [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权
 

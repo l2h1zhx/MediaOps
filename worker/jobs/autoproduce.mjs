@@ -6,13 +6,11 @@
  *   `npm run content -- --all <选题编号>`」。最后这一步没有任何代码接管，
  *   所以小节板上「已通过」会一直堆着，内容资产库一直是空的。
  *
- * 现在：人在选题库把「决策」改成「通过」，这里每 10 分钟扫一次，
+ * 现在：topic-review 把过闸门的选题标成 status=已通过，这里每 10 分钟扫一次，
  *   自己把内容生产跑完，全程不需要人再敲命令。
  *
- * 扫描条件：decision = 通过 且 status = 已通过
- *   - status 用「已通过」而不是「待拍板/待确认」，是因为 topic-sync（每 5 分钟）
- *     已经把 decision=通过 的条目提到「已通过」了。这里只接 ready 的。
- *   - 挑「已通过」也天然避开了还在评估中的条目，不会抢跑。
+ * 扫描条件：status = 已通过（唯一判定；人工审核已取消，decision 列已删）
+ *   - 挑「已通过」天然避开还在评估中的条目（待拍板），不会抢跑。
  *
  * 三种结果分别落到不同的 status：
  *   生产成功        → status = 已完成
@@ -298,11 +296,9 @@ async function scheduleCalendar(versions, master, topic, log) {
 }
 
 export default {
-  name: 'autoproduce',  // 每 10 分钟。比 topic-sync（5 分钟）慢，保证它先完成 决策→已通过 的同步
+  name: 'autoproduce',  // 每 10 分钟
   cron: '*/10 * * * *',
-  // priority 必须**小于** topic-sync 的 30：队列是 priority DESC 串行 drain，
-  // 数值大的先跑。本 job 依赖 topic-sync 先把 status 提到「已通过」，
-  // 排在它后面（数值更小）才不会整轮空转。
+  // priority 25：低于 publish-check(8)/topic-review(4)，串行 drain 数值大的先跑
   priority: 25,
   // 生产要调 AI，单条 30~60 秒；不重试（重试交给 loop 里的失败计数逻辑）
   maxAttempts: 1,
@@ -312,9 +308,8 @@ export default {
 
     const all = await list('topics', { all: true });
     const ready = all.filter((t) => {
-      const d = Array.isArray(t.decision) ? t.decision[0] : t.decision;
       const s = Array.isArray(t.status) ? t.status[0] : t.status;
-      return d === '通过' && s === '已通过';
+      return s === '已通过';
     });
 
     if (!ready.length) {

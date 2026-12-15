@@ -13,14 +13,13 @@ import collectTrends from './collect-trends.mjs';
 import publishCheck from './publish-check.mjs';
 import metricsCheck from './metrics-check.mjs';
 import topicPlan from './topic-plan.mjs';
-import topicSync from './topic-sync.mjs';
 import topicReview from './topic-review.mjs';
 import autoproduce from './autoproduce.mjs';
 import dailyReport from './daily-report.mjs';
 import trendArchive from './trend-archive.mjs';
 import dataRetention from './data-retention.mjs';
 
-export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicReview, topicSync, autoproduce, dailyReport, trendArchive, dataRetention];
+export const JOBS = [healthCheck, scanCalendar, collectTrends, publishCheck, metricsCheck, topicPlan, topicReview, autoproduce, dailyReport, trendArchive, dataRetention];
 
 /** job 名 → 定义 */
 export function jobMap() {

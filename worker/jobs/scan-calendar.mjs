@@ -6,7 +6,7 @@
  *   1. 逾期未完成 —— due_at 已过，status 还没到终态
  *   2. 今日到期待办 —— scheduled_at 是今天，还没发布
  *
- * 只做「识别 + 报告」，不推进状态机 —— 推进由 publish-service / topic-sync 负责。
+ * 只做「识别 + 报告」，不推进状态机 —— 推进由 publish-service / topic-review 负责。
  *
  * 2026-12-14：「等待人工发布」这一类被删掉了。
  *   日历状态已收缩为 4 个（待发布/已完成/放弃/失败），没有这个中间态；
@@ -25,8 +25,8 @@ const TERMINAL = new Set(['已完成', '放弃']);
  * 日历「放弃」→ 选题「已放弃」（反向同步）。
  *
  * 为什么只同步「放弃」，不同步「已完成」：
- *   三层状态是流水线的三个阶段，不是一一映射。全量双向同步会让
- *   topic-sync（5 分钟）和 publish-service 互相覆盖，两轮就打架。
+ *   三层状态是流水线的三个阶段，不是一一映射。全量双向同步会和
+ *   publish-service 互相覆盖，两轮就打架。
  *
  *   而「放弃」是**终止信号**：人在日历里说「这条不发了」，选题库还挂着
  *   「已完成/已通过」就是两个地方说两件事。终止信号必须双向一致，
@@ -54,7 +54,6 @@ async function propagateAbandon(rows, log) {
     if (pickSelect(t.status) === '已放弃') continue;      // 已一致，跳过（幂等）
     await update('topics', t._record_id, {
       status: encSelect('已放弃'),
-      decision: encSelect('放弃'),
     });
     changed += 1;
   }
@@ -67,7 +66,7 @@ export default {
   // 每 15 分钟，不再每 2 分钟。
   //
   // 它只做一件事：读全表 → 把「逾期/今日待办」打进日志（外加把日历「放弃」反推选题）。
-  // 不推进发布状态机 —— 推进由 publish-service / topic-sync 负责。
+  // 不推进发布状态机 —— 推进由 publish-service / topic-review / autoproduce 负责。
   // 2 分钟一轮 = 一天 720 次全表读，而日志里人根本不会盯着看；
   // 真正推进发布的是 publish-check（每小时，按状态筛，不是全表）。
   // 15 分钟足够及时发现「今天的稿子还没发」，开销砍到 96 次/天。

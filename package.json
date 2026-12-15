@@ -35,8 +35,6 @@
     "review:write": "node --no-warnings scripts/topic-review.mjs --write",
     "card": "node --no-warnings scripts/card-set.mjs",
     "card:set": "node --no-warnings scripts/card-set.mjs",
-    "dashboard": "node --no-warnings scripts/dashboard.mjs",
-    "dashboard:feishu": "node --no-warnings scripts/dashboard.mjs --feishu",
     "daily-report": "node --no-warnings scripts/daily-report.mjs",
     "daily-report:feishu": "node --no-warnings scripts/daily-report.mjs --feishu",
     "image": "node --no-warnings scripts/image.mjs",
@@ -44,7 +42,6 @@
     "edit": "node --no-warnings scripts/edit.mjs",
     "config-wizard": "node --no-warnings scripts/config-wizard.mjs",
     "guide-doc": "node --no-warnings scripts/guide-doc.mjs",
-    "manual": "node --no-warnings scripts/manual-pack.mjs",
     "chain:check": "node --no-warnings scripts/chain-check.mjs",
     "test": "node --no-warnings scripts/dev/run-tests.mjs",
     "test:live": "node --no-warnings scripts/dev/run-tests.mjs --live"

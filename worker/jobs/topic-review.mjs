@@ -6,15 +6,13 @@
  *   用户原话：「人审拍板能改成AI审核吗？人工只需要发布即可」。
  *
  * 分流规则见 services/topic-service/topic-gate.mjs（8 道确定性闸门）：
- *   自动放弃 → decision = 放弃（规则能确定性证明不该做）
- *   自动通过 → decision = 通过（八道闸门全过，下游 autoproduce 直接生产）
- *   必须人看 → decision 不动（仍是待决策，等人在选题库点一下）
+ *   自动放弃 → status = 已放弃（规则能确定性证明不该做）
+ *   自动通过 → status = 已通过（八道闸门全过，下游 autoproduce 直接生产）
+ *   必须人看 → status 不动（仍是待拍板）
  *
- * 为什么「必须人看」不改 decision：
- *   飞书的 decision 只有 待决策/通过/放弃 三个选项（docs/feishu-schema.md:122）。
- *   没有「待人工复核」这个值 —— 想写但表里没这个选项，服务端不报错、匹配却是零，
- *   下次照样被当「待决策」捞出来。跟 topic-plan 里 unstable 分支踩的是同一个坑。
- *   所以「必须人看」就等于**保持 待决策 不变**，把理由写进 topic_angle 的「AI审核」字段。
+ * 为什么「必须人看」不改 status：
+ *   飞书 status 只有 待拍板/待确认/已通过/已放弃/创作中/已完成。
+ *   没有「待人工复核」这个值 —— 所以保持 待拍板 不变，把理由写进 topic_angle 的「AI审核」字段。
  *
  * 为什么不做成「一次性清库」而做成常驻 job：
  *   新选题每小时还在进来。一次性脚本跑完，明天又堆回 30 条。
@@ -33,7 +31,7 @@ import { judgeTopics, parseAngle } from '../../services/topic-service/topic-gate
 const AUTO_PASS_QUOTA = Number(process.env.MEDIAOPS_AUTO_PASS_QUOTA) || 3;
 
 /**
- * 每轮最多处理几条待决策。
+ * 每轮最多处理几条待拍板。
  *
  * 为什么要限：judgeTopics 要读 topic_angle 并逐条过 8 道闸门，纯本地计算很快，
  * 但写回是逐条调飞书接口（放弃/通过各一次 update，人看的不写）。
@@ -55,16 +53,16 @@ export default {
   async run(ctx) {
     const { log } = ctx;
 
-    // 只捞「待决策」：已通过/已放弃的是人拍过的板，AI 不该倒车。
+    // 只捞「待拍板」：已通过/已放弃的是拍过的板，AI 不该倒车。
     // 用服务端筛选而不是拉全表 —— 库里 168 条里绝大多数是待决策，
     // 但随自动审核跑起来后这个比例会反转，届时服务端筛选省下的就是大部分流量。
     const pending = await list('topics', {
-      filter: where(F.eq('decision', encSelect('待决策'))),
+      filter: where(F.eq('status', encSelect('待拍板'))),
       all: true,
     });
 
     if (!pending.length) {
-      log.info('AI 审核：没有待决策选题');
+      log.info('AI 审核：没有待拍板选题');
       return { scanned: 0, auto_pass: 0, auto_reject: 0, human: 0 };
     }
 
@@ -75,24 +73,21 @@ export default {
     const batch = sorted.slice(0, MAX_PER_RUN);
 
     const judged = judgeTopics(batch, { quota: AUTO_PASS_QUOTA });
-    log.info(`AI 审核：待决策 ${pending.length} 条，本轮处理 ${batch.length} 条 → `
+    log.info(`AI 审核：待拍板 ${pending.length} 条，本轮处理 ${batch.length} 条 → `
       + `通过 ${judged.summary.auto_pass} / 放弃 ${judged.summary.auto_reject} / 人看 ${judged.summary.human}`);
 
     let written = 0, failed = 0;
 
     // ---- 自动放弃 ----
     for (const v of judged.auto_reject) {
-      const ok = await writeVerdict(v, '放弃', log);
+      const ok = await writeVerdict(v, '已放弃', log);
       if (ok) written++; else failed++;
     }
 
     // ---- 自动通过 ----
-    // 通过不只改 decision，还要把 status 提到「已通过」——
-    // autoproduce 的扫描条件是 `decision=通过 且 status=已通过`。
-    // 若只改 decision，要等 topic-sync（每 5 分钟）来补 status，多绕一圈；
-    // 而且 topic-sync 只覆盖 status ∈ {待拍板, 待确认}，这里显式写更可靠。
+    // 通过直接写 status=已通过（autoproduce 只认这个状态）。
     for (const v of judged.auto_pass) {
-      const ok = await writeVerdict(v, '通过', log, { status: '已通过' });
+      const ok = await writeVerdict(v, '已通过', log);
       if (ok) written++; else failed++;
     }
 
@@ -104,14 +99,14 @@ export default {
     // 只改「判不了之后怎么办」：原来留着等人，现在直接放弃。
     //
     // 例外：quota（超配额）是**排队**不是「判不了」，这类题条件达标，
-    // 保持待决策等下一轮，不能放弃——否则每轮白白扔掉 3 条之后的好题。
+    // 保持待拍板等下一轮，不能放弃——否则每轮白白扔掉 3 条之后的好题。
     // 设 MEDIAOPS_KEEP_HUMAN_REVIEW=1 可恢复旧的「留给人看」行为。
     const keepHuman = process.env.MEDIAOPS_KEEP_HUMAN_REVIEW === '1';
     let noted = 0;
     let autoRejectedHuman = 0;
     for (const v of judged.human) {
       if (!keepHuman && v.gate !== 'quota') {
-        const ok = await writeVerdict(v, '放弃', log);
+        const ok = await writeVerdict(v, '已放弃', log);
         if (ok) { autoRejectedHuman++; written++; } else failed++;
       } else {
         const ok = await writeNote(v, log);
@@ -134,12 +129,12 @@ export default {
   },
 };
 
-/** 把审核结论写回飞书：改 decision（+ 可选 status），并在 topic_angle 里留一句理由 */
-async function writeVerdict(v, decision, log, extra) {
+/** 把审核结论写回飞书：改 status（已通过 / 已放弃），并在 topic_angle 里留一句理由 */
+async function writeVerdict(v, statusText, log) {
   const t = v.topic;
   const angle = parseAngle(t.topic_angle);
   angle['AI审核'] = {
-    结论: decision === '通过' ? '自动通过' : '自动放弃',
+    结论: statusText === '已通过' ? '自动通过' : '自动放弃',
     理由: v.reason,
     闸门: v.gate,
     分数: v.score,
@@ -151,13 +146,12 @@ async function writeVerdict(v, decision, log, extra) {
     angle['AI审核'].需核对 = v.noted.map((n) => n.label).join('、') + ' — 正文里要有真实依据，否则删掉数字';
   }
   const fields = {
-    decision: encSelect(decision),
+    status: encSelect(statusText),
     topic_angle: JSON.stringify(angle, null, 0),
   };
-  if (extra?.status) fields.status = encSelect(extra.status);
   try {
     await update('topics', t._record_id, fields);
-    log.info(`选题 ${t.topic_id} → ${decision}（${v.gate}）：${v.reason}`);
+    log.info(`选题 ${t.topic_id} → ${statusText}（${v.gate}）：${v.reason}`);
     return true;
   } catch (e) {
     log.warn(`选题 ${t.topic_id} 审核写回失败：${e.message}`);
@@ -165,7 +159,7 @@ async function writeVerdict(v, decision, log, extra) {
   }
 }
 
-/** 「必须人看」：只写理由，不动 decision */
+/** 「必须人看」：只写理由，不动 status */
 async function writeNote(v, log) {
   const t = v.topic;
   const angle = parseAngle(t.topic_angle);

@@ -63,7 +63,6 @@ npm run status      # 队列与最近运行
 | `collect-trends` | 每天 10/20 点 | 采集热点写 trends（按 dedup_key 幂等） |
 | `topic-plan` | 每小时 :00 | 新热点 AI 评估 → 打分 → 待闸门 |
 | `topic-review` | 每小时 :20 | 8 道闸门自动分流 + 配额（时政/刑事硬拦，财报有实操角度放行） |
-| `topic-sync` | 每 5 分钟 | 通过选题同步状态、补跑窗口内的断点续跑 |
 | `autoproduce` | 每 10 分钟 | 生产内容 + 自动配图（card-set / 底图叠字按模板决策）+ 建日历任务 |
 | `publish-check` | 每小时 :00 | 到期任务准备工程目录，等人工点发布 |
 | `metrics-check` | 每天 10:15 | 无头回采播放/互动数据 + 到期复盘 + 链接回读（端口空闲自动起无头 Chrome，采完关；不弹窗） |
@@ -109,11 +108,11 @@ npm run metrics:mock                             # 不开额度验证回采链�
 
 ## 飞书环境搭建（一次性）
 
-表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 127 字段 / 14 视图），`schema.json` 由 `npm run feishu:export` 生成，别手改。
+表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 120 字段 / 1 个自定义视图「发布日历」，其余表用默认表格），`schema.json` 由 `npm run feishu:export` 生成，别手改。
 `docs/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
 
 ```bash
-npm run feishu:setup     # 建 Base + 表 + 视图 + 仪表盘（可重复执行，只补缺失）
+npm run feishu:setup     # 建 Base + 表 + 视图（可重复执行，只补缺失）
 npm run feishu:verify    # 逐字段校验
 ```
 
@@ -123,7 +122,7 @@ npm run feishu:verify    # 逐字段校验
 
 ```
 MediaOps/
-├── worker/                # 调度 + 队列（SQLite）+ 12 个 job
+├── worker/                # 调度 + 队列（SQLite）+ 11 个 job
 ├── services/              # 业务层
 │   ├── trend-service/ topic-service/ content-service/
 │   ├── image-service/ publish-service/ metrics-service/ publisher/（原生 CDP 发布底座 + 采集器）

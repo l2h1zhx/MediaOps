@@ -47,7 +47,7 @@ async function main() {
   const s = r.data.summary;
   console.log(`昨日：发布${s.yPub} 播放${s.yViews} 互动${s.yInter} | 新选题${s.newTopics} 新热点${s.newHot} 新复盘${s.newReviews}`);
   const rc = r.data.regionCount || {};
-  console.log(`待决策选题 ${rc.total || 0} 条（中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
+  console.log(`待拍板选题 ${rc.total || 0} 条（中国 ${rc.CN || 0} · 海外 ${rc.GLOBAL || 0}` +
     (rc.unknown ? ` · 未归类 ${rc.unknown}` : '') + `）`);
   console.log(`待办：到期${r.data.todos.overdue} 待发布${r.data.todos.pendingPublish.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
 }

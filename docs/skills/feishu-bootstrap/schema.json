@@ -3,11 +3,9 @@
   "version": 1,
   "stats": {
     "tables": 9,
-    "fields": 127,
-    "required_fields": 71,
-    "views": 14,
-    "dashboards": 4,
-    "dashboard_blocks": 13
+    "fields": 120,
+    "required_fields": 70,
+    "views": 1
   },
   "type_hints": {
     "字段为什么有两套类型": "不同接入方式的字段类型定义不一样，按你用的工具取对应那套。",
@@ -279,20 +277,6 @@
           "required": true,
           "lark_cli": "checkbox",
           "open_api": 7
-        },
-        {
-          "name": "refresh_interval",
-          "type": "number",
-          "required": false,
-          "lark_cli": "number",
-          "open_api": 2
-        },
-        {
-          "name": "error_message",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
         }
       ]
     },
@@ -339,13 +323,6 @@
           ]
         },
         {
-          "name": "keyword",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
-        },
-        {
           "name": "title",
           "type": "text",
           "required": true,
@@ -379,13 +356,6 @@
           "required": true,
           "lark_cli": "number",
           "open_api": 2
-        },
-        {
-          "name": "summary",
-          "type": "text",
-          "required": false,
-          "lark_cli": "text",
-          "open_api": 1
         },
         {
           "name": "dedup_key",
@@ -501,18 +471,6 @@
             "高",
             "中",
             "低"
-          ]
-        },
-        {
-          "name": "decision",
-          "type": "select:single",
-          "required": true,
-          "lark_cli": "select",
-          "open_api": 3,
-          "options": [
-            "待决策",
-            "通过",
-            "放弃"
           ]
         },
         {
@@ -990,13 +948,6 @@
           "open_api": 2
         },
         {
-          "name": "reads",
-          "type": "number",
-          "required": false,
-          "lark_cli": "number",
-          "open_api": 2
-        },
-        {
           "name": "likes",
           "type": "number",
           "required": false,
@@ -1019,13 +970,6 @@
         },
         {
           "name": "shares",
-          "type": "number",
-          "required": false,
-          "lark_cli": "number",
-          "open_api": 2
-        },
-        {
-          "name": "followers_total",
           "type": "number",
           "required": false,
           "lark_cli": "number",
@@ -1071,7 +1015,7 @@
           ]
         },
         {
-          "name": "day1_snapshot",
+          "name": "extra_metrics",
           "type": "text",
           "required": false,
           "lark_cli": "text",
@@ -1217,287 +1161,6 @@
                 "失败"
               ]
             ]
-          }
-        },
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        },
-        {
-          "name": "按优先级看板",
-          "type": "kanban",
-          "group_by_field": "priority"
-        },
-        {
-          "name": "按状态看板",
-          "type": "kanban",
-          "group_by_field": "status"
-        }
-      ]
-    },
-    {
-      "table": "topics",
-      "views": [
-        {
-          "name": "按优先级看板",
-          "type": "kanban",
-          "group_by_field": "priority"
-        },
-        {
-          "name": "按状态看板",
-          "type": "kanban",
-          "group_by_field": "status"
-        }
-      ]
-    },
-    {
-      "table": "contents",
-      "views": [
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        },
-        {
-          "name": "按审核状态看板",
-          "type": "kanban",
-          "group_by_field": "review_status"
-        }
-      ]
-    },
-    {
-      "table": "publish_records",
-      "views": [
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        },
-        {
-          "name": "按发布状态看板",
-          "type": "kanban",
-          "group_by_field": "publish_status"
-        }
-      ]
-    },
-    {
-      "table": "trends",
-      "views": [
-        {
-          "name": "按状态看板",
-          "type": "kanban",
-          "group_by_field": "trend_status"
-        },
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        }
-      ]
-    },
-    {
-      "table": "content_metrics",
-      "views": [
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        }
-      ]
-    },
-    {
-      "table": "accounts",
-      "views": [
-        {
-          "name": "按平台看板",
-          "type": "kanban",
-          "group_by_field": "platform"
-        }
-      ]
-    }
-  ],
-  "dashboards": [
-    {
-      "name": "第一屏 · 团队运营总览",
-      "blocks": [
-        {
-          "name": "选题总数",
-          "type": "statistics",
-          "config": {
-            "table_name": "topics",
-            "count_all": true
-          }
-        },
-        {
-          "name": "发布记录数",
-          "type": "statistics",
-          "config": {
-            "table_name": "publish_records",
-            "count_all": true
-          }
-        },
-        {
-          "name": "任务总数",
-          "type": "statistics",
-          "config": {
-            "table_name": "content_calendar",
-            "count_all": true
-          }
-        },
-        {
-          "name": "总播放量",
-          "type": "statistics",
-          "config": {
-            "table_name": "content_metrics",
-            "series": [
-              {
-                "field_name": "views",
-                "rollup": "SUM"
-              }
-            ]
-          }
-        },
-        {
-          "name": "总互动量",
-          "type": "statistics",
-          "config": {
-            "table_name": "content_metrics",
-            "series": [
-              {
-                "field_name": "likes",
-                "rollup": "SUM"
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "第二屏 · 平台表现",
-      "blocks": [
-        {
-          "name": "各平台播放量",
-          "type": "column",
-          "config": {
-            "table_name": "content_metrics",
-            "group_by": [
-              {
-                "field_name": "platform"
-              }
-            ],
-            "series": [
-              {
-                "field_name": "views",
-                "rollup": "SUM"
-              }
-            ]
-          }
-        },
-        {
-          "name": "各平台互动量",
-          "type": "column",
-          "config": {
-            "table_name": "content_metrics",
-            "group_by": [
-              {
-                "field_name": "platform"
-              }
-            ],
-            "series": [
-              {
-                "field_name": "likes",
-                "rollup": "SUM"
-              }
-            ]
-          }
-        },
-        {
-          "name": "平台播放占比",
-          "type": "pie",
-          "config": {
-            "table_name": "content_metrics",
-            "group_by": [
-              {
-                "field_name": "platform"
-              }
-            ],
-            "series": [
-              {
-                "field_name": "views",
-                "rollup": "SUM"
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "第三屏 · 内容效果",
-      "blocks": [
-        {
-          "name": "选题状态分布",
-          "type": "ring",
-          "config": {
-            "table_name": "topics",
-            "group_by": [
-              {
-                "field_name": "status"
-              }
-            ],
-            "count_all": true
-          }
-        },
-        {
-          "name": "内容类型分布",
-          "type": "pie",
-          "config": {
-            "table_name": "contents",
-            "group_by": [
-              {
-                "field_name": "content_type"
-              }
-            ],
-            "count_all": true
-          }
-        },
-        {
-          "name": "任务状态分布",
-          "type": "column",
-          "config": {
-            "table_name": "content_calendar",
-            "group_by": [
-              {
-                "field_name": "status"
-              }
-            ],
-            "count_all": true
-          }
-        }
-      ]
-    },
-    {
-      "name": "第四屏 · 复盘分析",
-      "blocks": [
-        {
-          "name": "复盘总数",
-          "type": "statistics",
-          "config": {
-            "table_name": "reviews",
-            "count_all": true
-          }
-        },
-        {
-          "name": "复盘周期分布",
-          "type": "pie",
-          "config": {
-            "table_name": "reviews",
-            "group_by": [
-              {
-                "field_name": "review_period"
-              }
-            ],
-            "count_all": true
           }
         }
       ]

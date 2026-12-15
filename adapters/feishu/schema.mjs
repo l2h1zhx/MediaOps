@@ -2,7 +2,7 @@
  * 飞书多维表格表结构定义（单一真相源）
  *
  * 用途：
- *   1. scripts/setup-feishu.mjs 用它自动建全部表 + 字段 + 视图 + 仪表盘
+ *   1. scripts/setup-feishu.mjs 用它自动建全部表 + 字段 + 视图
  *   2. scripts/verify-feishu.mjs 用它逐字段校验已有的 Base
  *   3. Worker 用它做字段映射，避免代码里散落硬编码字段名
  *
@@ -199,8 +199,6 @@ export const TABLES = {
       { name: 'platform', type: T.SELECT, options: SOURCE_PLATFORM_OPTIONS, core: true },
       { name: 'collector_path', type: T.TEXT, core: true },
       { name: 'enabled', type: T.CHECKBOX, core: true },
-      { name: 'refresh_interval', type: T.NUMBER, core: false },
-      { name: 'error_message', type: T.TEXT, core: false },
     ],
   },
 
@@ -211,13 +209,11 @@ export const TABLES = {
       { name: 'trend_id', type: T.TEXT, core: true },
       { name: 'source_id', type: T.TEXT, core: true },
       { name: 'platform', type: T.SELECT, options: TREND_PLATFORM_OPTIONS, core: true },
-      { name: 'keyword', type: T.TEXT, core: false },
       { name: 'title', type: T.TEXT, core: true },
       { name: 'url', type: T.TEXT, style: 'url', core: true },
       { name: 'published_at', type: T.DATETIME, core: false },
       { name: 'collected_at', type: T.DATETIME, core: true },
       { name: 'heat_score', type: T.NUMBER, core: true },
-      { name: 'summary', type: T.TEXT, core: false },
       { name: 'dedup_key', type: T.TEXT, core: true },
       { name: 'trend_status', type: T.SELECT, options: ['新采集', '已分析', '已采用', '已忽略'], core: true },
     ],
@@ -239,7 +235,6 @@ export const TABLES = {
       { name: 'account_fit_score', type: T.NUMBER, core: false },
       { name: 'risk_score', type: T.NUMBER, core: false },
       { name: 'priority', type: T.SELECT, options: ['高', '中', '低'], core: true },
-      { name: 'decision', type: T.SELECT, options: ['待决策', '通过', '放弃'], core: true },
       { name: 'status', type: T.SELECT, options: ['待拍板', '待确认', '已通过', '已放弃', '创作中', '已完成'], core: true },
       { name: 'created_at', type: T.DATETIME, core: true },
     ],
@@ -323,19 +318,17 @@ export const TABLES = {
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
       { name: 'post_url', type: T.TEXT, style: 'url', core: false },
       { name: 'views', type: T.NUMBER, core: false },
-      { name: 'reads', type: T.NUMBER, core: false },
       { name: 'likes', type: T.NUMBER, core: false },
       { name: 'comments', type: T.NUMBER, core: false },
       { name: 'saves', type: T.NUMBER, core: false },
       { name: 'shares', type: T.NUMBER, core: false },
-      { name: 'followers_total', type: T.NUMBER, core: false },
       { name: 'engagement_rate', type: T.NUMBER, precision: 4, core: false },
       { name: 'collected_at', type: T.DATETIME, core: true },
       { name: 'data_source', type: T.SELECT, options: ['官方API', '浏览器读取', '人工补录'], core: false },
       { name: 'data_quality', type: T.SELECT, options: ['完整', '部分', '估算'], core: false },
       // 上游指标（B站投币/弹幕、YouTube 等）统一塞进这一个 JSON 字段保留，
       // 不丢原始数据。metrics-service:142 有实际写入分支，不能删。
-      { name: 'day1_snapshot', type: T.TEXT, core: false },
+      { name: 'extra_metrics', type: T.TEXT, core: false },
     ],
   },
 
@@ -407,34 +400,14 @@ export function toLarkField(def) {
  * kanban 视图需要指定分组字段。
  */
 export const VIEWS = {
-  // 发布日历共 5 个视图：1 全量表 + 3 分组看板 + 1 日历。
-  //
-  // 方案 A（2026-12-03 定）：**只留一个日历**。
-  // 原有两个日历（月度=开始→截止、本周=开始→定时），但 autoproduce 把
-  // due_at 和 scheduled_at 都设成当天 20:00，两个视图的时间条几乎完全重合，
-  // 「月度看负载、本周看排期」的分工是假的，纯冗余。
-  // 保留的这个只回答一个问题：**接下来几点发什么**。
-  //
-  // ⚠ 日历视图的 filter 天然是 null —— 它靠 timebar（起止日期）在时间轴上摆记录，
-  //   不是靠筛选记录集合。**不能用 filter 是否为 null 判断它是不是空壳**
-  //   （这里踩过：把日历当空壳删了，实际它是发布排期的主力视图）。
-  //
-  // ⚠ timebar 的 start/end 都填 scheduled_at（同一字段）—— 表示「一个时间点」，
-  //   而不是「一段区间」。飞书要求 start_time/end_time 必填且为日期字段，
-  //   同字段在服务端是合法的（实测通过），画出来就是单点而不是长条。
-  //
-  // 「本月发布了多少」不归日历管 —— 那是统计，走「发布记录」表按账号聚合。
-  //
-  // 原「今日待办 / 我的任务 / 待审核内容 / 等待人工发布 / 已发布内容 / 延期任务」
-  // 6 个 grid 视图确实存在过空壳（filter=null 且无 timebar，条数等于全表），已删。
+  // 极简后只保留一个自定义视图：发布日历（排期主视角）。
+  // 其余表格一律用默认「表格」视图（列已在线上裁剪为关键列）；看板视图已删（2026-12-15 审核精简）。
+  // 发布日历：只回答「接下来几点发什么」，筛掉终态（已完成/放弃/失败）。
   content_calendar: [
     {
       name: '发布日历',
       type: 'calendar',
       timebar: { start: 'scheduled_at', end: 'scheduled_at', title: 'task_title' },
-      // 只回答「接下来发什么」：终态（已完成/放弃/失败）不该再占版面。
-      // 2026-12-14 状态收敛：已发布/准备发布中/等待人工发布 三个选项已删，
-      // 筛选条件里的「已发布」同步去掉 —— 留着它指向不存在的选项，飞书会拒。
       filter: {
         logic: 'and',
         conditions: [
@@ -444,72 +417,5 @@ export const VIEWS = {
         ],
       },
     },
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-    // 看板只能按**单选**字段分组；账号编号是纯文本，飞书直接拒（code 800010526）。
-    // 所以这里按优先级分，不要写 groupField: 'account_id'。
-    { name: '按优先级看板', type: 'kanban', groupField: 'priority' },
-    { name: '按状态看板', type: 'kanban', groupField: 'status' },
-  ],
-  topics: [
-    { name: '按优先级看板', type: 'kanban', groupField: 'priority' },
-    { name: '按状态看板', type: 'kanban', groupField: 'status' },
-  ],
-  contents: [
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-    { name: '按审核状态看板', type: 'kanban', groupField: 'review_status' },
-  ],
-  publish_records: [
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-    { name: '按发布状态看板', type: 'kanban', groupField: 'publish_status' },
-  ],
-  trends: [
-    { name: '按状态看板', type: 'kanban', groupField: 'trend_status' },
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-  ],
-  content_metrics: [
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
-  ],
-  accounts: [
-    { name: '按平台看板', type: 'kanban', groupField: 'platform' },
   ],
 };
-
-/**
- * 仪表盘定义（四屏）
- * block type: statistics | column | bar | line | pie | ring | ranking | text
- */
-export const DASHBOARDS = [
-  {
-    name: '第一屏 · 团队运营总览',
-    blocks: [
-      { name: '选题总数', type: 'statistics', config: { table_name: 'topics', count_all: true } },
-      { name: '发布记录数', type: 'statistics', config: { table_name: 'publish_records', count_all: true } },
-      { name: '任务总数', type: 'statistics', config: { table_name: 'content_calendar', count_all: true } },
-      { name: '总播放量', type: 'statistics', config: { table_name: 'content_metrics', series: [{ field_name: 'views', rollup: 'SUM' }] } },
-      { name: '总互动量', type: 'statistics', config: { table_name: 'content_metrics', series: [{ field_name: 'likes', rollup: 'SUM' }] } },
-    ],
-  },
-  {
-    name: '第二屏 · 平台表现',
-    blocks: [
-      { name: '各平台播放量', type: 'column', config: { table_name: 'content_metrics', group_by: [{ field_name: 'platform' }], series: [{ field_name: 'views', rollup: 'SUM' }] } },
-      { name: '各平台互动量', type: 'column', config: { table_name: 'content_metrics', group_by: [{ field_name: 'platform' }], series: [{ field_name: 'likes', rollup: 'SUM' }] } },
-      { name: '平台播放占比', type: 'pie', config: { table_name: 'content_metrics', group_by: [{ field_name: 'platform' }], series: [{ field_name: 'views', rollup: 'SUM' }] } },
-    ],
-  },
-  {
-    name: '第三屏 · 内容效果',
-    blocks: [
-      { name: '选题状态分布', type: 'ring', config: { table_name: 'topics', group_by: [{ field_name: 'status' }], count_all: true } },
-      { name: '内容类型分布', type: 'pie', config: { table_name: 'contents', group_by: [{ field_name: 'content_type' }], count_all: true } },
-      { name: '任务状态分布', type: 'column', config: { table_name: 'content_calendar', group_by: [{ field_name: 'status' }], count_all: true } },
-    ],
-  },
-  {
-    name: '第四屏 · 复盘分析',
-    blocks: [
-      { name: '复盘总数', type: 'statistics', config: { table_name: 'reviews', count_all: true } },
-      { name: '复盘周期分布', type: 'pie', config: { table_name: 'reviews', group_by: [{ field_name: 'review_period' }], count_all: true } },
-    ],
-  },
-];

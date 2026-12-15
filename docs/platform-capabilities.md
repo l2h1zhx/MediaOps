@@ -60,5 +60,5 @@ services/publisher/
 
 - 账号主数据在飞书「**账号管理**」表（`accounts`）：基础信息 + 写作风格 + `visual_preset`（原账号风格库已并入）。
 - 错峰分组在 `config/account-matrix.json`（username 分组 → 15 分钟时间槽）。
-- 平台停用：编辑 `config/config.json` 的 `publish.disabled`（或 `npm run config` 菜单 3），停用平台不准备发布、不采集。
+- 平台停用：编辑 `config/config.json` 的 `publish.disabled`（或 `npm run config-wizard` 菜单 3），停用平台不准备发布、不采集。
 - 所有平台登录态保存在**专用 Chrome Profile**（默认 `~/publish-hub/chrome-profile`，可用 `PUBLISH_CHROME_PROFILE` 覆盖），不在飞书、不在 Git。

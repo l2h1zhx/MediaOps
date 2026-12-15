@@ -10,7 +10,7 @@
 > - 不是 WorkBuddy 的 agent（Claude Code / Cursor / Codex）→ 同上那份 SKILL.md，走官方 MCP 分支
 > - 想手动建 → 照 [`docs/skills/feishu-bootstrap/schema.json`](../skills/feishu-bootstrap/schema.json)
 >
-> 表结构三条路径一致。唯一差异：**官方 MCP 建不了 4 屏仪表盘**（飞书 Open API 只有 list/copy，没有 create 接口），走那条路的需要在网页手动建。
+> 表结构三条路径一致；只建表 + 1 个发布日历视图（其余表用默认表格），不再有仪表盘。
 
 ---
 
@@ -19,7 +19,7 @@
 | 谁做 | 做什么 | 耗时 |
 |------|--------|------|
 | 你 | 确认飞书连接器已授权（截图里那个「确认链接」） | 10 秒 |
-| **脚本** | **建 Base + 9 业务表 + 1 使用说明表 + 127 字段 + 14 视图 + 4 屏仪表盘 + 回填配置** | **约 3 分钟** |
+| **脚本** | **建 Base + 9 业务表 + 120 字段 + 1 自定义视图 + 回填配置** | **约 1 分钟** |
 
 ---
 
@@ -66,41 +66,37 @@ node scripts/setup-feishu.mjs
 就这一条。它会：
 
 1. 自动创建 Base「MediaOps 内容运营中心」（或者用你已有的，见下方 `--base`）
-2. 建 9 张业务表，127 个字段，单选/多选选项全部按规范设置
-3. 建 14 个视图（1 个日历视图 + 13 个看板视图）
-4. 建 4 屏仪表盘，13 个图表卡片
-5. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
+2. 建 9 张业务表，120 个字段，单选/多选选项全部按规范设置
+3. 建 1 个自定义视图「发布日历」（其余表使用默认表格视图）
+4. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
 
 跑完会看到：
 
 ```
 == MediaOps 飞书数据中心搭建 ==
 
-[1/7] 检查 lark-cli 与授权
+[1/6] 检查 lark-cli 与授权
 ✓ lark-cli 就绪，用户身份：李子豪
   授权可刷新至 2026-12-03T11:47:57+08:00
 
-[2/7] 确定目标 Base
+[2/6] 确定目标 Base
   没有可用 Base，正在创建「MediaOps 内容运营中心」…
 ✓ Base 已创建：BP2RbsIeEapzLFs6qT4c7xjvnnx
   地址：https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx
   已清理占位表 init tblXXXXXX
 
-[3/7] 创建数据表与字段
+[3/6] 创建数据表与字段
 ✓ 1/9 accounts（账号管理）18 个字段 tblMzcJEiU3ARaic
 ...
 ✓ 9/9 reviews（复盘库）13 个字段 tblH8rvVpE5Ge4Ss
 
-[4/7] 创建视图
-✓ 视图：新建 14 个
+[4/6] 创建视图
+✓ 视图：新建 1 个
 
-[5/7] 创建仪表盘
-✓ 仪表盘：新建 4 个，图表 13 个
-
-[6/7] 回填 config.json
+[5/6] 回填 config.json
 ✓ 已写入 base_token + 9 个 table_id
 
-[7/7] 完成
+[6/6] 完成
 ✓ 新建表 9 张
   配置已更新：config/config.json
 
@@ -125,12 +121,12 @@ node scripts/verify-feishu.mjs
 ✓ Base 可访问：「MediaOps 内容运营中心」
 [3/5] 读取数据表
 ✓ 共 9 张数据表
-[4/5] 逐表校验（9 张表 / 127 字段）
+[4/5] 逐表校验（9 张表 / 120 字段）
 ✓ accounts（账号管理）：18 字段，结构完整
 ...
-[5/5] 检查视图与仪表盘
-✓ 视图 14/14 全部就绪
-✓ 仪表盘 4/4 全部就绪
+[5/5] 检查视图
+✓ 自定义视图 1/1 全部就绪
+✓ 无多余视图（仅各表默认表格 + 声明的自定义视图）
 
 == 结果 ==
 ✓ 9 张表结构完整
@@ -149,8 +145,7 @@ node scripts/verify-feishu.mjs
 | `node scripts/setup-feishu.mjs` | 全新搭建（自动建 Base） |
 | `node scripts/setup-feishu.mjs --base <token>` | 在指定的已有 Base 上补齐（不新建） |
 | `node scripts/setup-feishu.mjs --dry-run` | 预览会建什么，不写入任何数据 |
-| `node scripts/setup-feishu.mjs --skip-dashboard` | 只建表和视图，跳过仪表盘 |
-| `node scripts/setup-feishu.mjs --schema` | 打印 9 张表 127 个字段的完整清单（不联网） |
+| `node scripts/setup-feishu.mjs --schema` | 打印 9 张表 120 个字段的完整清单（不联网） |
 | `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
 | `node scripts/verify-feishu.mjs --table content_calendar` | 只校验某一张表 |
 | `node scripts/verify-feishu.mjs --verbose` | 展开每个字段的比对明细 |
@@ -182,7 +177,6 @@ https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx?table=tblXXXX
 | 表已存在（按表名匹配） | 复用，并自动补齐缺失字段 |
 | 字段已存在 | 跳过，不覆盖你填的数据 |
 | 视图已存在（按名称匹配） | 跳过 |
-| 仪表盘已存在（按名称匹配） | 复用，只补缺的图表卡片 |
 | 中途失败 | 已建的全部保留，重跑从断点继续 |
 | 写配置文件 | 先写 `.tmp` 再原子 rename，不会写坏 |
 
@@ -197,7 +191,6 @@ https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx?table=tblXXXX
 | `lark-cli 返回非 JSON` | 命令参数错误 | 加 `DEBUG=1` 重跑看完整堆栈 |
 | `Base 不可访问` | token 错或没权限 | 用 `--base <token>` 换一个，或去掉让它自动建 |
 | `config.json 不是合法 JSON` | 文件里有注释或中文引号 | 删掉 `#` / `//`，检查引号 |
-| 部分图表创建失败 | 飞书仪表盘 API 对字段有限制 | 看 warning 输出，可手动在网页补，不影响主流程 |
 | `record-list` 返回 0 条 | 分页参数问题，不是没写进去 | 用 `+record-get --record-id` 精确查 |
 
 ---
@@ -243,11 +236,8 @@ lark-cli base +record-batch-create --base-token <token> --table-id <tid> --json 
 lark-cli base +record-list --base-token <token> --table-id <tid>
 lark-cli base +record-get --base-token <token> --table-id <tid> --record-id <rid>
 
-# 视图 / 仪表盘
-lark-cli base +view-create --base-token <token> --table-id <tid> --json '{"name":"看板","type":"kanban"}'
-lark-cli base +dashboard-create --base-token <token> --name "第一屏"
-lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> \
-  --name "总播放量" --type statistics --data-config @cfg.json
+# 视图
+lark-cli base +view-create --base-token <token> --table-id <tid> --json '{"name":"发布日历","type":"calendar"}'
 ```
 
 **三个坑，先记住**：

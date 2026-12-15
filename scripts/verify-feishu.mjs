@@ -4,7 +4,7 @@
  *
  * 基于 lark-cli（飞书官方连接器，用户身份）逐项核对已搭好的 Base：
  *   表是否存在、字段是否齐全、类型是否匹配、单选选项是否完整、
- *   视图数量、仪表盘数量。
+ *   视图是否齐全且无多余（只允许各表默认「表格」+ 声明的自定义视图）。
  *
  * 用法：
  *   node scripts/verify-feishu.mjs              # 全量校验
@@ -22,7 +22,6 @@ import {
   TABLES,
   TABLE_KEYS,
   VIEWS,
-  DASHBOARDS,
   countFields,
   countCoreFields,
   typeLabel,
@@ -96,7 +95,7 @@ function printSchema() {
   }
   console.log(`合计 ${total} 个字段（${core} 必需）`);
   console.log(
-    `视图 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个，仪表盘 ${DASHBOARDS.length} 屏\n`
+    `自定义视图 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个（另各表 1 个默认表格视图）\n`
   );
   process.exit(0);
 }
@@ -289,36 +288,36 @@ async function main() {
     if (VERBOSE) console.log('');
   }
 
-  // 5. 视图与仪表盘
-  console.log('[5/5] 检查视图与仪表盘');
+  // 5. 视图（声明的自定义视图必须齐；除默认「表格」外不许多余视图）
+  console.log('[5/5] 检查视图');
   let viewTotal = 0;
   let viewExpected = 0;
-  for (const [key, defs] of Object.entries(VIEWS)) {
+  const extraViews = [];
+  for (const key of TABLE_KEYS) {
     const tid = tableIdMap[key];
     if (!tid) continue;
+    const defs = VIEWS[key] || [];
     viewExpected += defs.length;
     const vl = await lark(['base', '+view-list', '--base-token', baseToken, '--table-id', tid], {
       allowFail: true,
     });
-    const existing = new Set((vl?.views || vl?.items || []).map((v) => v.name));
+    const views = vl?.views || vl?.items || [];
+    const existing = new Set(views.map((v) => v.name));
     const got = defs.filter((d) => existing.has(d.name));
     viewTotal += got.length;
-    if (got.length === defs.length) {
-      detail(`${key}：${got.length}/${defs.length} 视图`);
-    } else {
+    if (defs.length && got.length !== defs.length) {
       warn(`${key}：视图 ${got.length}/${defs.length}，缺 ${defs.length - got.length} 个`);
       if (VERBOSE) detail(`缺：${defs.filter((d) => !existing.has(d.name)).map((d) => d.name).join('、')}`);
     }
+    // 允许每个表恰好一个默认表格视图（名为「表格」）；其余未声明的名字一律算多余
+    const allowed = new Set([...defs.map((d) => d.name), '表格']);
+    const extras = views.filter((v) => !allowed.has(v.name));
+    if (extras.length) extraViews.push(`${key}：${extras.map((v) => v.name).join('、')}`);
   }
-  if (viewTotal === viewExpected) ok(`视图 ${viewTotal}/${viewExpected} 全部就绪`);
-  else warn(`视图 ${viewTotal}/${viewExpected}`);
-
-  const dl = await lark(['base', '+dashboard-list', '--base-token', baseToken], { allowFail: true });
-  const dashes = dl?.dashboards || dl?.items || [];
-  const dashNames = new Set(dashes.map((d) => d.name));
-  const gotDash = DASHBOARDS.filter((d) => dashNames.has(d.name));
-  if (gotDash.length === DASHBOARDS.length) ok(`仪表盘 ${gotDash.length}/${DASHBOARDS.length} 全部就绪`);
-  else warn(`仪表盘 ${gotDash.length}/${DASHBOARDS.length}`);
+  if (viewTotal === viewExpected) ok(`自定义视图 ${viewTotal}/${viewExpected} 全部就绪`);
+  else warn(`自定义视图 ${viewTotal}/${viewExpected}`);
+  if (extraViews.length) fail(`存在多余视图：${extraViews.join(' | ')}`);
+  else ok('无多余视图（仅各表默认表格 + 声明的自定义视图）');
 
   // 汇总
   console.log('\n== 结果 ==');

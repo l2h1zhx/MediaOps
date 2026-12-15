@@ -33,9 +33,9 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 架构速查（详见 README「数据流」）
 
-- **12 个 job** 在 `worker/jobs/index.mjs` 注册；调度器补跑窗口 2h
+- **11 个 job** 在 `worker/jobs/index.mjs` 注册；调度器补跑窗口 2h
 - **发布底座只有一套**：`services/publisher`（原生 CDP，无插件通道、无 driver 分派）；采集器在 `services/publisher/metrics.mjs`，平台开关在 `config.publish.disabled`
-- **三层状态机**：topics.status（topic-sync）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（autoproduce 建任务即「待发布」；「放弃」是人改的终态）
+- **状态机（已简化）**：topics.status（待拍板 → AI 审核 → 已通过/已放弃 → 创作中 → 已完成；decision 列与 topic-sync 已删）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（待发布/已完成/放弃/失败）
 - **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
 - **每日上限**：`MEDIAOPS_DAILY_PUBLISH`（默认 3）节流建任务；排期槽 20:00/20:15/20:30…
 - **封面三层 cascade**：正则强信号直接判 → statement 兜底=灰区 → AI 批量仲裁只升不降 fail-open（`cover_template` 字段）
@@ -45,7 +45,7 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 | 文档 | 内容 |
 |---|---|
-| README.md | 架构、数据流、12 job、规则引擎总表 |
+| README.md | 架构、数据流、11 job、规则引擎总表 |
 | docs/cover-system.md | 封面系统（模板决策/色块版式/通用画布） |
 | docs/copy-rules.md | 文案规则（禁用词三级/AI 味/两段式） |
 | docs/visual-presets.md | 10 套视觉预设 |
@@ -56,11 +56,13 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 当前状态快照（2026-12-15）
 
-- 测试 18/18 离线 + 7 项浏览器组；worker 12 job 全绿；代码全部已提交；飞书 9 表 / 127 字段 / 14 视图（verify 全绿）
+- 测试 18/18 离线 + 7 项浏览器组；worker 11 job 全绿；代码全部已提交；飞书 9 表 / 120 字段 / 1 自定义视图（+9 默认表格，verify 全绿；无仪表盘）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
 
 ## 最近变更（倒序，每条一行）
+
+- **12-15 审核精简 2（1+2+3）**：视图 25→10（删 15 个看板/旧标签页，schema VIEWS 只留发布日历，verify 检多余视图，9 张表格视图各裁到 6–9 个关键列）；字段 127→120（删 trends 关键词/摘要、sources 刷新间隔/错误信息、metrics 阅读量/粉丝总数、topics 决策；day1_snapshot 改名 extra_metrics）；**topics decision 合并进 status**（删 topic-sync job，12→11 job）；删 4 屏仪表盘与 dashboard-service/脚本；删 manual-pack 备用通道；health-check 两套合并共用 services/health.mjs；飞书使用手册重写为一页并重生成；侧边栏改为两个文件夹「日常 / 系统表（自动维护）」；说明文档计数同步（9 表/120 字段/1 视图/0 仪表盘）
 
 - **12-15 审核精简（A/B/C）**：删 3 个根目录 .command + scripts/launcher 副本 + watchdog + 一次性脚本 + 旧残留；清 config 死键与 `browser_off` 死分支；**飞书表对齐**：schema 补 `cover_hook/cover_template/visual_preset`、verify 多出字段也算失败；**账号风格库并入账号管理**（删除 account_styles 表，accounts 18 列），删 14 个无代码使用字段 → **9 表 / 127 字段 / 14 视图**；修 buildMatrix 读 content_pillars、chain-check 计数、快手无采集器跳过；`data/`→`scripts/guide-content.mjs`、`config/skills|profiles`→`docs/skills|profiles`；card 6 个分部并成 svg-parts + svg-pages；小白手册重写为 launchd 自启口径
 - **12-15 极简收尾 #85-#91**：发布准备加 MAX/PREPARE 上限与超期闸门；日志 14 天 TTL + launchd 日志 2MB 截断；日历状态 14→4 同步飞书；删死分支/死文件；card+template 合并进 card-set；**整体移除 adapters/publisher（24 文件 ~2900 行，含插件通道/make-publish/hub）**——publish.json 改由 publish-service 直接生成，采集器迁到 services/publisher/metrics.mjs，平台开关挪到 config.publish.disabled；修回 cdp.mjs 被误删的 DEFAULT_PROFILE（ensureChrome 之前一调用就 ReferenceError）
