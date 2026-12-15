@@ -4,7 +4,7 @@
 > 机器可读版：`docs/skills/feishu-bootstrap/schema.json`（`npm run feishu:export` 重新导出，别手改）。
 > 想直接打印清单：`node scripts/setup-feishu.mjs --schema`
 
-共 **9 张业务表 / 120 个字段（70 个必需）/ 1 个自定义视图**（另有每表 1 个默认「表格」视图，共 10 个标签页；无仪表盘）。
+共 **9 张业务表 / 120 个字段（70 个必需）/ 1 个自定义视图 / 1 屏仪表盘（7 组件）**（另有每表 1 个默认「表格」视图，共 10 个标签页）。
 
 ## 统一约定
 
@@ -187,7 +187,21 @@
 
 > 每张表另带 1 个默认「表格」视图（已用 `view-set-visible-fields` 只显示关键列）；其余未声明的视图会被 `verify-feishu` 判为失败。
 
+## 仪表盘（1 屏 / 7 组件）
+
+### 运营总览
+
+| 组件 | 类型 | 位置(x,y,w,h) | 数据口径 |
+|---|---|---|---|
+| 待发布任务 | statistics | 0,0,3,2 | `{"table_name":"发布日历","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"状态","operator":"is","value":"待发布"}]}}` |
+| 已发布作品 | statistics | 3,0,3,2 | `{"table_name":"发布记录","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"发布状态","operator":"is","value":"已发布"}]}}` |
+| 累计播放量 | statistics | 6,0,3,2 | `{"table_name":"作品数据","series":[{"field_name":"播放量","rollup":"SUM"}],"number_format":{"formatName":"digital","precision":0}}` |
+| 累计点赞数 | statistics | 9,0,3,2 | `{"table_name":"作品数据","series":[{"field_name":"点赞数","rollup":"SUM"}],"number_format":{"formatName":"digital","precision":0}}` |
+| 任务状态分布 | column | 0,2,4,4 | `{"table_name":"发布日历","count_all":true,"group_by":[{"field_name":"状态","mode":"integrated","sort":{"type":"group","order":"asc"}}]}` |
+| 各平台播放量 | column | 4,2,4,4 | `{"table_name":"作品数据","series":[{"field_name":"播放量","rollup":"SUM"}],"group_by":[{"field_name":"平台","mode":"integrated","sort":{"type":"value","order":"desc"}}]}` |
+| 各平台点赞数 | column | 8,2,4,4 | `{"table_name":"作品数据","series":[{"field_name":"点赞数","rollup":"SUM"}],"group_by":[{"field_name":"平台","mode":"integrated","sort":{"type":"value","order":"desc"}}]}` |
+
 ---
 
-**改表结构流程**：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` 更新 schema.json → 飞书表按需用 `setup-feishu.mjs`/`lark-cli base +field-*` 同步 → `npm run feishu:verify` 必须 9/9 全绿（缺字段/多字段/多余视图都算失败）。
+**改表结构流程**：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` 更新 schema.json → 飞书表按需用 `setup-feishu.mjs`/`lark-cli base +field-*` 同步 → `npm run feishu:verify` 必须 9/9 全绿（缺字段/多字段/多余视图/缺或多仪表盘组件都算失败）。
 

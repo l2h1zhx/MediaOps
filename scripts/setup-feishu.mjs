@@ -9,7 +9,8 @@
  *   1. 创建 Base（或在已有 Base 上补齐）
  *   2. 创建全部业务表 + 字段（含单选/多选选项）
  *   3. 创建视图（发布日历）
- *   4. 回填 base_token / table_id 到 config.json
+ *   4. 创建运营总览仪表盘（1 屏 7 组件）
+ *   5. 回填 base_token / table_id 到 config.json
  *
  * 用法：
  *   node scripts/setup-feishu.mjs                     # 全新搭建（自动建 Base）
@@ -29,6 +30,7 @@ import {
   TABLES,
   TABLE_KEYS,
   VIEWS,
+  DASHBOARDS,
   countFields,
   typeLabel,
   toLarkField,
@@ -177,7 +179,7 @@ function printSchema() {
   }
   console.log(`合计 ${total} 个字段（${coreTotal} 必需）`);
   const viewCount = Object.values(VIEWS).reduce((n, v) => n + v.length, 0);
-  console.log(`自定义视图 ${viewCount} 个（各表另带默认「表格」视图）\n`);
+  console.log(`自定义视图 ${viewCount} 个（各表另带默认「表格」视图），仪表盘 ${DASHBOARDS.length} 屏 ${DASHBOARDS.reduce((n,d)=>n+d.blocks.length,0)} 组件\n`);
   process.exit(0);
 }
 
@@ -208,7 +210,7 @@ async function main() {
   console.log('\n== MediaOps 飞书数据中心搭建 ==\n');
 
   // 1. 环境检查
-  step('[1/6] 检查 lark-cli 与授权');
+  step('[1/7] 检查 lark-cli 与授权');
   try {
     const st = await lark(['auth', 'status'], { allowFail: true, globalFlags: false });
     if (!st || st.ok === false) {
@@ -238,7 +240,7 @@ async function main() {
   const cfg = loadConfig();
 
   // 2. Base
-  step('[2/6] 确定目标 Base');
+  step('[2/7] 确定目标 Base');
   let baseToken = BASE_ARG || cfg.feishu?.base_app_token;
 
   if (!baseToken || /^BAZx/i.test(baseToken) || /^YOUR_/.test(baseToken)) {
@@ -281,7 +283,7 @@ async function main() {
   if (DRY_RUN) {
     step('[预览模式] 不会写入任何数据');
     info(`将创建 ${TABLE_KEYS.length} 张表、${TABLE_KEYS.reduce((n, k) => n + countFields(k), 0)} 个字段`);
-    info(`将创建 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个视图`);
+    info(`将创建 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个视图、${DASHBOARDS.length} 个仪表盘（${DASHBOARDS.reduce((n, d) => n + d.blocks.length, 0)} 个组件）`);
     console.log('');
     process.exit(0);
   }
@@ -303,7 +305,7 @@ async function main() {
   }
 
   // 3. 建表
-  step('[3/6] 创建数据表与字段');
+  step('[3/7] 创建数据表与字段');
   const tableIdMap = {};
   let createdTables = 0;
   let reusedTables = 0;
@@ -386,7 +388,7 @@ async function main() {
   }
 
   // 4. 视图
-  step('[4/6] 创建视图');
+  step('[4/7] 创建视图');
   let createdViews = 0;
   let skippedViews = 0;
 
@@ -440,8 +442,36 @@ async function main() {
   }
   ok(`视图：新建 ${createdViews} 个${skippedViews ? `，跳过 ${skippedViews} 个已存在` : ''}`);
 
-  // 5. 回填配置
-  step('[5/6] 回填 config.json');
+  // 5. 仪表盘（1 屏运营总览）
+  step('[5/7] 创建仪表盘');
+  {
+    const dl = await lark(['base', '+dashboard-list', '--base-token', baseToken], { allowFail: true });
+    const existingDash = new Map((dl?.dashboards || dl?.items || []).map((d) => [d.name, d.dashboard_id || d.id]));
+    let createdBlocks = 0;
+    for (const dd of DASHBOARDS) {
+      let did = existingDash.get(dd.name);
+      if (!did) {
+        const r = await lark(['base', '+dashboard-create', '--base-token', baseToken, '--name', dd.name], { allowFail: true });
+        did = r?.dashboard?.dashboard_id || r?.dashboard_id;
+        if (!did) { warn(`仪表盘「${dd.name}」创建失败`); continue; }
+      }
+      const bl = await lark(['base', '+dashboard-block-list', '--base-token', baseToken, '--dashboard-id', did], { allowFail: true });
+      const names = new Set((bl?.blocks || bl?.items || []).map((b) => b.name));
+      for (const bd of dd.blocks) {
+        if (names.has(bd.name)) continue;
+        const cfgPath = writeTmp(`blk-${bd.name}.json`, bd.config);
+        const args = ['base', '+dashboard-block-create', '--base-token', baseToken, '--dashboard-id', did, '--name', bd.name, '--type', bd.type, '--data-config', `@${cfgPath}`];
+        if (bd.position) args.push('--position', JSON.stringify(bd.position));
+        const r = await lark(args, { allowFail: true });
+        if (r && r.ok === false) warn(`组件「${bd.name}」创建失败：${(r.error?.message || '').slice(0, 70)}`);
+        else createdBlocks++;
+      }
+    }
+    ok(`仪表盘：${DASHBOARDS.length} 屏，组件新建 ${createdBlocks} 个`);
+  }
+
+  // 6. 回填配置
+  step('[6/7] 回填 config.json');
   cfg.feishu.tables = cfg.feishu.tables || {};
   for (const [k, v] of Object.entries(tableIdMap)) cfg.feishu.tables[k] = v;
   for (const k of Object.keys(cfg.feishu.tables)) {
@@ -451,7 +481,7 @@ async function main() {
   ok(`已写入 base_token + ${Object.keys(tableIdMap).length} 个 table_id`);
 
   // 7. 完成
-  step('[6/6] 完成');
+  step('[7/7] 完成');
   if (createdTables) ok(`新建表 ${createdTables} 张`);
   if (reusedTables) info(`复用表 ${reusedTables} 张`);
   info(`配置已更新：${C.gray('config/config.json')}`);

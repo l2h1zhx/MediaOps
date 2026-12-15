@@ -108,11 +108,11 @@ npm run metrics:mock                             # 不开额度验证回采链�
 
 ## 飞书环境搭建（一次性）
 
-表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 120 字段 / 1 个自定义视图「发布日历」，其余表用默认表格），`schema.json` 由 `npm run feishu:export` 生成，别手改。
+表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 120 字段 / 1 个自定义视图「发布日历」，其余表用默认表格 / 1 屏仪表盘「运营总览」7 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。
 `docs/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
 
 ```bash
-npm run feishu:setup     # 建 Base + 表 + 视图（可重复执行，只补缺失）
+npm run feishu:setup     # 建 Base + 表 + 视图 + 运营总览仪表盘（可重复执行，只补缺失）
 npm run feishu:verify    # 逐字段校验
 ```
 

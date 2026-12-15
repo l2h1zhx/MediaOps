@@ -10,7 +10,7 @@
 > - 不是 WorkBuddy 的 agent（Claude Code / Cursor / Codex）→ 同上那份 SKILL.md，走官方 MCP 分支
 > - 想手动建 → 照 [`docs/skills/feishu-bootstrap/schema.json`](../skills/feishu-bootstrap/schema.json)
 >
-> 表结构三条路径一致；只建表 + 1 个发布日历视图（其余表用默认表格），不再有仪表盘。
+> 表结构三条路径一致：9 表 + 1 个发布日历视图（其余表用默认表格）+ 1 屏「运营总览」仪表盘（7 组件）。
 
 ---
 
@@ -19,7 +19,7 @@
 | 谁做 | 做什么 | 耗时 |
 |------|--------|------|
 | 你 | 确认飞书连接器已授权（截图里那个「确认链接」） | 10 秒 |
-| **脚本** | **建 Base + 9 业务表 + 120 字段 + 1 自定义视图 + 回填配置** | **约 1 分钟** |
+| **脚本** | **建 Base + 9 业务表 + 120 字段 + 1 自定义视图 + 1 屏仪表盘（7 组件）+ 回填配置** | **约 1 分钟** |
 
 ---
 
@@ -68,35 +68,39 @@ node scripts/setup-feishu.mjs
 1. 自动创建 Base「MediaOps 内容运营中心」（或者用你已有的，见下方 `--base`）
 2. 建 9 张业务表，120 个字段，单选/多选选项全部按规范设置
 3. 建 1 个自定义视图「发布日历」（其余表使用默认表格视图）
-4. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
+4. 建 1 屏仪表盘「运营总览」（7 个组件）
+5. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
 
 跑完会看到：
 
 ```
 == MediaOps 飞书数据中心搭建 ==
 
-[1/6] 检查 lark-cli 与授权
+[1/7] 检查 lark-cli 与授权
 ✓ lark-cli 就绪，用户身份：李子豪
   授权可刷新至 2026-12-03T11:47:57+08:00
 
-[2/6] 确定目标 Base
+[2/7] 确定目标 Base
   没有可用 Base，正在创建「MediaOps 内容运营中心」…
 ✓ Base 已创建：BP2RbsIeEapzLFs6qT4c7xjvnnx
   地址：https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx
   已清理占位表 init tblXXXXXX
 
-[3/6] 创建数据表与字段
+[3/7] 创建数据表与字段
 ✓ 1/9 accounts（账号管理）18 个字段 tblMzcJEiU3ARaic
 ...
 ✓ 9/9 reviews（复盘库）13 个字段 tblH8rvVpE5Ge4Ss
 
-[4/6] 创建视图
+[4/7] 创建视图
 ✓ 视图：新建 1 个
 
-[5/6] 回填 config.json
+[5/7] 创建仪表盘
+✓ 仪表盘：1 屏，组件新建 7 个
+
+[6/7] 回填 config.json
 ✓ 已写入 base_token + 9 个 table_id
 
-[6/6] 完成
+[7/7] 完成
 ✓ 新建表 9 张
   配置已更新：config/config.json
 
@@ -124,9 +128,10 @@ node scripts/verify-feishu.mjs
 [4/5] 逐表校验（9 张表 / 120 字段）
 ✓ accounts（账号管理）：18 字段，结构完整
 ...
-[5/5] 检查视图
+[5/5] 检查视图与仪表盘
 ✓ 自定义视图 1/1 全部就绪
 ✓ 无多余视图（仅各表默认表格 + 声明的自定义视图）
+✓ 仪表盘 1/1（7 个组件）就绪
 
 == 结果 ==
 ✓ 9 张表结构完整
@@ -236,8 +241,11 @@ lark-cli base +record-batch-create --base-token <token> --table-id <tid> --json 
 lark-cli base +record-list --base-token <token> --table-id <tid>
 lark-cli base +record-get --base-token <token> --table-id <tid> --record-id <rid>
 
-# 视图
+# 视图 / 仪表盘
 lark-cli base +view-create --base-token <token> --table-id <tid> --json '{"name":"发布日历","type":"calendar"}'
+lark-cli base +dashboard-create --base-token <token> --name "运营总览"
+lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> \
+  --name "待发布任务" --type statistics --data-config '{"table_name":"发布日历","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"状态","operator":"is","value":"待发布"}]}}'
 ```
 
 **三个坑，先记住**：

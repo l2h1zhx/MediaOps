@@ -419,3 +419,35 @@ export const VIEWS = {
     },
   ],
 };
+
+/**
+ * 运营仪表盘（1 屏 / 7 组件）—— 2026-12-15 极简重设计
+ *
+ * 设计原则：只放「能驱动下一个动作」或「一眼看结果」的数字，不做累计凑数：
+ *   · 待发布任务（今天要点的发布）/ 已发布作品（累计成果）
+ *   · 累计播放量 / 累计点赞（真实采到的效果，不用「互动量」模糊称谓）
+ *   · 任务状态分布（日历里待发布/已完成排队）/ 各平台播放、各平台点赞
+ * data_config 使用**飞书真实表名与中文列名**（API 只认名字，不认 schema key）。
+ * 位置为 12 列栅格：第一行 4 张指标卡（各 3×2），第二行 3 张柱状图（各 4×4）。
+ */
+export const DASHBOARDS = [
+  {
+    name: '运营总览',
+    blocks: [
+      { name: '待发布任务', type: 'statistics', position: { x: 0, y: 0, w: 3, h: 2 },
+        config: { table_name: '发布日历', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '状态', operator: 'is', value: '待发布' }] } } },
+      { name: '已发布作品', type: 'statistics', position: { x: 3, y: 0, w: 3, h: 2 },
+        config: { table_name: '发布记录', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '发布状态', operator: 'is', value: '已发布' }] } } },
+      { name: '累计播放量', type: 'statistics', position: { x: 6, y: 0, w: 3, h: 2 },
+        config: { table_name: '作品数据', series: [{ field_name: '播放量', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
+      { name: '累计点赞数', type: 'statistics', position: { x: 9, y: 0, w: 3, h: 2 },
+        config: { table_name: '作品数据', series: [{ field_name: '点赞数', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
+      { name: '任务状态分布', type: 'column', position: { x: 0, y: 2, w: 4, h: 4 },
+        config: { table_name: '发布日历', count_all: true, group_by: [{ field_name: '状态', mode: 'integrated', sort: { type: 'group', order: 'asc' } }] } },
+      { name: '各平台播放量', type: 'column', position: { x: 4, y: 2, w: 4, h: 4 },
+        config: { table_name: '作品数据', series: [{ field_name: '播放量', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
+      { name: '各平台点赞数', type: 'column', position: { x: 8, y: 2, w: 4, h: 4 },
+        config: { table_name: '作品数据', series: [{ field_name: '点赞数', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
+    ],
+  },
+];

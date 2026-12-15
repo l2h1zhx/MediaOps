@@ -22,6 +22,7 @@ import {
   TABLES,
   TABLE_KEYS,
   VIEWS,
+  DASHBOARDS,
   countFields,
   countCoreFields,
   typeLabel,
@@ -95,7 +96,7 @@ function printSchema() {
   }
   console.log(`合计 ${total} 个字段（${core} 必需）`);
   console.log(
-    `自定义视图 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个（另各表 1 个默认表格视图）\n`
+    `自定义视图 ${Object.values(VIEWS).reduce((n, v) => n + v.length, 0)} 个（另各表 1 个默认表格视图），仪表盘 ${DASHBOARDS.length} 屏 ${DASHBOARDS.reduce((n, d) => n + d.blocks.length, 0)} 组件\n`
   );
   process.exit(0);
 }
@@ -289,7 +290,7 @@ async function main() {
   }
 
   // 5. 视图（声明的自定义视图必须齐；除默认「表格」外不许多余视图）
-  console.log('[5/5] 检查视图');
+  console.log('[5/5] 检查视图与仪表盘');
   let viewTotal = 0;
   let viewExpected = 0;
   const extraViews = [];
@@ -318,6 +319,26 @@ async function main() {
   else warn(`自定义视图 ${viewTotal}/${viewExpected}`);
   if (extraViews.length) fail(`存在多余视图：${extraViews.join(' | ')}`);
   else ok('无多余视图（仅各表默认表格 + 声明的自定义视图）');
+
+  // 仪表盘：声明的屏必须存在、组件齐、不许多余屏/组件
+  const dl = await lark(['base', '+dashboard-list', '--base-token', baseToken], { allowFail: true });
+  const dashes = dl?.dashboards || dl?.items || [];
+  const dashByName = new Map(dashes.map((d) => [d.name, d.dashboard_id || d.id]));
+  const dashIssues = [];
+  for (const d of dashes) if (!DASHBOARDS.some((x) => x.name === d.name)) dashIssues.push(`多余仪表盘「${d.name}」`);
+  for (const dd of DASHBOARDS) {
+    const did = dashByName.get(dd.name);
+    if (!did) { dashIssues.push(`缺仪表盘「${dd.name}」`); continue; }
+    const bl = await lark(['base', '+dashboard-block-list', '--base-token', baseToken, '--dashboard-id', did], { allowFail: true });
+    const blocks = bl?.blocks || bl?.items || [];
+    const names = new Set(blocks.map((b) => b.name));
+    const missing = dd.blocks.filter((b) => !names.has(b.name)).map((b) => b.name);
+    const extra = blocks.filter((b) => !dd.blocks.some((x) => x.name === b.name)).map((b) => b.name);
+    if (missing.length) dashIssues.push(`${dd.name} 缺组件：${missing.join('、')}`);
+    if (extra.length) dashIssues.push(`${dd.name} 多余组件：${extra.join('、')}`);
+  }
+  if (dashIssues.length) fail(`仪表盘：${dashIssues.join(' | ')}`);
+  else ok(`仪表盘 ${DASHBOARDS.length}/${DASHBOARDS.length}（${DASHBOARDS.reduce((n, d) => n + d.blocks.length, 0)} 个组件）就绪`);
 
   // 汇总
   console.log('\n== 结果 ==');
