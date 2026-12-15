@@ -241,7 +241,7 @@ export class DailyReportService {
       L.push('');
     }
     L.push('---');
-    L.push('*由 MediaOps 每日 09:00 自动生成 · 麦田规则：单快照不声称增长*');
+    L.push('*由 MediaOps 每日 10:25 自动生成 · 单快照不声称增长（借鉴麦田规则）*');
     return L.join('\n');
   }
 
