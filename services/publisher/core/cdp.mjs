@@ -31,6 +31,8 @@ const CHROME_BIN = process.platform === 'win32'
     : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p)) || 'google-chrome';
 
 export const DEFAULT_PORT = Number(process.env.CHROME_DEBUG_PORT || 9333);
+export const DEFAULT_PROFILE = process.env.PUBLISH_CHROME_PROFILE
+  || path.join(os.homedir(), 'publish-hub', 'chrome-profile');
 
 /** 调试端口是否活着 */
 export async function alive(port = DEFAULT_PORT) {

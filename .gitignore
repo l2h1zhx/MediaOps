@@ -44,9 +44,6 @@ config/models/*.provider.json
 !config/models/relay.provider.json
 !config/models/image-openai.provider.json
 
-adapters/publisher/config.json
-adapters/publisher/data/
-
 # 本机账号矩阵（含真实账号编号，按机器各配各的；模板见 account-matrix.example.json）
 config/account-matrix.json
 

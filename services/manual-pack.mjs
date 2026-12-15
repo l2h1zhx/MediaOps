@@ -95,8 +95,10 @@ export async function buildManualPack(contentId, opts = {}) {
     // ⚠️ 一条内容可能对应**多条**日历任务（发过一版、又排了新一期）。
     //    原来直接 rows[0]，实测（2026-12-11）拿到的是一条已完成任务的旧定时 12-10 03:31，
     //    而真正待发的排在 12-11 20:00 —— 手发包上的「定时」也就跟着错了。
-    //    优先级：未完成（待发布/待审核/待修改）> 已完成，同类取 scheduled_at 最大。
-    const DONE = ['已完成', '已发布'];
+    //    优先级：未完成（待发布）> 已完成，同类取 scheduled_at 最大。
+    //    日历状态 2026-12-14 收缩为 4 个，终态只有「已完成」算发完
+    //    （「放弃/失败」不是发完，但也不该上包 —— 它们排在后边即可）。
+    const DONE = ['已完成'];
     const rank = (st) => (DONE.includes(st) ? 1 : 0);
     const cands = rows
       .filter((r) => first(r.platform) === want)

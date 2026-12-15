@@ -48,9 +48,9 @@
   },
 
   "publish": {
-    "chrome_profile_dir": "local/chrome-profile",
+    "chrome_profile_dir": "~/publish-hub/chrome-profile",
     "require_manual_confirm": true,
-    "platforms": ["xhs", "douyin", "bilibili", "channels", "wechat-mp", "youtube", "x", "instagram", "threads", "zsz"],
+    "platforms": ["xhs", "douyin", "bilibili", "channels", "kuaishou"],
     "disabled": []
   },
 

@@ -50,7 +50,7 @@ export default {
       }
     }
 
-    log.info(`已准备 ${prepared.length}/${due.length} 个任务，等待人工发布`, {
+    log.info(`已准备 ${prepared.length}/${due.length} 个任务，待人工点发布`, {
       prepared: prepared.map((p) => p.task_id),
       hint: '用 scripts/publish.mjs <task_id> 真实发布',
     });

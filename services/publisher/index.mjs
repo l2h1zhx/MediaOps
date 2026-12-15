@@ -15,8 +15,27 @@ import * as cdp from './core/cdp.mjs';
 import * as project from './core/project.mjs';
 import * as engine from './core/engine.mjs';
 import adapters, { NATIVE_IDS, kindsOf, urlFor } from './platforms/index.mjs';
+import { collectors, setPort } from './metrics.mjs';
 
-export { cdp, project, engine, adapters, NATIVE_IDS, kindsOf, urlFor };
+export { cdp, project, engine, adapters, NATIVE_IDS, kindsOf, urlFor, collectors };
+
+/**
+ * 采集一个平台的流量数据（只读自己创作者后台）。
+ *
+ * 浏览器生命周期由调用方管：先 cdp.alive()，没有就 ensureChrome({ headless: true })，
+ * 采完再 shutdownChrome()（只关自己启动的无头实例，绝不能关用户正在用的有头浏览器）。
+ *
+ * @param {string} platform 平台 id（bilibili/xhs/douyin/channels 有采集器）
+ * @param {{url?:string, p?:object, detail?:string}} target url=作品链接，p=publish.json 的 platforms[platform]
+ * @param {{port?:number, startChrome?:boolean}} [opts]
+ */
+export async function collectMetrics(platform, target = {}, { port = cdp.DEFAULT_PORT, startChrome = true } = {}) {
+  const fn = collectors[platform];
+  if (!fn) return null;
+  setPort(port);
+  if (startChrome) await cdp.ensureChrome({ port, headless: true });
+  return fn(target);
+}
 
 /** 读工程目录里的 publish.json */
 export function loadProject(dir) {
@@ -168,4 +187,4 @@ export async function collectLinks(dir, ids, { port = cdp.DEFAULT_PORT } = {}) {
   return out;
 }
 
-export default { publishProject, check, loadProject, kindOf, collectLinks, cdp, project, engine, adapters };
+export default { publishProject, check, loadProject, kindOf, collectLinks, collectMetrics, cdp, project, engine, adapters };

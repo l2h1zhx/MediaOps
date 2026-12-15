@@ -1,7 +1,7 @@
 # 平台能力矩阵
 
 > **口径统一（2026-12-14）**：**采集覆盖 9 个平台，原生发布只做 5 个国内平台。**
-> 海外平台（YouTube / X / Instagram / Threads）继续走插件回落，没装插件就明确报「还没做」并跳过。
+> 发布只做 5 个国内平台（原生 CDP 底座，无插件通道）；采集器覆盖小红书/抖音/B站/视频号（快手暂无采集器）。
 > 两句话不要混：「支持 9 个平台」说的是采集，不是发布。
 
 ## 平台清单
@@ -47,7 +47,7 @@
 >   `cover-4x3.png`（B站/抖音横/视频号分享卡）、`cover-16x9.jpg`（YouTube/Instagram）三个固定文件名扫描，
 >   **名字写错等于没有封面，而且不报错**。
 >   三张由 `npm run card:set -- <id> --covers` 一次出齐准尺寸；`cover_file_token` 支持写成
->   `3x4:…,4x3:…,16x9:…`，发布时按平台自动取对应那张，**不需要平台或插件再做任何裁切/补边**。
+>   `3x4:…,4x3:…,16x9:…`，发布时按平台自动取对应那张，**不需要再做任何裁切/补边**。
 > - **图文**：多张图轮播，走**独立通道**，不是把图塞进视频管道。
 >   `publish.json` 写 `"kind": "image"` + `"images": [...]`，引擎自动开图文页。
 >   小红书 `target=image`（≤18 张，首图即封面、**没有封面编辑**）；抖音 `?default-tab=3`（≤35 张）。
@@ -84,20 +84,15 @@
 
 **重要架构说明（2026-12-07 更新）**：发布填写已经**搬进主仓库**，不再依赖浏览器扩展。
 
-### 三种驱动模式（`adapters/publisher/config.json` 的 `driver`）
+### 原生底座的位置与分工
 
-| 模式 | 含义 | 需要装插件吗 |
-|------|------|--------------|
-| `native`（**默认**） | 主仓库自己的 CDP 底座直接驱动专用 Chrome | **不需要** |
-| `direct` | 在本进程里加载插件代码，借插件的 cdp.js | 需要 |
-| `plugin` | 通过插件面板的开发桥（最老的方案） | 需要，且面板要开着 |
-
-### native 底座的位置与分工
+只有一种驱动方式：主仓库自己的 CDP 底座直接驱动专用 Chrome，不需要装浏览器扩展（旧的 driver 分派与插件通道已整体删除）。
 
 ```
 services/publisher/
   core/cdp.mjs       纯 CDP 驱动（WebSocket + /json/*），替代 chrome.debugger / chrome.tabs
   core/project.mjs   publish.json 校验（按 kind 分支，修掉原版「强制要 video」）
+  metrics.mjs        流量采集器（bilibili/xhs/douyin/channels，无头 Chrome 读创作者后台）
   core/engine.mjs    编排器：预检登录 → 逐平台填表 → 等上传 → 补封面 → 停在待你发布
   platforms/common.mjs   共用小工具（pickTopics / checkTitle / stripTagLines / byText）
   platforms/xhs.mjs      小红书 video / image / article / audio 四条通道
@@ -107,24 +102,19 @@ services/publisher/
   platforms/kuaishou.mjs 快手 video
 ```
 
-native 已经覆盖的：**小红书、抖音、B站、视频号、快手** —— **五个国内平台全部脱离插件**。
+原生底座覆盖：**小红书、抖音、B站、视频号、快手**。
 
 实测耗时（干净 profile、零扩展）：小红书图文 19s / 视频 36s / 长文 8s、
 抖音图文 16s / 视频 24s、B站 30s（含 4:3 封面）、视频号 21s（含封面）、
 快手 21s（含封面），全部 `stage=awaiting_user`。四平台登录预检并行 10 秒跑完。
 
-其余平台（YouTube / X / Instagram / Threads）按用户指令暂不做原生适配器，
-`runBatch` **按平台粒度回落**：机器上装了发布助手就用插件代码跑，
-插件也没有才明确报「还没做」并跳过 —— **不会静默假装跑过**。
-按平台粒度而不是整批回落的理由：一批里可能既有小红书（native）又有 YouTube（只有插件），
-整批退回插件等于把已经去插件化的部分又绑回去了。
-
-要做到「全平台都脱离插件」，剩下的平台按同一份契约往 `platforms/` 里加适配器即可。
+海外平台（YouTube / X / Instagram / Threads）已整体移出发布范围（2026-12-14/15 清理）：
+没有适配器的平台在准备/发布前就会被明确拒绝，**不会静默假装跑过**。
 
 这意味着：
-1. **数据采集能力**完全不依赖扩展，9 个平台齐全
-2. **发布填写能力**：native 覆盖国内四大平台全通道；海外平台要么继续用插件（`driver: direct`），要么按契约补适配器
-3. 扩展未支持某平台时，系统会跳过并提示原因
+1. **发布填写能力**：原生底座覆盖 5 个国内平台全通道（图文 / 视频 / 小红书长文与播客）
+2. **数据采集能力**：不依赖扩展；小红书/抖音/B站/视频号有采集器（快手暂无）
+3. 要加平台，按同一份契约往 `platforms/` 里加适配器 + 在 `PLATFORM_SECTION` 加条目即可
 
 ## 账号配置
 
@@ -143,16 +133,16 @@ native 已经覆盖的：**小红书、抖音、B站、视频号、快手** —�
 
 ### 平台停用
 
+编辑 `config/config.json` 的 `publish.disabled`（或直接跑 `npm run config` 菜单 3）：
+
 ```json
-{
-  "disabled": ["instagram", "threads"]
-}
+{ "publish": { "disabled": ["kuaishou"] } }
 ```
 
-停用的平台：不做发布准备、不打开登录页、不采集数据。
+停用的平台：不做发布准备、不采集数据。
 
 ## 账号登录管理
 
-所有平台登录态保存在**专用 Chrome Profile**（`local/chrome-profile/`），不在飞书表格、不在 Git 仓库。
+所有平台登录态保存在**专用 Chrome Profile**（默认 `~/publish-hub/chrome-profile`，可用 `PUBLISH_CHROME_PROFILE` 覆盖），不在飞书表格、不在 Git 仓库。
 
 首次使用需在专用 Chrome 中手动登录各平台账号。

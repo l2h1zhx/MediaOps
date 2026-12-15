@@ -1,13 +1,12 @@
 /**
  * 发布服务（P5 编排层）
  *
- * 复用上游 publisher（hub.mjs）做发布执行（Chrome 自动化），本模块只做编排：
+ * 调 services/publisher 原生 CDP 底座做发布执行（Chrome 自动化），本模块只做编排：
  *   1. 从飞书 content_calendar 找「待发布」且到期的任务
  *   2. 从 contents 表取该任务关联的平台版本内容
- *   3. 生成发布素材 md（make-publish.mjs 的输入格式）
- *   4. 生成工程目录（封面图等）→ 调 make-publish.mjs 产出 publish.json
- *   5. 调 hub run 执行发布（真实 Chrome）
- *   6. 发布结果写回飞书 publish_records + content_calendar
+ *   3. 生成工程目录（封面图等）+ publish.json
+ *   4. 调 services/publisher 执行发布（真实 Chrome）
+ *   5. 发布结果写回飞书 publish_records + content_calendar
  *
  * 对外接口：
  *   findDueTasks()              日历里「待发布」且 scheduled_at 已到的任务
@@ -16,7 +15,8 @@
  *   syncResult(task, result)    发布结果写回飞书
  *
  * 说明：
- *   - 发布执行依赖专用 Chrome + 发布助手扩展 + NAS 工程目录（上游 publisher 的硬前置）
+ *   - publish.json 由本模块直接生成（与 services/publisher/core/project.mjs 校验同一份规格），
+ *     不依赖任何第三方发布助手插件
  *   - dryRun=true 时只走完编排逻辑，最后一步打日志不调 Chrome，用于验证
  */
 
@@ -36,25 +36,58 @@ const LARK = process.env.LARK_CLI
   || '/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli';
 const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
 
-const HUB = path.join(ROOT, 'adapters', 'publisher', 'core', 'hub.mjs');
-const MAKE_PUBLISH = path.join(ROOT, 'adapters', 'publisher', 'core', 'make-publish.mjs');
-
 /** 日历里代表「待发布」的状态（content_calendar.status 可选值，需含此状态） */
 const READY = '待发布';
 
-/** 平台显示名（与 contents 表 platform 一致）→ 发布 md 章节名 */
+/**
+ * 每轮最多准备几条。
+ *
+ * 为什么要有：prepareProject 每条都要下封面图 + 生成工程目录 + publish.json，
+ * 实测 17 条跑 147 秒。若某天积压 50 条过期任务，单轮就会顶到 job 超时
+ * （publish-check maxAttempts=2，重试等于再跑一遍，雪上加霜）。
+ * 每轮 5 条 × 每小时 1 轮，一天能消化 120 条，远大于实际产出速度。
+ */
+const MAX_PREPARE_PER_RUN = Number(process.env.MEDIAOPS_MAX_PREPARE_PER_RUN) || 5;
+
+/**
+ * 超过这个天数还不准备的，一律跳过（只记日志，不改状态）。
+ *
+ * 为什么用「跳过」而不是写一个「逾期」状态：
+ *   ① 日历状态已收缩为 4 个（待发布/已完成/放弃/失败），加第 5 个会让状态机
+ *      重新长出分支，跟「极简」相悖；
+ *   ② 逾期识别是 scan-calendar 的职责（它每 15 分钟报 overdue），这里再写一遍
+ *      就是两套判据，容易不一致。
+ * 跳过是最后一道闸：宁可让人在日历里看到「一直待发布」，也不要机器默默
+ * 把一周前的旧稿当成新稿发出去。
+ */
+const STALE_DAYS = Number(process.env.MEDIAOPS_STALE_PREPARE_DAYS) || 7;
+
+/** config.publish.disabled 里停用的平台（每次现读，配置向导改完即时生效） */
+function disabledPlatforms() {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'config.json'), 'utf8'));
+    return (c?.publish?.disabled || []).map((x) => platformKey(x));
+  } catch { return []; }
+}
+
+/**
+ * 平台显示名（与 contents 表 platform 一致）
+ *
+ * 只列**真正能发布**的平台：`services/publisher/platforms/` 下有适配器的 5 个
+ * （与 config.publish.platforms、services/publisher/platforms/index.mjs 的 NATIVE_IDS 一致）。
+ *
+ * 2026-12-14 删掉了 wechat-mp / youtube / x / instagram / threads / zsz 六个：
+ * 它们从来没写过适配器，留着只会让人以为这些平台支持发布。
+ *
+ * 新增平台要三步同时做：① 这里加条目 ② platforms/<id>.mjs 写适配器
+ * ③ config.publish.platforms 加 id。缺一步就会静默失败。
+ */
 const PLATFORM_SECTION = {
   bilibili: 'B站',
   xhs: '小红书',
   douyin: '抖音',
   channels: '视频号',
   kuaishou: '快手',
-  'wechat-mp': '公众号',
-  youtube: 'YouTube',
-  x: 'X',
-  instagram: 'Instagram',
-  threads: 'Threads',
-  zsz: '知识站',
 };
 
 /**
@@ -72,8 +105,6 @@ const COVER_RATIO = {
   bilibili: '4x3',
   channels: '4x3',
   kuaishou: '4x3',
-  youtube: '16x9',
-  instagram: '16x9',
 };
 const COVER_NAMES = {
   '3x4': 'cover-3x4.png',
@@ -157,7 +188,16 @@ function downloadByFileToken(token, outPath) {
 export class PublishService {
   // ---------- 查询 ----------
 
-  /** 日历里 status=待发布 且 scheduled_at 已到（或 15 分钟内到期）的任务 */
+  /**
+   * 日历里 status=待发布 且 scheduled_at 已到（或 15 分钟内到期）的任务。
+   *
+   * 三重闸门（2026-12-14 加后两道）：
+   *   ① 到期判据：scheduled_at <= now + 15min（提前 15 分钟准备，上传要时间）
+   *   ② 超期跳过：scheduled_at 早于 STALE_DAYS 天的不准备，原因见 STALE_DAYS 注释
+   *   ③ 轮次上限：最多 MAX_PREPARE_PER_RUN 条，按定时时间升序取最早的，防止单轮超时
+   *
+   * @returns {Promise<Array>} 日历记录，按 scheduled_at 升序
+   */
   async findDueTasks() {
     const rows = await list('content_calendar', {
       filter: where(F.eq('status', encSelect(READY))),
@@ -165,13 +205,32 @@ export class PublishService {
     });
     const now = Date.now();
     const due = [];
+    let skippedStale = 0;
+    const disabled = disabledPlatforms();
     for (const r of rows) {
       const sched = parseDatetime(r.scheduled_at);
       if (!sched) continue;
-      // 提前 15 分钟开始准备（上传需要时间）
-      if (sched.getTime() <= now + 15 * 60_000) due.push(r);
+      // ① 提前 15 分钟开始准备（上传需要时间）
+      if (sched.getTime() > now + 15 * 60_000) continue;
+      // ② 超期太久的不准备：一周前的稿子现在才发，标题/数据多半已经过时
+      if (now - sched.getTime() > STALE_DAYS * 86400_000) {
+        skippedStale += 1;
+        continue;
+      }
+      // 平台停用（config.publish.disabled）→ 不准备，任务留在日历里等人处理
+      if (disabled.includes(platformKey(pickSelect(r.platform)))) continue;
+      due.push({ rec: r, at: sched.getTime() });
     }
-    return due;
+    // ③ 按定时时间升序 —— 最该发的先发，超出上限的留到下一轮
+    due.sort((a, b) => a.at - b.at);
+    const picked = due.slice(0, MAX_PREPARE_PER_RUN);
+    if (skippedStale) {
+      console.log(`[publish] ${skippedStale} 条逾期超过 ${STALE_DAYS} 天，跳过不准备（请在日历里处理或改期）`);
+    }
+    if (due.length > picked.length) {
+      console.log(`[publish] 到期 ${due.length} 条，本轮只准备最早的 ${picked.length} 条（上限 ${MAX_PREPARE_PER_RUN}），其余下轮继续`);
+    }
+    return picked.map((d) => d.rec);
   }
 
   /** 按 content_id 取内容（平台版本或母版） */
@@ -187,37 +246,32 @@ export class PublishService {
 
   /**
    * 为一条日历任务生成工程目录 + publish.json（不碰 Chrome）。
+   * 每次编排都重新生成 publish.json（保留手动加的 skip），避免内容更新后还是旧数据。
    * @param {object} task content_calendar 记录
-   * @param {object} [opts] { dryRun }
-   * @returns {Promise<{dir, publishJson, md}>}
+   * @returns {Promise<{dir, publishJson, coverInfo, contentId, schedule}>}
    */
-  async prepareProject(task, opts = {}) {
+  async prepareProject(task) {
     const taskId = task.task_id || task._record_id;
     const platform = platformKey(pickSelect(task.platform));
     const content = await this.getContent(task.content_id);
     if (!content) throw new Error(`日历任务 ${taskId} 关联的 contents 记录不存在：${task.content_id}`);
-    if (platform === 'wechat-mp') {
-      // 公众号没有 native 适配器、make-publish 也没有对应章节 —— 只能人工发
-      throw new Error(`平台 ${platform} 暂不在发布 md 模板支持范围，跳过`);
-    }
     const section = PLATFORM_SECTION[platform];
-    if (!section) throw new Error(`不支持的平台：${platform}`);
+    // 不在 PLATFORM_SECTION = 没有适配器 = 发不了。原来的 wechat-mp 特判
+    // 已被这行统一覆盖（公众号没适配器，跟其他未支持平台同等对待）。
+    if (!section) throw new Error(`不支持的平台：${platform}（当前只支持 小红书/抖音/B站/视频号/快手）`);
+    if (disabledPlatforms().includes(platform)) throw new Error(`平台已停用：${platform}（config.publish.disabled，可在 npm run config 菜单 3 启用）`);
 
     const dir = path.join(PUBLISH_DIR, safeId(taskId));
     fs.mkdirSync(dir, { recursive: true });
     fs.mkdirSync(path.join(dir, '封面'), { recursive: true });
 
-    // 1) 生成发布素材 md（make-publish 的输入格式）
-    const md = this._buildMd(task, content, platform, section);
-    fs.writeFileSync(path.join(dir, '素材.md'), md, 'utf8');
-
-    // 2) 封面图：contents.cover_file_token 可能是 URL / data URL / token
+    // 1) 封面图：contents.cover_file_token 可能是 URL / data URL / token
     //    发布前需真实图，URL 先下载到本地；token 提示用户放图
     const coverRef = content.cover_file_token || '';
     const coverInfo = await this._resolveCover(coverRef, dir, platform);
     if (coverInfo.ratioWarn) console.log('⚠️  ' + coverInfo.ratioWarn);
 
-    // 3) 调 make-publish.mjs 生成 publish.json
+    // 2) 生成 publish.json（规格校验在 services/publisher/core/project.mjs，与执行层同一份）
     //    账号矩阵错峰：**同日所有任务**一起参与排队分槽，而不是给自己加固定偏移。
     //    老实现（只给本任务加 stagger 分钟）在同组两个账号会算出同一个时间，
     //    20:00 双双变 20:15，还是撞在一起 —— 等于没做错峰。
@@ -225,33 +279,10 @@ export class PublishService {
     task._stagger_shifted = sched.shifted;
     task._stagger_step = sched.step;
     const schedule = sched.at ? fmtDateTime(sched.at) : null;
-    const args = [MAKE_PUBLISH, path.join(dir, '素材.md'), dir];    if (schedule) args.push('--schedule', schedule);
-    let makeOut = '';
-    let makeError = null;
-    if (!opts.dryRun) {
-      try {
-        makeOut = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8' });
-      } catch (e) {
-        makeError = e.message.slice(0, 300);
-      }
-    }
-
-    // 每次编排都重新生成 publish.json，避免内容更新后工程目录里还是旧的假数据。
-    // dry-run 用内置 fallback（纯本地，不碰 Chrome）；真实发布优先 make-publish，失败再 fallback。
-    let publishJsonPath = path.join(dir, 'publish.json');
-    let publishJson = null;
-    if (!opts.dryRun && fs.existsSync(publishJsonPath) && !makeError) {
-      try { publishJson = JSON.parse(fs.readFileSync(publishJsonPath, 'utf8')); } catch { /* 重新生成 */ }
-    }
-    if (!publishJson) {
-      const fallback = this._writeFallbackPublishJson(dir, content, platform, schedule);
-      publishJsonPath = fallback.path;
-      publishJson = fallback.pj;
-      if (!opts.dryRun && !makeError) makeError = 'make-publish 不可用，已用内置 fallback 生成 publish.json';
-    }
+    const publishJson = this._writePublishJson(dir, content, platform, schedule);
 
     return {
-      dir, publishJson, md, coverInfo, makeOut, makeError,
+      dir, publishJson, coverInfo,
       contentId: task.content_id,
       // schedule.changed = 错峰真的改动了时间（调用方据此决定要不要回写日历）
       schedule: sched.at
@@ -298,43 +329,36 @@ export class PublishService {
     return r;
   }
 
-  /** make-publish 不可用时的兜底：手写 publish.json（与 make-publish 同格式） */
-  _writeFallbackPublishJson(dir, content, platform, schedule = null) {
+  /**
+   * 生成 publish.json（唯一生成器，规格见 services/publisher/core/project.mjs）。
+   *
+   * 每次编排都从 contents 现算并覆盖写：内容改过之后工程目录里不能还是旧数据。
+   * 唯一保留的是各平台手动加的 `skip`（「这条平台已经发过了」），属于人的决定，不随重算丢失。
+   *
+   * 封面：扫 封面/ 里真实存在的文件（cover-3x4.png / cover-4x3.png / cover-16x9.jpg / cover-9x16.png），
+   * 平台 `covers` 只列该平台会用到的比例 —— 引擎的 ctx.cover(k) 要求「平台列了 k 且全局有这张图」。
+   */
+  _writePublishJson(dir, content, platform, schedule = null) {
+    const p = path.join(dir, 'publish.json');
+    let old = null;
+    try { if (fs.existsSync(p)) old = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { old = null; }
+
     const title = content.platform_title || content.content_title || '';
-    const body = content.platform_body || '';
+    const body = content.platform_body || content.content_title || '';
     const tags = (content.hashtags || []).map(String);
 
-    // ⚠️ 兜底绝不能覆盖已存在的 publish.json。
-    // 踩过的坑：make-publish 只因「定时不足 2 小时」校验失败（退出码非 0），
-    // 这份残缺 fallback 就把内容正确的 publish.json 覆盖掉了
-    //（丢掉 version / video / covers），于是下一次发布报
-    // 「不认识的 version：undefined / 缺少 video」，看着像代码坏了，其实是被自己踩了。
-    const p = path.join(dir, 'publish.json');
-    if (fs.existsSync(p)) {
-      try {
-        const old = JSON.parse(fs.readFileSync(p, 'utf8'));
-        if (old && old.version === 1 && old.video) {
-          return { path: p, pj: old, kept: true };
-        }
-      } catch { /* 坏的才重写 */ }
-    }
-
-    // 工程目录里如果已经有成片，兜底也要带上 video，否则插件一定拒收
-    let video = null;
-    for (const n of ['成片.mp4', 'video.mp4']) {
-      if (fs.existsSync(path.join(dir, n))) { video = n; break; }
-    }
-    // 封面同理：扫 封面/ 目录按平台比例取名
+    // 工程目录里真实存在的媒体文件
+    const exists = (n) => fs.existsSync(path.join(dir, n));
+    const video = ['成片.mp4', 'video.mp4'].find(exists) || null;
     const covers = {};
-    const coverDir = path.join(dir, '封面');
-    const want = this._coverNameFor(platform);
-    if (fs.existsSync(path.join(coverDir, want))) {
-      covers[COVER_RATIO[platform] || '3x4'] = '封面/' + want;
+    for (const [ratio, name] of Object.entries(COVER_NAMES)) {
+      if (exists('封面/' + name)) covers[ratio] = '封面/' + name;
     }
+    const pick = (...ratios) => ratios.filter((r) => covers[r]);
 
     const pj = {
       version: 1,
-      id: content.content_id,
+      id: path.basename(dir),
       episode: 0,
       name: title,
       dir,
@@ -343,30 +367,28 @@ export class PublishService {
       schedule: schedule || null,
       platforms: {},
     };
-    if (platform === 'xhs') {
-      pj.platforms.xhs = { covers: [], title, body, topics: tags };
-    } else if (platform === 'bilibili') {
-      pj.platforms.bilibili = { covers: [], title, desc: body, tags };
+
+    // 各平台的字段名与比例要求（视频/图文通道共用一份平台段）
+    if (platform === 'bilibili') {
+      pj.platforms.bilibili = { covers: pick('4x3'), title, desc: body, tags };
+    } else if (platform === 'xhs') {
+      pj.platforms.xhs = { covers: pick('3x4'), title, body, topics: tags };
     } else if (platform === 'douyin') {
-      pj.platforms.douyin = { covers: [], title, body, topics: tags };
+      pj.platforms.douyin = { covers: pick('4x3', '3x4'), title, body, topics: tags };
     } else if (platform === 'channels') {
-      // 视频号短标题必填 6~16 字；fallback 没有独立短标题字段，从标题截前 16 字
-      pj.platforms.channels = { covers: [], shortTitle: title.slice(0, 16), body, topics: tags };
+      // 视频号短标题必填 6~16 字
+      pj.platforms.channels = { covers: pick('4x3', '3x4'), shortTitle: title.slice(0, 16), body, topics: tags };
     } else if (platform === 'kuaishou') {
-      pj.platforms.kuaishou = { covers: [], title, body, topics: tags };
-    } else if (platform === 'youtube') {
-      pj.platforms.youtube = { covers: [], title, desc: body, tags };
-    } else if (platform === 'x') {
-      pj.platforms.x = { covers: [], text: body };
-    } else if (platform === 'instagram') {
-      pj.platforms.instagram = { covers: [], caption: body };
-    } else if (platform === 'threads') {
-      pj.platforms.threads = { covers: [], text: body };
-    } else if (platform === 'zsz') {
-      pj.platforms.zsz = { covers: [], title, content: body };
+      pj.platforms.kuaishou = { covers: pick('4x3', '3x4'), title, body, topics: tags };
     }
+
+    // 保留手动加的 skip
+    for (const [k, pOld] of Object.entries(old?.platforms || {})) {
+      if (pOld && pOld.skip && pj.platforms[k]) pj.platforms[k].skip = pOld.skip;
+    }
+
     fs.writeFileSync(p, JSON.stringify(pj, null, 2) + '\n', 'utf8');
-    return { path: p, pj };
+    return pj;
   }
 
   /** 平台要用哪个比例的封面（麦田按这三个固定文件名扫，写错就是没封面且不报错） */
@@ -809,12 +831,7 @@ export class PublishService {
       } catch { /* 写回失败不阻断发布，publish.json 里的时间仍然是准的 */ }
     }
 
-    if (!prepared.publishJson) {
-      if (opts.dryRun) {
-        return { taskId, stage: 'prepared', dryRun: true, dir: prepared.dir, note: '编排完成，未调 make-publish（dryRun）' };
-      }
-      throw new Error(`publish.json 未生成：${prepared.dir}`);
-    }
+    if (!prepared.publishJson) throw new Error(`publish.json 未生成：${prepared.dir}`);
 
     if (opts.dryRun) {
       return {
@@ -862,13 +879,15 @@ export class PublishService {
       }
     }
 
-    // 执行层分派：native 能接的走 native，接不了的才回落插件 hub —— **按平台粒度**。
-    //
-    // 为什么不整批退：一批里可能既有小红书（native）又有 YouTube（只有插件），
-    // 整批退等于把已经去插件化的部分又绑回插件。driver.mjs 那边是同一个思路。
+    // 执行层：所有能发布的平台都走原生底座（services/publisher），不存在插件回落。
     const { NATIVE_IDS } = await import('../publisher/platforms/index.mjs');
     const nativeIds = targetPlatforms.filter((p) => NATIVE_IDS.includes(p));
-    const pluginIds = targetPlatforms.filter((p) => !NATIVE_IDS.includes(p));
+    if (!nativeIds.length) {
+      return {
+        taskId, stage: 'blocked', dir: prepared.dir,
+        reason: `没有可执行的平台：${targetPlatforms.join('、') || '（空）'}（原生底座支持 ${NATIVE_IDS.join('/')}）`,
+      };
+    }
 
     // 前置保险：清掉目标平台的残留标签页。
     // 适配器不会重置页面状态 —— 上次失败的页面（如小红书停在「上传失败」error 态）
@@ -876,7 +895,7 @@ export class PublishService {
     let cleanNote = '';
     try {
       const { closeStaleTabs } = await import('./clean-tabs.mjs');
-      const c = await closeStaleTabs(targetPlatforms);
+      const c = await closeStaleTabs(nativeIds);
       if (c.closed.length) cleanNote = `已清 ${c.closed.length} 个残留标签`;
       else if (!c.ok) cleanNote = c.reason || '';
     } catch (e) {
@@ -885,71 +904,40 @@ export class PublishService {
     }
     if (cleanNote) console.log(`[publish] ${cleanNote}`);
 
-    const parts = [];
     let nativeRes = null;
-    let pluginOut = '';
-
-    // ---- native 平台
-    if (nativeIds.length) {
-      try {
-        const { publishProject } = await import('../publisher/index.mjs');
-        nativeRes = await publishProject(prepared.dir, {
-          platforms: nativeIds,
-          onChange: (st) => {
-            const last = st.logs[st.logs.length - 1];
-            if (last) console.log(`  [${st.id}/${st.status}] ${last.msg}`);
-          },
-        });
-        parts.push(...nativeIds.map((id) => {
-          const st = nativeRes.states?.[id];
-          return `${id}：${st?.status || '未执行'}`;
-        }));
-      } catch (e) {
-        return {
-          taskId, stage: 'failed', dir: prepared.dir,
-          error: `原生底座出错：${String(e.message || e).slice(0, 800)}`,
-          note: '执行层抛错，未完成发布；工程目录已生成，可手动仲裁',
-        };
-      }
+    try {
+      const { publishProject } = await import('../publisher/index.mjs');
+      nativeRes = await publishProject(prepared.dir, {
+        platforms: nativeIds,
+        onChange: (st) => {
+          const last = st.logs[st.logs.length - 1];
+          if (last) console.log(`  [${st.id}/${st.status}] ${last.msg}`);
+        },
+      });
+    } catch (e) {
+      return {
+        taskId, stage: 'failed', dir: prepared.dir,
+        error: `原生底座出错：${String(e.message || e).slice(0, 800)}`,
+        note: '执行层抛错，未完成发布；工程目录已生成，可手动仲裁',
+      };
     }
 
-    // ---- 只有插件支持的平台（YouTube / X / Instagram / Threads）
-    if (pluginIds.length) {
-      const args = [HUB, 'run', prepared.dir, '--only', pluginIds.join(',')];
-      try {
-        pluginOut = execFileSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 10 * 60_000 });
-        parts.push(...pluginIds.map((id) => `${id}：插件通道`));
-      } catch (e) {
-        // 插件侧失败不该吞掉 native 已经填好的结果，合并成一条失败信息
-        const err = String(e.stderr || e.message || '').slice(0, 800);
-        return {
-          taskId,
-          stage: nativeRes?.stage === 'awaiting_user' ? 'awaiting_user' : 'failed',
-          dir: prepared.dir,
-          hubOut: [...(nativeRes ? this._nativeLog(nativeRes) : []), pluginOut].filter(Boolean).join('\n').slice(0, 2000),
-          error: err,
-          cleanNote: cleanNote || undefined,
-          note: `插件平台（${pluginIds.join('、')}）失败：${err.slice(0, 120)}`,
-        };
-      }
-    }
-
-    // 状态机：native 说「待你发布」= 表单填好等人点，绝不能标「已发布」。
-    // 插件通道只有明确写了「已发布」才算发布成功（它自己填表停住会输出「待你点发布」）。
+    // 状态机：原生底座说「待你发布」= 表单填好等人点，绝不能标「已发布」。
+    // （程序从不点平台的发布按钮，所以这里没有 published。）
     const nativeAwaiting = nativeRes?.stage === 'awaiting_user';
-    const pluginSaysAwaiting = /待你点发布|待你发布|awaiting_user|核对后点|已填写/.test(pluginOut);
-    const awaiting = nativeAwaiting || pluginSaysAwaiting;
-    const hasPublished = /已发布|published|发布成功/.test(pluginOut) && !awaiting;
-
     const nativeLog = nativeRes ? this._nativeLog(nativeRes) : [];
+    const failedMsgs = (nativeRes?.failed || [])
+      .map((f) => `${f.id}：${(f.logs || []).join('；')}`)
+      .join(' | ');
     return {
       taskId,
-      stage: awaiting ? 'awaiting_user' : hasPublished ? 'published' : 'prepared',
+      stage: nativeRes?.stage === 'failed' ? 'failed' : nativeAwaiting ? 'awaiting_user' : 'prepared',
       dir: prepared.dir,
-      channel: nativeIds.length ? `native(${nativeIds.join('/')})` : 'plugin',
-      hubOut: [...nativeLog, pluginOut].filter(Boolean).join('\n').slice(0, 2000),
+      channel: `native(${nativeIds.join('/')})`,
+      hubOut: nativeLog.join('\n').slice(0, 2000),
+      error: nativeRes?.stage === 'failed' ? (failedMsgs || nativeRes.error || undefined) : undefined,
       cleanNote: cleanNote || undefined,
-      note: awaiting ? '浏览器已填好表单，等待人工点发布（write_uncertain：不自动确认）' : undefined,
+      note: nativeAwaiting ? '浏览器已填好表单，等待人工点发布（write_uncertain：不自动确认）' : undefined,
     };
   }
 
@@ -1042,7 +1030,7 @@ export class PublishService {
 
     const { collectLinks, NATIVE_IDS } = await import('../publisher/index.mjs');
     if (!NATIVE_IDS.includes(platform)) {
-      return { taskId, skipped: true, reason: `${platform} 还没做原生回读，需要走插件` };
+      return { taskId, skipped: true, reason: `${platform} 还没有原生适配器，无法回读` };
     }
 
     const links = await collectLinks(dir, [platform]);
@@ -1089,34 +1077,6 @@ export class PublishService {
             actual_published_at: encDatetime(publishedAt || new Date()),
           });
         } catch { /* 日历更新失败不影响链接落库 */ }
-
-        // ⚠️ 必须同时在 hub 的本地库登记 episode + task（2026-12-10 端到端实测踩到）。
-        //    采集链路是：metrics-service → hub.mjs metrics <工程目录名> → 查 hub SQLite 的
-        //    `tasks WHERE state='published'`。而发布服务**从来没往这个库写过任何东西**，
-        //    库里只有一条 12-04 的旧记录 → collectMetrics 拿到空 tasks → 直接 return null
-        //    → 上层报「采集无数据」。看着像「浏览器抓不到指标」，实际是**根本没登记**。
-        //
-        //    飞书 publish_records 和 hub SQLite 是两套平行状态，必须在这里搭桥：
-        //    飞书是给人看的工作台，hub 库是采集器的输入。少写一边，闭环就断。
-        try {
-          const { upsertEpisode, setTask } = await import('../../adapters/publisher/core/db.mjs');
-          const episodeId = String(taskId).replace(/^p_/, '');
-          upsertEpisode({
-            id: episodeId,
-            episode: 0,
-            name: task.task_title || task.title || taskId,
-            dir,
-            schedule: task.scheduled_at ? fmtDateTime(parseDatetime(task.scheduled_at) || new Date()) : null,
-          });
-          setTask(episodeId, platform, 'published', '', {
-            url: link.url,
-            publishedAt: fmtDateTime(publishedAt || new Date()),
-            publishedTitle: task.task_title || '',
-          });
-        } catch (e) {
-          // 登记失败要显式报出来，不能静默 —— 否则又变成「链接有了但采不到数据」
-          console.log(`  ⚠️ hub 库登记失败（采集会取不到数据）：${e.message}`);
-        }
       }
     }
     if (!written && link && link.matched === false) {
@@ -1125,50 +1085,6 @@ export class PublishService {
     await update('publish_records', rec[0]._record_id, patch);
 
     return { taskId, link, written };
-  }
-
-  // ---------- 素材 md 生成 ----------
-  /**
-   * 按 make-publish.mjs 的 md 格式组装发布素材。
-   *
-   * ⚠️ 各平台的字段名不一样，make-publish 是按「**字段名：**」逐字匹配的：
-   *   视频号  → 短标题 / 描述（没有「标题」这个字段，写成「标题」会被当正文）
-   *   快手    → 作品描述（可以没有标题）
-   *   其他    → 标题 / 正文（B站是 简介 / 标签）
-   * 写错字段名不会报错，只是那个值被静默丢掉 —— 表现是「填了但页面上没有」。
-   */
-  _buildMd(task, content, platform, section) {
-    const body = content.platform_body || content.content_title || '';
-    const title = content.platform_title || content.content_title || '';
-    const tags = (content.hashtags || []).join(' ');
-    const now = fmtDate(new Date());
-    const schedule = task.scheduled_at ? fmtDateTime(parseDatetime(task.scheduled_at) || new Date()) : '';
-
-    // 按平台挑字段名
-    let titleLabel = '标题';
-    let bodyLabel = '正文';
-    if (platform === 'bilibili') bodyLabel = '简介';
-    else if (platform === 'channels') { titleLabel = '短标题'; bodyLabel = '描述'; }
-    else if (platform === 'kuaishou') { titleLabel = '标题'; bodyLabel = '作品描述'; }
-
-    const lines = [
-      `# ${title}`,
-      `> 序号：${task.task_id || ''}`,
-      schedule ? `> 定时发布：${schedule}` : '',
-      '',
-      `## 三、${section}`,
-      // make-publish 的 field() 要求「**标签：**」独占一行、值在下一行；
-      // 写成同一行会被当成整段正文，标题解析成 248 字超上限
-      title ? `**${titleLabel}：**` : '',
-      title,
-      body ? `**${bodyLabel}：**` : '',
-      ...(body ? body.split('\n') : []),
-      tags ? `**标签：**` : '',
-      ...(tags ? [tags] : []),
-      '',
-      `> 由 MediaOps 自动生成 ${now}`,
-    ];
-    return lines.filter(Boolean).join('\n');
   }
 }
 

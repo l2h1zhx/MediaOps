@@ -1,11 +1,11 @@
 /**
  * SVG → PNG（Chrome headless）
  *
- * 从 template-service.mjs 抽出来的共享工具。两套卡片实现都要用它，
- * 放在 card/ 下避免「渲染」和「转图」再分裂成两份。
+ * 卡片渲染与转图都在 services/card/ 下，避免「渲染」和「转图」分裂成两份。
+ * （template-service.mjs 2026-12-14 已删，单张卡需求由 card-set 统一承担。）
  *
  * 关键坑（踩过）：直接让 Chrome 打开 .svg 文件，它会把 SVG 当图片居中显示，
- * 视口大于图形时四周带出白底留白，像素对不齐。必须套一层 margin/padding:0
+ * 视口大于图形时四周带出白底留边，像素对不齐。必须套一层 margin/padding:0
  * 的 HTML 包装页，并把 --window-size 设成 SVG 自身的宽高。
  */
 

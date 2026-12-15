@@ -48,7 +48,7 @@
 
 | 路线 | 需要的 AI 能力 | 档位 | 当前实现 | 额度策略 |
 |---|---|---|---|---|
-| **A 纯文字卡** | 无，SVG/HTML 本地排版 | 0 | `npm run card` / `template-service.mjs` | 无限量，随便跑；质量靠版式库不靠模型 |
+| **A 纯文字卡** | 无，SVG/HTML 本地排版 | 0 | `npm run card`（= card-set） | 无限量，随便跑；质量靠版式库不靠模型 |
 | **B AI 底图+叠字** | 文生图（只要底图，不要字） | 1 | `npm run image -- --crop`（智谱 cogview-3-flash） | 供给充足，可批量重跑择优 |
 | **D 真实素材+叠字** | 无，图片 + 本地叠字 | 0 | `npm run card` / 本地排版 | 无限量；**默认不走模型重画**，见下 |
 | **C AI 直接带字** | 图生图保主体 + 中文写字 | 2 | `npm run edit`（ModelScope Qwen-Image-2.1，500 次/天） | 限量，必须逐次计入额度账 |

@@ -1,9 +1,9 @@
 /**
  * 数据回采与复盘服务（P6）
  *
- * 复用上游 publisher 的采集能力（hub.mjs metrics / review），本模块只做编排：
+ * 采集能力在 services/publisher/metrics.mjs（原生 CDP 底座，只读自己创作者后台），本模块只做编排：
  *   1. 从飞书 publish_records 找「已发布」的记录
- *   2. 调 hub metrics 采集各平台真实数据（浏览器读取，依赖专用 Chrome + 扩展）
+ *   2. 调 publisher.collectMetrics 采集各平台真实数据（浏览器读取，无头 Chrome）
  *   3. 把结果映射写入飞书 content_metrics（按 metric_id 幂等：publish_id + collected_at 日期）
  *   4. 从 content_metrics 生成复盘 reviews（走 AI gateway，可 mock）
  *
@@ -22,7 +22,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   list, get, create, update, upsertByKey,
@@ -32,7 +31,7 @@ import { platformCN, platformKey, periodCN, periodKey, first } from '../../adapt
 import { createGateway } from '../ai-gateway.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const HUB = path.join(ROOT, 'adapters', 'publisher', 'core', 'hub.mjs');
+const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
 
 const PUBLISHED = '已发布';
 const PERIOD_DAYS = { D1: 1, D3: 3, D7: 7, D30: 30 };
@@ -99,7 +98,7 @@ export class MetricsService {
       throw new Error(`发布记录未发布（${statusText}）：${rec.publish_id}`);
     }
 
-    // 飞书里 platform 已中文化，转回内部 key（hub metrics 用 key 找平台）
+    // 飞书里 platform 已中文化，转回内部 key（采集器用 key 找平台）
     const platform = platformKey(first(rec.platform));
     const postUrl = rec.post_url || '';
     const today = fmtDate(new Date());
@@ -117,8 +116,8 @@ export class MetricsService {
       source = '官方API';
       dataQuality = '估算';
     } else {
-      // 真实采集：复用上游 hub metrics（浏览器读取，依赖专用 Chrome）
-      numbers = await this._collectViaHub(rec, platform, postUrl);
+      // 真实采集：原生采集器（无头 Chrome 读创作者后台）
+      numbers = await this._collectViaBrowser(rec, platform, postUrl);
       source = '浏览器读取';
       dataQuality = numbers ? '完整' : '部分';
     }
@@ -180,13 +179,9 @@ export class MetricsService {
     let created = 0;
     let updated = 0;
 
-    // ⚠️ 无人值守回采（2026-12-14 定案）：数据回采改用**无头 Chrome**，不弹窗。
-    //
-    // 演进：最早 hub metrics 走有头 drv.ensure()，开机补跑时会弹出一堆创作者后台页
-    //（12-14 事故）→ 先加闸门「浏览器没开就跳过」→ 现在改为无头自动采：
+    // ⚠️ 无人值守回采：数据回采用**无头 Chrome**，不弹窗。
     //   · 采集前记下调试端口状态；
-    //   · 端口空闲 → hub 用 MEDIAOPS_HEADLESS=1 启动无头实例（复用同 profile 登录态，
-    //     12-14 实测读到真实笔记卡片），采完由本方法统一关掉；
+    //   · 端口空闲 → 本方法直接起无头实例（复用同 profile 登录态），采完统一关掉；
     //   · 端口被占（用户正在发布/浏览器开着）→ 不另起实例，直接复用，采完不关；
     //   · 电脑没开机 / worker 没跑 → 本机就没有采集进程，等下次开机调度再采（catchUp）。
     // mock / manual 两条路径不碰浏览器，完全不受影响。
@@ -198,8 +193,7 @@ export class MetricsService {
       // 端口当前是否已有浏览器。有 → 复用别人的（不关）；没有 → 我们启无头（要关）。
       const wasAlive = await cdp.alive();
       if (!wasAlive) {
-        // 先在进程级留下标记：_collectViaHub 起 hub 子进程时据此注入无头环境变量。
-        process.env.MEDIAOPS_HEADLESS = '1';
+        await cdp.ensureChrome({ headless: true });   // 复用同 profile 登录态，不弹窗
         ownedHeadless = true;
       }
     }
@@ -247,13 +241,23 @@ export class MetricsService {
       if (ownedHeadless && cdp) {
         try { await cdp.shutdownChrome(); } catch { /* 关不掉也不影响已写入的数据 */ }
       }
-      if (realRun) delete process.env.MEDIAOPS_HEADLESS;
     }
 
     return { collected: results, total_created: created, total_updated: updated, errors, link_sync: staleLinks };
   }
 
-  /** 读取启用的平台列表（config.json platforms.enabled，空=全部） */
+  /** 读取启用的平台列表（config.json 的 publish.platforms 去掉 publish.disabled；空=全部） */
+  _enabledPlatforms() {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'config.json'), 'utf8'));
+      const pub = cfg?.publish || {};
+      const disabled = (pub.disabled || []).map((x) => platformKey(x));
+      const all = (pub.platforms || []).map((x) => platformKey(x));
+      const on = all.filter((id) => !disabled.includes(id));
+      return on.length ? on : null;
+    } catch { return null; }
+  }
+
   /**
    * 链接回读前置（2026-12-14 修断链）：扫「发布时刻已过 30 分钟、post_url 还空」
    * 的日历任务，自动跑一次无头 syncLinks（collectLinks 抓管理页 → 写 post_url →
@@ -271,7 +275,11 @@ export class MetricsService {
       const calendar = await list('content_calendar', { all: true });
       const now = Date.now();
       const STALE_MS = 30 * 60_000;   // 发布时刻过了半小时还没链接 = 人已经点过发布但回读没跑
-      const PENDING = ['待发布', '准备发布中', '等待人工发布'];
+      // 日历状态 2026-12-14 收敛为 4 个（待发布/已完成/放弃/失败），
+      // 「准备发布中/等待人工发布」从来没被写入过，从 PENDING 里一并删掉。
+      // 要回读链接的就是「过了发布时刻、状态还停在待发布」的 —— 已完成 说明
+      // 链接已经回读过了（syncLinks 成功会把 status 推到已完成），再查是重复。
+      const PENDING = ['待发布'];
       const stale = calendar.filter((c) => {
         const st = typeof c.status === 'string' ? c.status : (Array.isArray(c.status) ? c.status[0] : '');
         const at = c.scheduled_at ? Date.parse(c.scheduled_at) : 0;
@@ -298,13 +306,6 @@ export class MetricsService {
       console.log(`  ⚠️ 链接回读环节异常（不影响采集主流程）：${String(e.message).slice(0, 100)}`);
     }
     return out;
-  }
-
-  _enabledPlatforms() {
-    try {
-      const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'config.json'), 'utf8'));
-      return cfg?.platforms?.enabled || null;
-    } catch { return null; }
   }
 
   /** 人工补录便捷入口 */
@@ -393,57 +394,23 @@ export class MetricsService {
 
   // ---------- 内部 ----------
 
-  /** 复用上游 hub metrics 采集（依赖 Chrome，命令失败时返回 null） */
-  async _collectViaHub(rec, platform, postUrl) {
+  /** 原生采集一个平台的流量数据（只读创作者后台，无头 Chrome） */
+  async _collectViaBrowser(rec, platform, postUrl) {
     try {
-      // ⚠️ 这里要传的是**工程目录名**，不是 publish_id。
-      //    publish_id = `p_${task_id}`，而 local/publish/ 下的目录名是 `${task_id}`（不带 p_ 前缀）。
-      //    实测（2026-12-10）：传 p_pub_xxx 过去，hub 的 getEpisode 返回 undefined，
-      //    既不报错也不采集，最后被上层判成「采集无数据」，看着像页面抓不到指标 ——
-      //    实际是**根本没打开这个工程**。目录名从 publish_id 剥掉 p_ 前缀得到。
+      // 工程目录名从 publish_id 剥掉 p_ 前缀 —— local/publish/ 下的目录名是 `${task_id}`。
       const episodeId = String(rec.publish_id || '').replace(/^p_/, '');
-      execFileSync(process.execPath, [HUB, 'metrics', episodeId, '--only', platform], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 180_000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-
-      // ⚠️ 数据从 hub 的 SQLite 读，**不要正则解析 stdout**（2026-12-10 端到端实测）。
-      //    原来 `out.match(/\{[\s\S]*"views"[\s\S]*\}/)` 假设 hub 会打印一个 JSON 块，
-      //    但 hub metrics 实际打印的是**人类可读日报**：
-      //      【用 AI 从零开发手机 APP】全平台播放 4
-      //      小红书：播放 4｜赞 1｜评 0｜藏 0｜转 0
-      //    里面一个 `"views"` 都没有 → 正则恒不命中 → 恒返回 null →
-      //    明明数据已经落库了，上层却一直报「采集无数据」。
-      //    正确做法：hub 的 saveMetric() 已经把结构化数据写进 metrics 表，
-      //    直接按 (day, episode_id, platform) 读数，不解析日志文本。
-      const { metricsOn } = await import('../../adapters/publisher/core/db.mjs');
-      const today = fmtDate(new Date());
-      let rows = metricsOn(episodeId, today);
-      // 跨天兜底：hub 里存的 day 是它自己算的本地日期，若与本进程日期错开一天就取最近一条
-      if (!rows.length) {
-        const { prevMetric } = await import('../../adapters/publisher/core/db.mjs');
-        const prev = prevMetric(episodeId, platform, '9999-99-99');
-        if (prev) rows = [prev];
-      }
-      const row = rows.find((r) => r.platform === platform) || rows[0];
-      if (!row) return null;
-      if (row.views == null && row.likes == null && row.favorites == null) return null;
-
-      let extra = {};
-      try { extra = row.extra ? JSON.parse(row.extra) : {}; } catch { extra = {}; }
-
-      return {
-        views: row.views ?? null,
-        likes: row.likes ?? null,
-        comments: row.comments ?? null,
-        favorites: row.favorites ?? null,
-        shares: row.shares ?? null,
-        extra: Object.keys(extra).length ? extra : undefined,
-      };
+      let p = {};
+      try {
+        const file = path.join(PUBLISH_DIR, episodeId, 'publish.json');
+        if (fs.existsSync(file)) p = (JSON.parse(fs.readFileSync(file, 'utf8')).platforms || {})[platform] || {};
+      } catch { p = {}; }
+      const { collectMetrics } = await import('../publisher/index.mjs');
+      const m = await collectMetrics(platform, { url: postUrl, p }, { startChrome: false });
+      if (!m) return null;
+      if (m.views == null && m.likes == null && m.favorites == null) return null;
+      return m;
     } catch (e) {
-      throw new Error(`hub metrics 采集失败：${e.message.split('\n')[0]}`);
+      throw new Error(`浏览器采集失败：${e.message.split('\n')[0]}`);
     }
   }
 

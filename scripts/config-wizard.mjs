@@ -6,7 +6,7 @@
  *
  * 中文菜单交互，只改「真正生效」的配置：
  *   - 模型 KEY → config/models/*.provider.json
- *   - 平台开关 → adapters/publisher/config.json 的 disabled（发布中控每次现读）
+ *   - 平台开关 → config/config.json 的 publish.disabled（每次发布/采集现读）
  *   - Worker 重试/超时 → config/config.json 的 worker 段
  *   - 账号矩阵 → config/account-matrix.json（从模板创建）
  *  Job 的定时时间写在代码里，菜单 4 只展示不改（避免改了没用）。
@@ -19,7 +19,6 @@ import readline from 'node:readline';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_JSON = path.join(ROOT, 'config', 'config.json');
-const PUBLISHER_CONFIG = path.join(ROOT, 'adapters', 'publisher', 'config.json');
 const MODELS_DIR = path.join(ROOT, 'config', 'models');
 const MATRIX_EXAMPLE = path.join(ROOT, 'config', 'account-matrix.example.json');
 const MATRIX_JSON = path.join(ROOT, 'config', 'account-matrix.json');
@@ -37,9 +36,7 @@ function mask(k) { if (!k) return '(未设置)'; return k.length <= 8 ? '****' :
 
 // 平台英文 key → 中文名（与 labels.mjs 保持一致，展示用）
 const PLATFORM_CN = {
-  bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号',
-  wechat: '公众号', youtube: 'YouTube', x: 'X', instagram: 'Instagram',
-  threads: 'Threads', zsz: '知识站',
+  bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号', kuaishou: '快手',
 };
 
 // Job 真实 cron（来自 worker/jobs/*.mjs，展示用；要改由管理员改代码）
@@ -94,12 +91,13 @@ async function editProviderKey(kind, label) {
   if (name !== active) console.log(`   ⚠️ 当前生效的是 ${active}，要切换到它请管理员改 config.json 的 models.${kind === 'image' ? 'image_provider' : 'provider'}。`);
 }
 
-/** 改发布平台启用/停用（真实生效：publisher/config.json 的 disabled） */
+/** 改发布平台启用/停用（真实生效：config.json 的 publish.disabled） */
 async function editPlatforms() {
-  const cfg = readJson(PUBLISHER_CONFIG);
-  const disabled = cfg.disabled || [];
-  const ids = Object.keys(PLATFORM_CN);
-  console.log('\n当前发布平台（发布中控实时读取，改完立即生效）：');
+  const cfg = readJson(CONFIG_JSON);
+  const pub = cfg.publish || (cfg.publish = {});
+  const disabled = pub.disabled || (pub.disabled = []);
+  const ids = (pub.platforms || Object.keys(PLATFORM_CN)).filter((id) => PLATFORM_CN[id]);
+  console.log('\n当前发布平台（发布/采集每次实时读取，改完立即生效）：');
   ids.forEach((id, i) => {
     const on = !disabled.includes(id);
     console.log(`  ${String(i + 1).padStart(2)}. ${PLATFORM_CN[id]}（${id}）  [${on ? '✓ 启用' : '✗ 停用'}]`);
@@ -114,9 +112,9 @@ async function editPlatforms() {
     if (pos >= 0) { disabled.splice(pos, 1); changed.push(`${PLATFORM_CN[id]}:启用`); }
     else { disabled.push(id); changed.push(`${PLATFORM_CN[id]}:停用`); }
   }
-  cfg.disabled = [...new Set(disabled)];
-  writeJson(PUBLISHER_CONFIG, cfg);
-  console.log(`✅ 已更新：${changed.join('，')}（发布中控下次读取即生效）`);
+  pub.disabled = [...new Set(disabled)];
+  writeJson(CONFIG_JSON, cfg);
+  console.log(`✅ 已更新：${changed.join('，')}（下次发布/采集即生效）`);
 }
 
 /** 查看定时任务时间表（cron 在代码里，不可改） */
@@ -207,7 +205,6 @@ async function switchImageProvider() {
 /** 查看全部配置（只展示真实生效的） */
 function showAll() {
   const cfg = readJson(CONFIG_JSON);
-  const pub = readJson(PUBLISHER_CONFIG);
   console.log('\n========== 当前全部配置 ==========');
   console.log('【飞书】');
   console.log(`  多维表格 Token: ${cfg.feishu?.base_app_token || '(未设)'}`);
@@ -217,8 +214,9 @@ function showAll() {
   console.log(`  文本: ${cfg.models?.provider || '(未设)'}`);
   console.log(`  生图: ${cfg.models?.image_provider || '(未设)'}`);
   console.log('\n【发布】');
-  const disabled = pub.disabled || [];
-  const enabled = Object.keys(PLATFORM_CN).filter((id) => !disabled.includes(id)).map((id) => PLATFORM_CN[id]);
+  const disabled = cfg.publish?.disabled || [];
+  const allIds = (cfg.publish?.platforms || Object.keys(PLATFORM_CN)).filter((id) => PLATFORM_CN[id]);
+  const enabled = allIds.filter((id) => !disabled.includes(id)).map((id) => PLATFORM_CN[id]);
   console.log(`  启用平台: ${enabled.join('、') || '(无)'}`);
   console.log(`  停用平台: ${disabled.map((id) => PLATFORM_CN[id] || id).join('、') || '(无)'}`);
   console.log('  发布方式: 始终人工确认后发布（安全设计，无自动发布开关）');

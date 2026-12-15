@@ -61,8 +61,8 @@ node scripts/publish.mjs --due --dry-run            # 所有到期任务预演
 node scripts/publish.mjs <task_id>                  # 真实发布（人工确认后）
 ```
 
-- 发布编排复用 `adapters/publisher/core/hub.mjs`（make-publish 生成 publish.json → hub run）。
-- 无 Chrome 扩展时自动 fallback 手写同格式 publish.json，工程目录在 `local/publish/`。
+- 发布编排走 `services/publisher`（原生 CDP 底座；`publish.json` 由 publish-service 直接生成，校验规格同一份 `core/project.mjs`）。
+- 不依赖任何浏览器扩展；工程目录在 `local/publish/<task_id>/`。
 - worker 的 `publish-check` job 每小时只做 dry-run 准备，绝不自动发布。
 
 ## 四、数据回采与复盘（P6）
@@ -78,7 +78,7 @@ node scripts/metrics.mjs --review <publish_id> D7   # 生成 D7 复盘
 node scripts/metrics.mjs --ensure-reviews           # 给到期作品自动生成 D1/D3/D7/D30
 ```
 
-- 真实采集复用上游 `hub metrics`（创作者后台只读），结果写 `content_metrics`，按
+- 真实采集由 `services/publisher/metrics.mjs` 的原生采集器完成（无头 Chrome 只读创作者后台），结果写 `content_metrics`，按
   `metric_id = publish_id + 采集日期` 幂等。
 - 复盘走 AI Gateway（`review_analysis` 任务），可用 `MEDIAOPS_AI_MOCK=1` 不花额度验证。
 - 所有数据标注 `data_source`（官方API/浏览器读取/人工补录）与 `data_quality`，不伪造指标。

@@ -15,10 +15,9 @@
  *
  * 链路（一段断了，后面全空）：
  *   ① 飞书 publish_records    有没有记录，publish_status 是否 = 已发布
- *   ② 工程目录                local/publish/<task_id>/ 是否存在（注意：不是 p_<task_id>）
- *   ③ hub SQLite 登记         episodes + tasks WHERE state='published'
- *   ④ 采集器能读              content_metrics 有没有今天的快照
- *   ⑤ 字段口径自洽            SELECT 字段读回来是数组 / 值是否落在枚举内
+ *   ② 工程目录                local/publish/<task_id>/ 是否存在（注意：不是 p_<task_id>），publish.json 是否含该平台段
+ *   ③ 采集器能读              content_metrics 有没有今天的快照
+ *   ④ 字段口径自洽            SELECT 字段读回来是数组 / 值是否落在枚举内
  *
  * 用法：
  *   npm run chain:check
@@ -68,11 +67,22 @@ function url0(rec) {
   return String(rec.post_url || '').replace(/^\[([^\]]+)\]\([^)]*\)$/, '$1').trim();
 }
 
+/** 飞书日期字段（可能是字符串 / 数组 / 毫秒时间戳）→ 本地 YYYY-MM-DD */
+function fmtDay(v) {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (x == null || x === '') return '';
+  if (typeof x === 'number') {
+    const d = new Date(x);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  return String(x).slice(0, 10);
+}
+
 async function main() {
   console.log(`\n${C.b('== 发布→回流 链路自检 ==')}  ${C.gray(today)}\n`);
 
   // ---------- ① 飞书 publish_records ----------
-  console.log(C.b('[1/5] 飞书 publish_records'));
+  console.log(C.b('[1/4] 飞书 publish_records'));
   let records = [];
   try {
     records = await list('publish_records', { limit: 200 });
@@ -91,10 +101,10 @@ async function main() {
     return finish();
   }
 
-  // ③ 的输入：hub 库
-  let hub = null;
-  try { hub = await import('../adapters/publisher/core/db.mjs'); }
-  catch (e) { bad(`加载 hub 库失败：${e.message}`); failed++; }
+  // ③ 的输入：飞书 content_metrics（采集器把每日快照写这里）
+  let metrics = [];
+  try { metrics = await list('content_metrics', { limit: 200 }); }
+  catch (e) { bad(`读不到 content_metrics：${e.message}`); failed++; }
 
   for (const rec of records) {
     const status = first(rec.publish_status);
@@ -144,32 +154,17 @@ async function main() {
       }
     }
 
-    // ③ hub SQLite 登记
-    if (hub) {
-      const ep = hub.getEpisode(episodeId);
-      if (!ep) bad(`hub 未登记 episode：${episodeId} → 采集器会直接返回空`);
-      else {
-        ok(`hub episode：${episodeId}`);
-        const t = hub.getTask(episodeId, platform);
-        if (!t) bad(`hub 未登记 task(${platform}) → collectMetrics 取不到任务`);
-        else if (t.state === 'published') ok(`hub task：${platform} = published`);
-        else bad(`hub task：${platform} = ${t.state}（采集器只认 published）`);
-      }
-    }
-
-    // ④ 今日指标
-    if (hub) {
-      const ms = hub.metricsOn(episodeId, today).filter((m) => m.platform === platform);
-      if (!ms.length) warn(`今日指标：无（还没采集，或采集没写回 hub）`);
-      else {
-        const m = ms[0];
-        ok(`今日指标：播放 ${m.views ?? '-'}｜赞 ${m.likes ?? '-'}｜评 ${m.comments ?? '-'}｜藏 ${m.favorites ?? '-'}`);
-      }
+    // ③ 今日指标（content_metrics 快照）
+    const ms = metrics.filter((m) => m.publish_id === rec.publish_id && fmtDay(m.collected_at) === today);
+    if (!ms.length) warn(`今日指标：无（还没采集，或采集没写回 content_metrics）`);
+    else {
+      const m = ms[0];
+      ok(`今日指标：播放 ${m.views ?? '-'}｜赞 ${m.likes ?? '-'}｜评 ${m.comments ?? '-'}｜藏 ${m.saves ?? '-'}`);
     }
   }
 
-  // ---------- ⑤ 字段口径 ----------
-  console.log('\n' + C.b('[5/5] 字段口径') + ' ' + C.gray('（SELECT 字段读回来是数组，直接和字符串比会恒不等）'));
+  // ---------- ④ 字段口径 ----------
+  console.log('\n' + C.b('[4/4] 字段口径') + ' ' + C.gray('（SELECT 字段读回来是数组，直接和字符串比会恒不等）'));
   const sample = records[0];
   const raw = sample.publish_status;
   if (Array.isArray(raw)) ok('publish_status 是数组 → 取值必须用 first()/one()，不要直接 === 字符串');

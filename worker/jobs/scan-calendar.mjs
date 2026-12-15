@@ -1,24 +1,25 @@
 /**
  * job: scan-calendar
  *
- * 每 2 分钟扫一遍发布日历（content_calendar，系统里唯一的待办中心），
- * 找出三类需要人关注的事：
+ * 每 15 分钟扫一遍发布日历（content_calendar，系统里唯一的待办中心），
+ * 找出两类需要人关注的事：
  *   1. 逾期未完成 —— due_at 已过，status 还没到终态
  *   2. 今日到期待办 —— scheduled_at 是今天，还没发布
- *   3. 等待人工发布 —— status = 等待人工发布（必须人来点发布按钮）
  *
- * P2 阶段只做「识别 + 报告」，不推进状态机。
- * 状态流转要等 P5 发布系统落地，这里提前把发现逻辑跑通、把数据摸清。
+ * 只做「识别 + 报告」，不推进状态机 —— 推进由 publish-service / topic-sync 负责。
+ *
+ * 2026-12-14：「等待人工发布」这一类被删掉了。
+ *   日历状态已收缩为 4 个（待发布/已完成/放弃/失败），没有这个中间态；
+ *   而且它从来没被任何代码写入过 —— NEEDS_HUMAN 集合恒为空，是死逻辑。
+ *   「表填好了等人点发布」记在 publish_records.publish_status，不在这里。
  */
 
 import { list, update, parseDatetime, fmtDateTime, encSelect } from '../../adapters/feishu/records.mjs';
 
 /** 终态：到了这些状态就不再算「待办」 */
-// 终态：不再提醒。「放弃」是 2026-12-14 新增的终态 —— 人不想发某条时
-// 在飞书日历里把状态改成「放弃」，scan-calendar 从此不再对它做逾期提醒。
+// 「放弃」是 2026-12-14 新增的终态 —— 人不想发某条时在飞书日历里改「放弃」，
+// scan-calendar 从此不再对它做逾期提醒，并反推选题也标已放弃。
 const TERMINAL = new Set(['已完成', '放弃']);
-/** 需要人立刻处理的中间态 */
-const NEEDS_HUMAN = new Set(['等待人工发布']);
 
 /**
  * 日历「放弃」→ 选题「已放弃」（反向同步）。
@@ -65,8 +66,8 @@ export default {
   name: 'scan-calendar',
   // 每 15 分钟，不再每 2 分钟。
   //
-  // 它只做一件事：读全表 → 把「逾期/今日待办/等待人工发布」打进日志。
-  // 不推进状态机（P2 的定位就是识别+报告），也不写飞书。
+  // 它只做一件事：读全表 → 把「逾期/今日待办」打进日志（外加把日历「放弃」反推选题）。
+  // 不推进发布状态机 —— 推进由 publish-service / topic-sync 负责。
   // 2 分钟一轮 = 一天 720 次全表读，而日志里人根本不会盯着看；
   // 真正推进发布的是 publish-check（每小时，按状态筛，不是全表）。
   // 15 分钟足够及时发现「今天的稿子还没发」，开销砍到 96 次/天。
@@ -83,7 +84,7 @@ export default {
 
     if (!rows.length) {
       log.info('发布日历为空，跳过');
-      return { total: 0, overdue: 0, today: 0, waiting: 0 };
+      return { total: 0, overdue: 0, today: 0 };
     }
 
     // 反向同步先做：日历里标了「放弃」的，把选题也标成已放弃（终止信号双向一致）
@@ -91,7 +92,6 @@ export default {
 
     const overdue = [];
     const todayTasks = [];
-    const waiting = [];
 
     for (const r of rows) {
       const status = pickSelect(r.status);
@@ -108,7 +108,6 @@ export default {
         scheduled: scheduled ? fmtDateTime(scheduled) : null,
       };
 
-      if (NEEDS_HUMAN.has(status)) waiting.push(item);
       if (due && due < today) overdue.push(item);
       if (scheduled && startOfDay(scheduled).getTime() === today.getTime()) todayTasks.push(item);
     }
@@ -117,17 +116,11 @@ export default {
       total: rows.length,
       overdue: overdue.length,
       today: todayTasks.length,
-      waiting: waiting.length,
       abandoned_propagated: abandoned,
     };
 
     if (overdue.length) {
       log.warn(`有 ${overdue.length} 个任务已逾期`, { items: overdue.slice(0, 5) });
-    }
-    if (waiting.length) {
-      log.warn(`有 ${waiting.length} 个任务等待人工发布（需要人去平台点发布）`, {
-        items: waiting.slice(0, 5),
-      });
     }
     if (todayTasks.length) {
       log.info(`今天待办 ${todayTasks.length} 个`, { items: todayTasks.slice(0, 5) });

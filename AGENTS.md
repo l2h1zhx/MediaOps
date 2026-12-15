@@ -1,7 +1,7 @@
 # AGENTS.md — AI 接手手册
 
 **任何 AI（Claude Code / Cursor / Codex / WorkBuddy / 其他）接手本项目，先读完这一页。**
-最后更新：2026-12-14。历史决策依据在 `docs/`，架构总览在 `README.md`。
+最后更新：2026-12-15。历史决策依据在 `docs/`，架构总览在 `README.md`。
 
 ## 项目一句话
 
@@ -23,7 +23,7 @@
 ## 常用命令
 
 ```bash
-npm test                # 离线测试 17 项，改完代码必须跑（几秒）
+npm test                # 离线测试 18 项，改完代码必须跑（几秒）
 npm test:live           # 浏览器组 7 项（需 Chrome 登录态 + CDP 9333）
 npm run once            # 全部 job 跑一遍再退出（改完 worker 代码先验证）
 npm run health          # 自检
@@ -34,6 +34,7 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 ## 架构速查（详见 README「数据流」）
 
 - **12 个 job** 在 `worker/jobs/index.mjs` 注册；调度器补跑窗口 2h
+- **发布底座只有一套**：`services/publisher`（原生 CDP，无插件通道、无 driver 分派）；采集器在 `services/publisher/metrics.mjs`，平台开关在 `config.publish.disabled`
 - **三层状态机**：topics.status（topic-sync）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（autoproduce 建任务即「待发布」；「放弃」是人改的终态）
 - **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
 - **每日上限**：`MEDIAOPS_DAILY_PUBLISH`（默认 3）节流建任务；排期槽 20:00/20:15/20:30…
@@ -53,13 +54,15 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 | docs/发布操作清单.md | 人工发布步骤 |
 | docs/research/ | 调研稿归档（对标结论在 content-rules-benchmark） |
 
-## 当前状态快照（2026-12-14）
+## 当前状态快照（2026-12-15）
 
 - 测试 18/18 离线 + 7 项浏览器组；worker 12 job 全绿；代码全部已提交
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
 
 ## 最近变更（倒序，每条一行）
+
+- **12-15 极简收尾 #85-#91**：发布准备加 MAX/PREPARE 上限与超期闸门；日志 14 天 TTL + launchd 日志 2MB 截断；日历状态 14→4 同步飞书；删死分支/死文件；card+template 合并进 card-set；**整体移除 adapters/publisher（24 文件 ~2900 行，含插件通道/make-publish/hub）**——publish.json 改由 publish-service 直接生成，采集器迁到 services/publisher/metrics.mjs，平台开关挪到 config.publish.disabled；修回 cdp.mjs 被误删的 DEFAULT_PROFILE（ensureChrome 之前一调用就 ReferenceError）
 
 - **12-14 空间与清洗收敛**：删 `local/tools/remove-ai-watermarks`（1.1GB 死重）+ `watermarks-remover`（3.7MB，改用自带 `strip-meta.mjs`，输出与 Python 版逐字节一致）；项目 1.1GB→48MB
 - **12-14 发布取图修复**：`_resolveCover` 原遇到飞书页面链接直接拒绝 → 改为提取 `/file/<token>` 走 lark-cli 下载。**发布不再依赖本地图片**（实测取到 784638 字节真图）

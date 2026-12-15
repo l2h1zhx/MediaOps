@@ -2,7 +2,7 @@
  * 调度器补跑窗口回归（2026-12-14 开机弹 Chrome 事故后新加）
  *
  * 钉住的事故：launchd 开机启动 worker → scheduler catchUp 把停机期间错过的 11 个
- * job 全部补跑 → metrics-check 调 hub metrics → ensureChrome() → 开机弹出专用 Chrome
+ * job 全部补跑 → metrics-check 调采集器 → ensureChrome() → 开机弹出专用 Chrome
  * 和一堆创作者后台页。实测日志里补跑晚 3693 分钟（≈2.5 天）。
  *
  * 根因不是「补跑机制本身错」，而是窗口 7 天太宽：正常关机过夜/周末也触发补跑。

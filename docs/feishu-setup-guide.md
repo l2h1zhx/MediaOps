@@ -284,23 +284,17 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 | `error_message` | 文本 | 错误信息 |
 | `idempotency_key` | 文本 | 幂等键（防重复） |
 
-### status 单选选项（13 个，按顺序）
+### status 单选选项（4 个）
 
 ```
-待选题
-待写文案
-待制作图片
-待审核
-待修改
-已审核
 待发布
-准备发布中
-等待人工发布
-已发布
-待复盘
 已完成
+放弃
 失败
 ```
+
+> 2026-12-14 从 14 个收敛到 4 个，依据是实测：代码只写 `待发布`/`已完成`，
+> 人只点 `放弃`，其余 11 个从来没进过库。删掉的理由见 `docs/feishu-schema.md` 表 7 的状态表。
 
 > 这个字段的选项顺序有意义：Worker 的状态机按顺序推进，选项不能少、不能改名。
 
@@ -645,7 +639,7 @@ lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> 
 - [ ] `config/config.json` 里 `base_app_token` 和 10 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
 - [ ] 跑了 `node scripts/verify-feishu.mjs`，**10 张表结构完整、视图 20/20、仪表盘 4/4**
 - [ ] 打开 Base 能看到 4 屏仪表盘
-- [ ] `content_calendar` 的 `status` 有 13 个选项且顺序正确
+- [ ] `content_calendar` 的 `status` 有 4 个选项且顺序正确（待发布 / 已完成 / 放弃 / 失败）
 - [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权
 
 全部打勾后，P1 阶段完成，可以进入 P2（Worker 开发）。

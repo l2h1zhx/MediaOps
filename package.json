@@ -33,7 +33,7 @@
     "topic": "node --no-warnings scripts/topic.mjs",
     "review": "node --no-warnings scripts/topic-review.mjs",
     "review:write": "node --no-warnings scripts/topic-review.mjs --write",
-    "card": "node --no-warnings scripts/card.mjs",
+    "card": "node --no-warnings scripts/card-set.mjs",
     "card:set": "node --no-warnings scripts/card-set.mjs",
     "dashboard": "node --no-warnings scripts/dashboard.mjs",
     "dashboard:feishu": "node --no-warnings scripts/dashboard.mjs --feishu",

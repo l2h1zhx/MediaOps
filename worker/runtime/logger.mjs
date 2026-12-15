@@ -23,6 +23,34 @@ export function initLogger({ level = 'info', dir } = {}) {
   return logger;
 }
 
+/** 日志保留天数。data-retention 的 ⑥ 用同一个口径，改这里就够 */
+export const LOG_KEEP_DAYS = 14;
+
+/**
+ * 清掉超过 LOG_KEEP_DAYS 天的 worker-*.log。
+ *
+ * 为什么在切日时做而不是专门挂个 job：切日是天然的「一天一次」触发点，
+ * 且此刻不在写日志（刚换新文件），删旧文件不会撞上写入句柄。
+ * 单个删不掉就跳过 —— 日志清理失败不该影响主流程。
+ *
+ * @returns {number} 删掉的文件数
+ */
+function pruneOldLogs() {
+  let removed = 0;
+  try {
+    const cutoff = Date.now() - LOG_KEEP_DAYS * 86400e3;
+    for (const n of fs.readdirSync(logDir)) {
+      // 只认自己的日志文件；launchd.*.log 由 launchd 持有句柄，绝不能删
+      if (!/^worker-\d{4}-\d{2}-\d{2}\.log$/.test(n)) continue;
+      const f = path.join(logDir, n);
+      try {
+        if (fs.statSync(f).mtimeMs < cutoff) { fs.unlinkSync(f); removed += 1; }
+      } catch { /* 单个失败不影响其余 */ }
+    }
+  } catch { /* 目录读不到就放弃，下一天再试 */ }
+  return removed;
+}
+
 function dailyStream() {
   const today = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -30,6 +58,8 @@ function dailyStream() {
   if (stream && streamDate === name) return stream;
   try {
     stream?.end();
+    // 切日 = 上一次的流已经关掉，此时清旧日志最安全
+    pruneOldLogs();
     stream = fs.createWriteStream(path.join(logDir, name), { flags: 'a' });
     streamDate = name;
   } catch {

@@ -1,7 +1,7 @@
 // 验证 publish-service 已接到 native 底座：
 //   1. 从 native 覆盖范围反查（不碰飞书、不碰 Chrome）
 //   2. _downloadImages 抽出来后两处都能用
-//   3. publishTask 的分派逻辑：native 平台不进 hub，海外平台才进
+//   3. publishTask 的分派逻辑：所有平台走原生底座，无插件通道
 import fs from 'node:fs';
 import path from 'node:path';
 import { NATIVE_IDS } from '../../services/publisher/platforms/index.mjs';
@@ -15,7 +15,7 @@ const src = fs.readFileSync('services/publish-service/index.mjs', 'utf8');
 const checks = [
   ['publishTask 引 native 入口', /import\('\.\.\/publisher\/index\.mjs'\)/.test(src)],
   ['publishTask 按 NATIVE_IDS 分派', /NATIVE_IDS\.includes\(p\)/.test(src)],
-  ['剩余平台才走 HUB', /pluginIds\.length[\s\S]{0,300}HUB, 'run'/.test(src)],
+  ['无插件通道残留（无 HUB / adapters/publisher）', !/HUB|pluginIds|adapters\/publisher/.test(src)],
   // 断言要跟实现同宽：图文通道现在必须**带 data 覆盖**（不写回 publish.json），
   // 早先只匹配 `{ platforms: ['xhs'] }`，加了 data 参数后这条就假失败了。
   ['图文通道走 native', /publishProject\(dir, \{ platforms: \['xhs'\], data: pj2 \}\)/.test(src)],
