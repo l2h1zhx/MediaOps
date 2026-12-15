@@ -7,7 +7,7 @@
  *   3. 报告哪些任务待人工发布（人工用 scripts/publish.mjs <task_id> 真实发布）
  *
  * 安全设计：绝不自动点发布。真实发布必须人工用 CLI 触发（scripts/publish.mjs <task_id>），
- * 因为要过账号确认 + 发布助手扩展环境。
+ * 走 services/publisher 原生底座填表，人在浏览器里核对后点发布。
  */
 
 import { createPublishService } from '../../services/publish-service/index.mjs';

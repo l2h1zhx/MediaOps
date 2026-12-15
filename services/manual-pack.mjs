@@ -1,7 +1,7 @@
 /**
  * 手动发布包生成器
  *
- * 插件只支持视频，图文只能人工发。这个模块把一条内容整理成「照着抄就能发」的成品：
+ * 自动通道失败（或临时不想开浏览器）时的兜底：把一条内容整理成「照着抄就能发」的成品：
  * 标题、正文（含话题）、配图绝对路径清单、发布设置，落到 local/manual/<content_id>.md。
  *
  * 用法（CLI 见 scripts/manual-pack.mjs）：
@@ -148,12 +148,8 @@ export async function buildManualPack(contentId, opts = {}) {
   lines.push('');
   lines.push('---', '');
   lines.push('## 为什么是手动', '');
-  lines.push('发布助手插件 0.7.1 的两个适配器都只实现了**视频**上传：');
-  lines.push('');
-  lines.push('- `lib/platforms/xhs.js:41` — `setFiles(..., [ctx.video])`，无图文分支');
-  lines.push('- `lib/platforms/douyin.js:33` — `setFiles(..., [ctx.video])`，无图文分支');
-  lines.push('');
-  lines.push('图文只能「系统生产 → 人工复制」；视频两端都能全自动。');
+  lines.push('这是**兜底包**：正常发布走原生底座（xhs/douyin 都支持图文与视频），');
+  lines.push('只有自动通道出问题（或不想开浏览器）时才需要照着这个 Markdown 手动发一遍。');
 
   const md = lines.join('\n');
   fs.mkdirSync(MANUAL_DIR, { recursive: true });

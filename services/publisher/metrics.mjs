@@ -6,7 +6,7 @@
 //
 // 与上游 publisher 的差异：
 //   · 只用原生 CDP 底座（core/cdp.mjs），不再走 driver/插件桥
-//   · 只保留 national 平台（bilibili/xhs/douyin/channels）—— 海外平台与知识站已不在发布范围
+//   · 只保留国内平台（bilibili/xhs/douyin/channels）—— 海外平台与知识站已不在发布范围
 //   · 快手发布通道本来就是视频，平台没有创作者后台采集接口，不提供采集器
 import * as cdp from './core/cdp.mjs';
 

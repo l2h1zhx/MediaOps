@@ -65,7 +65,7 @@ export function check(dir, { platforms } = {}) {
   const unknown = [];
   for (const id of ids) {
     const sup = kindsOf(id);
-    if (!sup) unknown.push(`${id}（原生底座还没做，需要走插件）`);
+    if (!sup) unknown.push(`${id}（原生底座没有这个平台）`);
     else if (!sup.includes(kind)) unknown.push(`${id}（只支持 ${sup.join('/')}，这期是 ${kind}）`);
   }
   return { ok: errors.length === 0 && unknown.length === 0, errors, warnings, unknown, kind, platforms: ids };

@@ -5,7 +5,6 @@
     "base_app_token": "",
     "tables": {}
   },
-
   "models": {
     "//": "AI 模型配置。默认走 config/models/*.provider.json（见 config/models/ 下样例）。",
     "//provider": "如需指名生效的 provider（否则取最后修改的那个），在此填它的 name，如 openai-official 或 relay。复制样例为 my.provider.json 并填 KEY 后，填 my。",
@@ -27,7 +26,6 @@
       "size": "1024x1024"
     }
   },
-
   "task_models": {
     "trend_summary": "text",
     "topic_analysis": "text",
@@ -37,26 +35,19 @@
     "cover_image": "image",
     "inline_image": "image"
   },
-
   "worker": {
-    "concurrency": 1,
     "log_level": "info",
-    "retry_max": 3,
     "retry_delay_seconds": 60,
-    "poll_interval_seconds": 30,
     "lock_timeout_seconds": 600
   },
-
   "publish": {
-    "chrome_profile_dir": "~/publish-hub/chrome-profile",
-    "require_manual_confirm": true,
-    "platforms": ["xhs", "douyin", "bilibili", "channels", "kuaishou"],
+    "platforms": [
+      "xhs",
+      "douyin",
+      "bilibili",
+      "channels",
+      "kuaishou"
+    ],
     "disabled": []
-  },
-
-  "collectors": {
-    "default_timeout_seconds": 20,
-    "max_items_per_source": 100,
-    "sources_config": "config/trend-sources.json"
   }
 }

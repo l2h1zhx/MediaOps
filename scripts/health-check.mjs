@@ -160,10 +160,10 @@ async function main() {
         warn('这个锁是旧版代码写的（无心跳字段），僵尸锁识别还没生效，建议重启一次 Worker');
       }
     } else if (st.zombie) {
-      bad(`僵尸锁：PID ${st.pid} 的号仍被占用但心跳已停 → npm run watchdog 会自动接管`);
+      bad(`僵尸锁：PID ${st.pid} 的号仍被占用但心跳已停 → 重启 Worker：npm run daemon:install`);
       failed++;
     } else {
-      bad('Worker 没在运行 → 队列不会有人消费，采集/选题/发布全停。处置：npm run watchdog:install（装看门狗，停了自己拉起来）');
+      bad('Worker 没在运行 → 队列不会有人消费，采集/选题/发布全停。处置：npm run daemon:install（launchd 自启 + KeepAlive）');
       failed++;
     }
   } catch (e) {
