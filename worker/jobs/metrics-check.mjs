@@ -1,7 +1,7 @@
 /**
  * 数据回采 job（P6）
  *
- * 每天一次：把「已发布」记录的数据采集进 content_metrics，并给到期作品生成复盘。
+ * 每天 20:30 一次（发布结束后）：更新一帖一行的最新指标 + D1/D3/D7/D30 节点 + 运营日汇总（账号×平台×天）+ 最新复盘。
  * 采集由 metrics-service 自己起无头 Chrome（端口空闲时），采完关掉；失败写 warn，下一轮重试。
  */
 
@@ -12,7 +12,7 @@ import { updateTextBlock } from '../../services/dashboard-note.mjs';
 
 export default {
   name: 'metrics-check',
-  cron: '15 10 * * *',
+  cron: '30 20 * * *',
   priority: 20,
   maxAttempts: 1,
 
@@ -48,8 +48,12 @@ export default {
       const due = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now + 15 * 60000).length;
       const overdue = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now).length;
       const attention = pubs.filter((p) => p.need_attention === true).length;
-      const text = `数据截至 ${new Date().toLocaleString('zh-CN')}｜今日待发 ${due}｜逾期 ${overdue}｜需关注作品 ${attention}｜粉丝快照 ${collect.follower_sync?.synced ?? 0} 个账号`;
-      if (!updateTextBlock('运营盯盘', '状态条', text)) log.warn('盯盘状态条更新失败（不影响采集）');
+      const roll = await list('content_metrics', { all: true }).catch(() => []);
+      const accs = await list('accounts', { all: true }).catch(() => []);
+      const sum = (flag, col) => roll.filter((r) => r[flag] === true).reduce((n, r) => n + (Number(r[col]) || 0), 0);
+      const totalFans = accs.reduce((n, a) => n + (Number(a.followers) || 0), 0);
+      const text = `数据截至 ${new Date().toLocaleString('zh-CN')}｜今日待发 ${due}｜逾期 ${overdue}｜需关注作品 ${attention}｜当日新增播放 ${sum('is_today', 'new_views')}｜近7日 ${sum('is_7d', 'new_views')}｜近30日 ${sum('is_30d', 'new_views')}｜粉丝总数 ${totalFans}`;
+      if (!updateTextBlock('运营看板', '状态条', text)) log.warn('盯盘状态条更新失败（不影响采集）');
     } catch (e) {
       log.warn(`盯盘状态条更新异常：${e.message}`);
     }

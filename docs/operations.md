@@ -5,7 +5,7 @@
 
 ## 飞书中文化约定
 
-飞书表格**全中文**：10 张业务表名 + 1 个使用手册文档块、144 个字段名、所有字段值（平台=小红书、周期=第1天、
+飞书表格**全中文**：8 张业务表名 + 1 个使用手册文档块、136 个字段名、所有字段值（平台=小红书、周期=第1天、
 模型=NVIDIA NIM、提示词=第1版…）。
 
 **代码里继续用英文 key**（`r.publish_id`、`list('reviews')`）——两层映射自动转换，代码无需关心：
@@ -106,7 +106,6 @@ npm run topic -- --competitors             # 竞品规律+内容缺口
 npm run topic -- --check-dup               # 选题撞车检测（精确+语义）
 npm run card -- <content_id> --theme warm  # SVG 图文卡片（1080x1440）
 npm run daily-report                       # 生成运营日报（昨日成果+今日待办+选题建议）
-npm run daily-report:feishu                # 日报同步到飞书复盘库（幂等）
 ```
 
 （P8 增强清单已并入 README，原文档已删）

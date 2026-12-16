@@ -18,7 +18,7 @@ export const TABLE_CN = {
   contents: '内容资产库',
   content_calendar: '发布日历',
   publish_records: '发布记录',
-  content_metrics: '作品数据',
+  content_metrics: '运营日汇总',
   reviews: '复盘库',
 };
 
@@ -116,8 +116,13 @@ const EXACT = {
   // 英文列名（同 visual_preset：飞书字段名就是英文，必须中英同名映射）
   extra_metrics: 'extra_metrics',
   // 账号日快照
-  day: '快照日期', followers: '粉丝数', follower_gain: '当日净增',
-  following: '关注数', total_posts: '作品数', source: '数据来源',
+  day: '日期', followers: '粉丝数', follower_gain: '当日净增', followers_at: '粉丝统计日',
+  new_views: '新增播放', new_likes: '新增点赞', new_comments: '新增评论',
+  new_saves: '新增收藏', new_shares: '新增分享', new_interaction_value: '新增互动值',
+  is_today: '当日', is_7d: '近7日', is_30d: '近30日', data_quality: '数据质量',
+  d1_views: 'D1播放', d1_interaction_value: 'D1互动值', d3_views: 'D3播放',
+  d3_interaction_value: 'D3互动值', d7_views: 'D7播放', d7_interaction_value: 'D7互动值',
+  d30_views: 'D30播放', d30_interaction_value: 'D30互动值',
   // 复盘库
   review_id: '复盘编号', review_period: '复盘周期', performance_summary: '表现总评',
   views_comparison: '播放量对比', engagement_comparison: '互动率对比',

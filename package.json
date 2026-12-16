@@ -36,7 +36,6 @@
     "card": "node --no-warnings scripts/card-set.mjs",
     "card:set": "node --no-warnings scripts/card-set.mjs",
     "daily-report": "node --no-warnings scripts/daily-report.mjs",
-    "daily-report:feishu": "node --no-warnings scripts/daily-report.mjs --feishu",
     "image": "node --no-warnings scripts/image.mjs",
     "overlay": "node --no-warnings scripts/overlay.mjs",
     "edit": "node --no-warnings scripts/edit.mjs",

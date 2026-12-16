@@ -23,7 +23,7 @@
 | `npm run once` | 立刻把所有 job 跑一遍然后退出（改完代码先跑这个验证） |
 | `npm run dev` | 带 `--watch`，改代码自动重启 |
 | `npm run status` | 看锁状态、队列分布、正在执行、最近运行 |
-| `npm run health` | 手动自检：授权 / 配置 / 10 表连通性 / 队列 |
+| `npm run health` | 手动自检：授权 / 配置 / 8 表连通性 / 队列 |
 | `npm run dead` | 列出 dead 任务 |
 | `npm run retry <id>` | 把 dead 任务重新排队 |
 | `npm run daemon:install` | 装成 macOS LaunchAgent（开机自启 + 崩溃重启） |
@@ -115,7 +115,7 @@ export default {
 
 | job | 触发 | 做什么 |
 |-----|------|--------|
-| `health-check` | 每 5 分钟 | 授权、10 表可读性、队列堆积、dead 任务 |
+| `health-check` | 每小时 | 授权、8 表可读性、队列堆积、dead 任务 |
 | `scan-calendar` | 每 15 分钟 | 扫发布日历，找出逾期 / 今日待办（+ 把日历「放弃」反推选题） |
 
 `scan-calendar` 现在只做「识别 + 报告」，不推进状态机。状态流转要等 P5 发布系统落地。

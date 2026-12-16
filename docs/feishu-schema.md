@@ -1,14 +1,14 @@
 # MediaOps 飞书数据结构设计
 
-> **唯一真相源**：`adapters/feishu/schema.mjs`（本文档由它生成；字段不一致以代码为准）。> 机器可读：`docs/skills/feishu-bootstrap/schema.json`（`npm run feishu:export` 重导）。
+> **唯一真相源**：`adapters/feishu/schema.mjs`（本文档由它生成）。机器可读：`docs/skills/feishu-bootstrap/schema.json`（`npm run feishu:export`）。
 
-共 **10 张业务表 / 144 个字段（77 必需）/ 3 个自定义视图 / 2 屏仪表盘 17 组件**（另有每表默认「表格」视图）。
+共 **8 张业务表 / 136 个字段（66 必需）/ 3 个自定义视图 / 1 屏仪表盘 11 组件**。
 
 ## 统一约定
 
-- 一帖一行：`发布记录` 是作品主表（最新表现 + 标题/账号/平台/R/需关注），给人读、给仪表盘聚合。
-- 历史用快照：`作品数据` 每作品每天一行；`账号日快照` 每账号每天一行；每周由 data-retention 压缩（7 天内日快照 + D1/D3/D7/D30 + 最近行，8–90 天按周、91–365 天按月、>1 年归档到本地），无需人工清理。
-- 缺失数据留空，不伪造成 0；跨平台原始口径保留，互动值按平台权重计算。
+- 一帖一行：`发布记录` = 发布事务 + 当前最新指标 + D1/D3/D7/D30 节点 + 最新 AI 复盘结论/下一步动作。
+- 日汇总：`运营日汇总` = 账号×平台×天一行（当日新增），支撑每日/近7日/近30日 KPI 与趋势；日行保留 365 天，更早按月合并并归档本地。
+- 没有按作品日快照、账号日快照、独立复盘库表；缺失留空不伪造 0。
 
 ## 表 1：账号管理 `accounts`
 
@@ -18,6 +18,9 @@
 | `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需 |
 | `account_name` | 账号名称 | 文本 | ；必需 |
 | `status` | 状态 | 单选 | 选项：`启用`、`停用`；必需 |
+| `followers` | 粉丝数 | 数字 |  |
+| `follower_gain` | 当日净增 | 数字 |  |
+| `followers_at` | 粉丝统计日 | 日期 |  |
 | `content_pillars` | 内容支柱 | 多选 | ；多选 |
 | `target_audience` | 目标人群 | 文本 |  |
 | `brand_positioning` | 品牌定位 | 文本 | ；必需 |
@@ -148,99 +151,68 @@
 | `relative_score` | 相对表现R | 数字 |  |
 | `need_attention` | 需关注 | 复选框 |  |
 | `content_pillars` | 内容支柱 | 多选 | ；多选 |
+| `d1_views` | D1播放 | 数字 |  |
+| `d1_interaction_value` | D1互动值 | 数字 |  |
+| `d3_views` | D3播放 | 数字 |  |
+| `d3_interaction_value` | D3互动值 | 数字 |  |
+| `d7_views` | D7播放 | 数字 |  |
+| `d7_interaction_value` | D7互动值 | 数字 |  |
+| `d30_views` | D30播放 | 数字 |  |
+| `d30_interaction_value` | D30互动值 | 数字 |  |
+| `review_period` | 复盘周期 | 单选 | 选项：`D1`、`D3`、`D7`、`D30` |
+| `performance_summary` | 表现总评 | 文本 |  |
+| `next_actions` | 下一步行动 | 文本 |  |
+| `reviewed_at` | 复盘时间 | 日期 |  |
 
-## 表 8：作品数据 `content_metrics`
-
-| 字段 | 飞书列名 | 类型 | 说明 |
-|---|---|---|---|
-| `metric_id` | 数据编号 | 文本 | ；主键；必需 |
-| `publish_id` | 发布编号 | 文本 | ；必需 |
-| `account_id` | 账号编号 | 文本 |  |
-| `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需 |
-| `post_url` | 帖子链接 | 超链接 |  |
-| `views` | 播放量 | 数字 |  |
-| `likes` | 点赞数 | 数字 |  |
-| `comments` | 评论数 | 数字 |  |
-| `saves` | 收藏数 | 数字 |  |
-| `shares` | 分享数 | 数字 |  |
-| `engagement_rate` | 互动率 | 数字 |  |
-| `collected_at` | 采集时间 | 日期 | ；必需 |
-| `data_source` | 数据来源 | 单选 | 选项：`官方API`、`浏览器读取`、`人工补录` |
-| `data_quality` | 数据质量 | 单选 | 选项：`完整`、`部分`、`估算` |
-| `extra_metrics` | extra_metrics | 文本 |  |
-| `views_delta` | 播放增量 | 数字 |  |
-
-## 表 9：账号日快照 `account_metrics`
+## 表 8：运营日汇总 `content_metrics`
 
 | 字段 | 飞书列名 | 类型 | 说明 |
 |---|---|---|---|
 | `metric_id` | 数据编号 | 文本 | ；主键；必需 |
+| `day` | 日期 | 文本 | ；必需 |
 | `account_id` | 账号编号 | 文本 | ；必需 |
 | `platform` | 平台 | 单选 | 选项：`小红书`、`抖音`、`B站`、`视频号`、`公众号`、`YouTube`、`X`、`Instagram`、`Threads`、`知识站`；必需 |
-| `day` | 快照日期 | 文本 | ；必需 |
-| `followers` | 粉丝数 | 数字 | ；必需 |
+| `new_views` | 新增播放 | 数字 |  |
+| `new_likes` | 新增点赞 | 数字 |  |
+| `new_comments` | 新增评论 | 数字 |  |
+| `new_saves` | 新增收藏 | 数字 |  |
+| `new_shares` | 新增分享 | 数字 |  |
+| `new_interaction_value` | 新增互动值 | 数字 |  |
 | `follower_gain` | 当日净增 | 数字 |  |
-| `following` | 关注数 | 数字 |  |
-| `total_posts` | 作品数 | 数字 |  |
+| `followers` | 粉丝数 | 数字 |  |
+| `is_today` | 当日 | 复选框 |  |
+| `is_7d` | 近7日 | 复选框 |  |
+| `is_30d` | 近30日 | 复选框 |  |
+| `data_quality` | 数据质量 | 单选 | 选项：`完整`、`部分`、`月汇总` |
 | `collected_at` | 采集时间 | 日期 | ；必需 |
-| `source` | 数据来源 | 单选 | 选项：`浏览器读取`、`历史回填`；必需 |
-
-## 表 10：复盘库 `reviews`
-
-| 字段 | 飞书列名 | 类型 | 说明 |
-|---|---|---|---|
-| `review_id` | 复盘编号 | 文本 | ；主键；必需 |
-| `content_id` | 内容编号 | 文本 | ；必需 |
-| `publish_id` | 发布编号 | 文本 |  |
-| `review_period` | 复盘周期 | 单选 | 选项：`D1`、`D3`、`D7`、`D30`、`周报`、`日报`；必需 |
-| `performance_summary` | 表现总评 | 文本 |  |
-| `views_comparison` | 播放量对比 | 文本 |  |
-| `engagement_comparison` | 互动率对比 | 文本 |  |
-| `strengths` | 亮点 | 文本 |  |
-| `weaknesses` | 不足 | 文本 |  |
-| `topic_insights` | 选题洞察 | 文本 |  |
-| `style_insights` | 风格洞察 | 文本 |  |
-| `next_actions` | 下一步行动 | 文本 | ；必需 |
-| `reviewed_at` | 复盘时间 | 日期 | ；必需 |
 
 ## 视图
 
 | 表 | 视图 | 类型 |
 |---|---|---|
 | `content_calendar` | 发布日历 | calendar |
-| `publish_records` | 作品表现（人读） | grid |
+| `publish_records` | 作品复盘（人读） | grid |
 | `publish_records` | 需要关注 | grid |
 
 ## 仪表盘
 
-### 运营盯盘
+### 运营看板
 
 | 组件 | 类型 | 数据口径 |
 |---|---|---|
 | 状态条 | text | `{"text":"数据加载中…"}` |
-| 最近新增播放 | statistics | `{"table_name":"发布记录","series":[{"field_name":"播放增量","rollup":"SUM"}],"number_format":{"formatName":"digital","precision":0}}` |
-| 已发布作品 | statistics | `{"table_name":"发布记录","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"发布状态","operator":"is","value":"已发布"}]}}` |
-| 平均互动率 | statistics | `{"table_name":"发布记录","series":[{"field_name":"互动率","rollup":"AVERAGE"}],"number_format":{"formatName":"digital","precision":4}}` |
-| 需关注作品 | statistics | `{"table_name":"发布记录","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"需关注","operator":"is","value":true}]}}` |
-| 账号×平台播放 | bar | `{"table_name":"发布记录","series":[{"field_name":"播放量","rollup":"SUM"}],"group_by":[{"field_name":"账号编号","mode":"integrated"},{"field_name":"平台","mode":"integrated"}]}` |
-| 各平台新增播放 | column | `{"table_name":"发布记录","series":[{"field_name":"播放增量","rollup":"SUM"}],"group_by":[{"field_name":"平台","mode":"integrated","sort":{"type":"value","order":"desc"}}]}` |
-| 近期起量 Top5 | ranking | `{"table_name":"发布记录","series":[{"field_name":"播放增量","rollup":"MAX"}],"group_by":[{"field_name":"作品标题","mode":"integrated"}],"limit_size":5,"filter":{"conjunction":"and","conditions":[{"field_name":"发布状态","operator":"is","value":"已发布"}]}}` |
-
-### 复盘汇报
-
-| 组件 | 类型 | 数据口径 |
-|---|---|---|
-| 周叙事 | text | `{"text":"每周生成：数据复盘 + 核心发现 + 选题建议 P0/P1/P2 + 行动计划"}` |
-| 累计播放 | statistics | `{"table_name":"发布记录","series":[{"field_name":"播放量","rollup":"SUM"}],"number_format":{"formatName":"digital","precision":0}}` |
-| 平均互动率 | statistics | `{"table_name":"发布记录","series":[{"field_name":"互动率","rollup":"AVERAGE"}],"number_format":{"formatName":"digital","precision":4}}` |
-| 高表现作品数 | statistics | `{"table_name":"发布记录","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"相对表现R","operator":"isGreaterEqual","value":2}]}}` |
-| 粉丝总数 | statistics | `{"table_name":"账号日快照","series":[{"field_name":"粉丝数","rollup":"MAX"}],"number_format":{"formatName":"digital","precision":0}}` |
-| 播放增量趋势 | line | `{"table_name":"作品数据","series":[{"field_name":"播放增量","rollup":"SUM"}],"group_by":[{"field_name":"采集时间","mode":"integrated","sort":{"type":"group","order":"asc"}}]}` |
-| 各平台互动值 | column | `{"table_name":"发布记录","series":[{"field_name":"互动值","rollup":"SUM"}],"group_by":[{"field_name":"平台","mode":"integrated","sort":{"type":"value","order":"desc"}}]}` |
-| 高表现作品 Top5 | ranking | `{"table_name":"发布记录","series":[{"field_name":"相对表现R","rollup":"MAX"}],"group_by":[{"field_name":"作品标题","mode":"integrated"}],"limit_size":5}` |
-| 内容支柱平均互动值 | bar | `{"table_name":"发布记录","series":[{"field_name":"互动值","rollup":"AVERAGE"}],"group_by":[{"field_name":"内容支柱","mode":"enumerated","sort":{"type":"value","order":"desc"}}]}` |
+| 当日新增播放 | statistics | `{"table_name":"运营日汇总","series":[{"field_name":"新增播放","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"当日","operator":"is","value":true}]},"number_format":{"formatName":"digital","precision":0}}` |
+| 近7日新增播放 | statistics | `{"table_name":"运营日汇总","series":[{"field_name":"新增播放","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"近7日","operator":"is","value":true}]},"number_format":{"formatName":"digital","precision":0}}` |
+| 近30日新增播放 | statistics | `{"table_name":"运营日汇总","series":[{"field_name":"新增播放","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"近30日","operator":"is","value":true}]},"number_format":{"formatName":"digital","precision":0}}` |
+| 近7日新增互动值 | statistics | `{"table_name":"运营日汇总","series":[{"field_name":"新增互动值","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"近7日","operator":"is","value":true}]},"number_format":{"formatName":"digital","precision":0}}` |
+| 近30日新增互动值 | statistics | `{"table_name":"运营日汇总","series":[{"field_name":"新增互动值","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"近30日","operator":"is","value":true}]},"number_format":{"formatName":"digital","precision":0}}` |
+| 粉丝总数 | statistics | `{"table_name":"账号管理","series":[{"field_name":"粉丝数","rollup":"SUM"}],"number_format":{"formatName":"digital","precision":0}}` |
+| 每日新增播放趋势 | line | `{"table_name":"运营日汇总","series":[{"field_name":"新增播放","rollup":"SUM"}],"group_by":[{"field_name":"日期","mode":"integrated","sort":{"type":"group","order":"asc"}}]}` |
+| 每日粉丝净增 | line | `{"table_name":"运营日汇总","series":[{"field_name":"当日净增","rollup":"SUM"}],"group_by":[{"field_name":"日期","mode":"integrated","sort":{"type":"group","order":"asc"}}]}` |
+| 账号×平台近7日新增播放 | bar | `{"table_name":"运营日汇总","series":[{"field_name":"新增播放","rollup":"SUM"}],"filter":{"conjunction":"and","conditions":[{"field_name":"近7日","operator":"is","value":true}]},"group_by":[{"field_name":"账号编号","mode":"integrated"},{"field_name":"平台","mode":"integrated"}]}` |
+| 高表现作品 Top5 | ranking | `{"table_name":"发布记录","series":[{"field_name":"相对表现R","rollup":"MAX"}],"group_by":[{"field_name":"作品标题","mode":"integrated"}],"limit_size":5,"filter":{"conjunction":"and","conditions":[{"field_name":"发布状态","operator":"is","value":"已发布"}]}}` |
 
 ---
 
-**改结构流程**：改 `schema.mjs` → `npm run feishu:export` → `node scripts/setup-feishu.mjs` 补齐 → `node scripts/verify-feishu.mjs`（缺字段/多字段/多余视图/缺或多看板组件都失败）。
+**改结构流程**：改 `schema.mjs` → `npm run feishu:export` → `node scripts/setup-feishu.mjs` → `node scripts/verify-feishu.mjs`。
 

@@ -24,20 +24,6 @@ export default {
     log.info(`运营日报已生成：${r.path}`);
     log.info(`昨日：发布${s.yPub} 播放${s.yViews} 互动${s.yInter} | 新选题${s.newTopics} 新热点${s.newHot} 新复盘${s.newReviews}`);
     log.info(`待办：到期${r.data.todos.overdue} 待发布${r.data.todos.pendingPublish.length} | 选题建议${r.data.suggestions.length} 撞车提醒${r.data.dupAlerts.length}`);
-    // 把动态口径的复盘结论写进仪表盘文本块（飞书仪表盘日期筛选是静态的）
-    try {
-      const top = (r.data.suggestions || []).slice(0, 3).map((x, i) => `${i + 1}. ${x.title}`).join('\n') || '暂无待拍板选题';
-      const text = [
-        `# 数据复盘 · ${new Date().toLocaleDateString('zh-CN')}`,
-        `**昨日**：发布 ${s.yPub} 篇｜播放 ${s.yViews}｜互动 ${s.yInter}`,
-        `**今日待办**：到期 ${r.data.todos.overdue}｜待发布 ${r.data.todos.pendingPublish.length}`,
-        `**选题建议 P0/P1/P2**：\n${top}`,
-        `**行动计划**：对「待发布」逐条核对正文后人工点发布；对「需关注」作品读复盘 next_actions 决定复用/放弃。`,
-      ].join('\n');
-      if (!updateTextBlock('复盘汇报', '周叙事', text)) log.warn('复盘周叙事块更新失败（不影响日报）');
-    } catch (e) {
-      log.warn(`复盘周叙事块更新异常：${e.message}`);
-    }
     // 队列清理已移到 health-check（系统维护归系统自检，不挂在业务日报上）。
 
     return {

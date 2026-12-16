@@ -16,7 +16,7 @@
  * 链路（一段断了，后面全空）：
  *   ① 飞书 publish_records    有没有记录，publish_status 是否 = 已发布
  *   ② 工程目录                local/publish/<task_id>/ 是否存在（注意：不是 p_<task_id>），publish.json 是否含该平台段
- *   ③ 采集器能读              content_metrics 有没有今天的快照
+ *   ③ 采集器能读              运营日汇总有没有今天的行
  *   ④ 字段口径自洽            SELECT 字段读回来是数组 / 值是否落在枚举内
  *
  * 用法：
@@ -101,7 +101,7 @@ async function main() {
     return finish();
   }
 
-  // ③ 的输入：飞书 content_metrics（采集器把每日快照写这里）
+  // ③ 的输入：飞书 content_metrics（运营日汇总：账号×平台×天一行）
   let metrics = [];
   try { metrics = await list('content_metrics', { limit: 200 }); }
   catch (e) { bad(`读不到 content_metrics：${e.message}`); failed++; }
@@ -156,12 +156,12 @@ async function main() {
       }
     }
 
-    // ③ 今日指标（content_metrics 快照）
-    const ms = metrics.filter((m) => m.publish_id === rec.publish_id && fmtDay(m.collected_at) === today);
-    if (!ms.length) warn(`今日指标：无（还没采集，或采集没写回 content_metrics）`);
+    // ③ 今日指标（运营日汇总：账号×平台×天）
+    const ms = metrics.filter((m) => first(m.account_id) === first(rec.account_id) && first(m.platform) === first(rec.platform) && String(m.day || '') === today);
+    if (!ms.length) warn(`今日汇总：无（还没到 20:30 回采，或采集失败）`);
     else {
       const m = ms[0];
-      ok(`今日指标：播放 ${m.views ?? '-'}｜赞 ${m.likes ?? '-'}｜评 ${m.comments ?? '-'}｜藏 ${m.saves ?? '-'}`);
+      ok(`今日汇总：新增播放 ${m.new_views ?? '-'}｜新增互动值 ${m.new_interaction_value ?? '-'}｜粉丝 ${m.followers ?? '-'}`);
     }
   }
 
@@ -177,12 +177,9 @@ async function main() {
     const mrows = await list('content_metrics', { limit: 5 });
     if (!mrows.length) warn('content_metrics 还是空的');
     else {
-      const badRate = mrows.filter((m) => {
-        const v = Number(m.views);
-        return m.views != null && (!isFinite(v) || v < 0);
-      });
-      if (badRate.length) { bad(`有 ${badRate.length} 条指标 views 非法`); failed++; }
-      else ok(`content_metrics ${mrows.length} 条，views 均为合法非负数`);
+      const badRate = mrows.filter((m) => m.new_views != null && !isFinite(Number(m.new_views)));
+      if (badRate.length) { bad(`有 ${badRate.length} 条日汇总 new_views 非法`); failed++; }
+      else ok(`运营日汇总 ${mrows.length} 条，new_views 均为合法数字`);
     }
   } catch (e) { bad(`读 content_metrics 失败：${e.message}`); failed++; }
 

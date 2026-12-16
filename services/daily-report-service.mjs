@@ -42,22 +42,21 @@ export class DailyReportService {
     const today = fmtDate(now);
     const yesterday = fmtDate(new Date(now.getTime() - 24 * 3600_000));
 
-    const [calendar, contents, topics, trends, publish, metrics, reviews] = await Promise.all([
+    const [calendar, contents, topics, trends, publish, metrics] = await Promise.all([
       list('content_calendar', { all: true }),
       list('contents', { all: true }),
       list('topics', { all: true }),
       list('trends', { all: true }),
       list('publish_records', { all: true }),
       list('content_metrics', { all: true }),
-      list('reviews', { all: true }),
     ]);
 
     // 昨日成果
     const yPub = publish.filter((p) => day(p.published_at) === yesterday).length;
     const yPubToday = publish.filter((p) => day(p.published_at) === today).length;
-    const yMetric = metrics.filter((m) => day(m.collected_at) === yesterday);
-    const yViews = yMetric.reduce((s, m) => s + (Number(m.views) || 0), 0);
-    const yInter = yMetric.reduce((s, m) => s + ['likes', 'comments', 'saves', 'shares'].reduce((a, k) => a + (Number(m[k]) || 0), 0), 0);
+    const yMetric = metrics.filter((m) => String(m.day || '') === yesterday);
+    const yViews = yMetric.reduce((s, m) => s + (Number(m.new_views) || 0), 0);
+    const yInter = yMetric.reduce((s, m) => s + ['new_likes', 'new_comments', 'new_saves', 'new_shares'].reduce((a, k) => a + (Number(m[k]) || 0), 0), 0);
 
     // 今日待办
     const dueOverdue = calendar.filter((c) => {
@@ -139,7 +138,7 @@ export class DailyReportService {
         yPub, yPubToday, yViews, yInter,
         newTopics: topics.filter((t) => day(t.created_at) === yesterday).length,
         newHot: hotTrends.length,
-        newReviews: reviews.filter((r) => day(r.reviewed_at) === yesterday).length,
+        newReviews: publish.filter((r) => day(r.reviewed_at) === yesterday).length,
       },
       todos: {
         overdue: dueOverdue.length,
@@ -255,30 +254,9 @@ export class DailyReportService {
     return { path: p, data };
   }
 
-  /** 同步到飞书 reviews 表（review_period='日报'，幂等键 daily-YYYY-MM-DD），运营在飞书直接看 */
+  /** 复盘库表已删；日报摘要不再写独立表（结论写运营看板状态条/周叙事文本块） */
   async syncToFeishu(data) {
-    const existing = await list('reviews', {
-      filter: where(F.eq('review_period', encSelect('日报'))),
-      all: true,
-    });
-    const key = `daily-${data.today}`;
-    const hit = existing.find((r) => String(r.review_id || '').startsWith(key));
-    const md = this.render(data);
-    const fields = {
-      review_id: `${key}-${Date.now()}`,
-      content_id: `日报-${data.today}`,
-      publish_id: '',
-      review_period: encSelect('日报'),
-      performance_summary: md.slice(0, 2000),
-      reviewed_at: encDatetime(new Date()),
-    };
-    if (hit) {
-      // 幂等：已存在则更新摘要（不重复建记录）
-      await update('reviews', hit._record_id, { performance_summary: md.slice(0, 2000), reviewed_at: encDatetime(new Date()) });
-      return { key, action: 'updated', record_id: hit._record_id };
-    }
-    await create('reviews', fields);
-    return { key, action: 'created' };
+    return { key: `daily-${data.today}`, action: 'skipped', reason: 'reviews 表已取消，摘要见运营看板文本块/本地日报' };
   }
 }
 

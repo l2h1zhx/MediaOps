@@ -13,7 +13,7 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { ROOT } from '../../adapters/feishu/client.mjs';
-import { compactAll } from '../../services/metrics-retention.mjs';
+import { compactDailyRollups } from '../../services/metrics-retention.mjs';
 
 const SCRIPT = path.join(ROOT, 'scripts', 'data-retention.mjs');
 
@@ -48,9 +48,9 @@ export default {
     log.info(`保留策略预览：${preview.trim().split('\n').filter((l) => /^[②③]/.test(l)).join(' / ')}`);
     const out = await run(['--write'], log);
     log.info(`保留策略执行：${out.trim().split('\n').slice(-1)[0]}`);
-    // 快照压缩：日快照只留近 7 天 + D1/D3/D7/D30 + 每作品最近一行；更早的按周/月聚合，>1 年归档到本地
-    const compact = await compactAll();
-    log.info(`快照压缩：作品 ${compact.posts.processed} 行（聚合 ${compact.posts.compacted}）/ 账号 ${compact.accounts.processed} 行（聚合 ${compact.accounts.compacted}），已归档到 local/backup/metrics-archive/`);
+    // 运营日汇总压缩：日行保留最近 365 天；更早按账号×平台×月合并，原始日行归档到本地
+    const compact = await compactDailyRollups();
+    log.info(`日汇总压缩：处理 ${compact.processed} 行（合并 ${compact.compacted} 个月），已归档到 local/backup/metrics-archive/`);
     return { ok: true, preview: preview.slice(-400), result: out.slice(-400), compact };
   },
 };
