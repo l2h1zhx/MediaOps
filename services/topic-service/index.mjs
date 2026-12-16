@@ -245,7 +245,13 @@ export { sourceTierOf, scoreFloorFor, SOURCE_TIER, sourceMetaOf, REGION_LABEL,
 
 export class TopicService {
   constructor(opts = {}) {
-    this.ai = opts.gateway || createGateway();
+    this._gateway = opts.gateway || null;
+  }
+
+  /** 懒加载网关：构造实例时不读取模型配置（无 KEY 环境也能跑纯函数测试），首次用 AI 时才创建 */
+  get ai() {
+    if (!this._gateway) this._gateway = createGateway();
+    return this._gateway;
   }
 
   /**
