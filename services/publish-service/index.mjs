@@ -33,7 +33,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 // lark-cli 路径：飞书云盘图片下载要走 OAuth 身份，不能裸 fetch
 const LARK = process.env.LARK_CLI
-  || '/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli';
+  || path.join(process.env.HOME || '', '.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli');
 const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
 
 /** 日历里代表「待发布」的状态（content_calendar.status 可选值，需含此状态） */

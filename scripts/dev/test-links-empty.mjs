@@ -1,9 +1,11 @@
 // 验证空态不再误报：小红书 / 视频号 账号 0 作品时，应该得到
 // 「账号下还没有作品」，而不是「作品管理页没加载出来」。
+import fs from 'node:fs';
 import path from 'node:path';
 import { collectLinks } from '../../services/publisher/index.mjs';
 
 const DIR = path.resolve('local/publish/t_kuaishou_native_20261207');
+if (!fs.existsSync(DIR)) { console.log('跳过：缺少 local/publish 工程夹具（浏览器组需先有本地发布工程）'); process.exit(0); }
 
 // 先确认修复前的行为基线（按旧判据直接 waitFor），再看修复后的 collectLinks
 import { adapters } from '../../services/publisher/platforms/index.mjs';

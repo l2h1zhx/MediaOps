@@ -16,7 +16,7 @@ const dir = process.argv[2] || 'local/publish/t_kuaishou_native_20261207';
 const ids = process.argv.slice(3).length ? process.argv.slice(3) : ['xhs', 'douyin', 'bilibili', 'channels', 'kuaishou'];
 
 const abs = path.resolve(dir);
-if (!fs.existsSync(path.join(abs, 'publish.json'))) { console.error('没有 publish.json:', abs); process.exit(1); }
+if (!fs.existsSync(path.join(abs, 'publish.json'))) { console.log('跳过：没有 publish.json 工程夹具:', abs); process.exit(0); }
 
 const { data } = loadProject(abs);
 console.log('工程:', data.id, '| kind:', data.kind || '(按有无 images 推断)');

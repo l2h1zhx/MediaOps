@@ -19,7 +19,6 @@ export const TABLE_CN = {
   content_calendar: '发布日历',
   publish_records: '发布记录',
   content_metrics: '运营日汇总',
-  reviews: '复盘库',
 };
 
 /** 通用词根（优先精确匹配，再按下划线拆分逐词翻译） */

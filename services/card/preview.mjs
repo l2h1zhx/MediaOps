@@ -26,7 +26,7 @@ import { ROOT } from '../publish-service/index.mjs';
 import { loadConfig } from '../../adapters/feishu/records.mjs';
 
 const LARK = process.env.LARK_CLI
-  || '/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli';
+  || path.join(process.env.HOME || '', '.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli');
 
 function lark(args, { allowFail = false } = {}) {
   let out;

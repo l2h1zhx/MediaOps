@@ -44,6 +44,7 @@ const C = {
 const ok = (m) => console.log(`  ${C.g('✓')} ${m}`);
 const bad = (m) => console.log(`  ${C.r('✗')} ${m}`);
 const warn = (m) => console.log(`  ${C.y('!')} ${m}`);
+const info = (m) => console.log(`  ${m}`);
 
 const args = process.argv.slice(2);
 const onlyTask = (() => { const i = args.indexOf('--task'); return i >= 0 ? args[i + 1] : null; })();
@@ -85,18 +86,20 @@ async function main() {
   console.log(C.b('[1/4] 飞书 publish_records'));
   let records = [];
   try {
-    records = await list('publish_records', { limit: 200 });
+    records = await list('publish_records', { all: true });
   } catch (e) {
     bad(`读不到 publish_records：${e.message}`);
     failed++;
     return finish();
   }
-  if (!records.length) {
-    warn('一条发布记录都没有（还没发布过任何内容？）');
+  if (!records.length && !onlyTask) {
+    warn('当前没有发布记录（上线初始状态，或还没发布过内容）—— 跳过链路检查');
+    info('首次发布后重新运行 npm run chain:check 即可');
+    return finish();
   }
   if (onlyTask) records = records.filter((r) => r.task_id === onlyTask);
   if (!records.length) {
-    bad(`没有匹配的记录：${onlyTask || '(全部)'}`);
+    bad(`没有匹配的记录：${onlyTask}`);
     failed++;
     return finish();
   }

@@ -8,7 +8,7 @@
 飞书表格**全中文**：8 张业务表名 + 1 个使用手册文档块、136 个字段名、所有字段值（平台=小红书、周期=第1天、
 模型=NVIDIA NIM、提示词=第1版…）。
 
-**代码里继续用英文 key**（`r.publish_id`、`list('reviews')`）——两层映射自动转换，代码无需关心：
+**代码里继续用英文 key**（`r.publish_id`、`list('publish_records')`）——两层映射自动转换，代码无需关心：
 
 - `adapters/feishu/field-cn.mjs`：字段名/表名映射（表名 `发布记录` ↔ `publish_records`，
   字段 `发布编号` ↔ `publish_id`）。`records.mjs` 在读写边界自动转：
@@ -74,12 +74,11 @@ npm run metrics:mock                               # mock 采集，无 Chrome �
 node scripts/metrics.mjs --collect --dry-run       # 只打印写入内容
 node scripts/metrics.mjs --collect-id <publish_id>  # 采单条
 node scripts/metrics.mjs --manual <publish_id> --views 1000 --likes 50   # 人工补录
-node scripts/metrics.mjs --review <publish_id> D7   # 生成 D7 复盘
-node scripts/metrics.mjs --ensure-reviews           # 给到期作品自动生成 D1/D3/D7/D30
+node scripts/metrics.mjs --review <publish_id> D7   # 生成最新 D7 复盘（写回发布记录）
+node scripts/metrics.mjs --ensure-reviews           # 给到期作品更新最新复盘结论
 ```
 
-- 真实采集由 `services/publisher/metrics.mjs` 的原生采集器完成（无头 Chrome 只读创作者后台），结果写 `content_metrics`，按
-  `metric_id = publish_id + 采集日期` 幂等。
+- 真实采集由 `services/publisher/metrics.mjs` 的原生采集器完成（无头 Chrome 只读创作者后台）：最新指标 + D1/D3/D7/D30 节点 + 最新复盘直接写 `publish_records`；当日增量按账号×平台汇总写 `content_metrics`（`metric_id = d_账号_平台_日期`，幂等累加）。
 - 复盘走 AI Gateway（`review_analysis` 任务），可用 `MEDIAOPS_AI_MOCK=1` 不花额度验证。
 - 所有数据标注 `data_source`（官方API/浏览器读取/人工补录）与 `data_quality`，不伪造指标。
 

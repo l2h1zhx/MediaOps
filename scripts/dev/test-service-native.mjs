@@ -31,11 +31,15 @@ for (const [name, ok] of checks) {
   if (!ok) bad += 1;
 }
 
-// 实跑：校验一个真实工程，确认 native 入口能过
+// 实跑：校验一个真实工程（本地无夹具时跳过运行时部分，只保留静态断言）
 const DIR = path.resolve('local/publish/t_kuaishou_native_20261207');
-const c = pub.check(DIR, { platforms: ['kuaishou'] });
-console.log('\n=== check(快手工程) ===');
-console.log('ok:', c.ok, '| kind:', c.kind, '| errors:', c.errors, '| unknown:', c.unknown);
+if (fs.existsSync(DIR)) {
+  const c = pub.check(DIR, { platforms: ['kuaishou'] });
+  console.log('\n=== check(快手工程) ===');
+  console.log('ok:', c.ok, '| kind:', c.kind, '| errors:', c.errors, '| unknown:', c.unknown);
+} else {
+  console.log('\n跳过运行时 check：无 local/publish 工程夹具（静态断言仍生效）');
+}
 
 console.log('\n结论:', bad === 0 ? '断言全过' : `${bad} 条断言失败`);
 process.exit(bad === 0 ? 0 : 1);

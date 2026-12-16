@@ -30,7 +30,7 @@ const MAIN = path.join(ROOT, 'worker', 'runtime', 'main.mjs');
  * 选一个 launchd 一定找得到的 node。
  *
  * 不能用 process.execPath —— 在 WorkBuddy 沙箱里跑本脚本时，它是
- * /Users/lzh/.workbuddy/binaries/node/versions/<ver>/bin/node，这个路径
+ * ~/.workbuddy/binaries/node/versions/<ver>/bin/node，这个路径
  * 只在那个会话里有效。写进 plist 后，launchd 在你登录时去 exec 它，
  * 大概率报「No such file or directory」，于是「装了自启但一直没起来」。
  *

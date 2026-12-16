@@ -276,7 +276,7 @@ lark-cli base +table-create --base-token <token> --name accounts \
 
 ## 4. 建视图（1 个自定义）
 
-定义在 `schema.json` 的 `views`：发布日历（calendar）、发布记录「作品表现（人读）」「需要关注」两个 grid 视图（含筛选与关键列）。其余表使用建表自带的默认「表格」视图；多出的视图会被 verify 判失败。
+定义在 `schema.json` 的 `views`：发布日历（calendar）、发布记录「作品复盘（人读）」「需要关注」两个 grid 视图（含筛选与关键列）。其余表使用建表自带的默认「表格」视图；多出的视图会被 verify 判失败。
 
 ## 4b. 建仪表盘（1 屏 11 组件）
 
@@ -286,14 +286,14 @@ lark-cli base +table-create --base-token <token> --name accounts \
 
 ```bash
 lark-cli base +view-create --base-token <token> --table-id <tid> \
-  --json '{"name":"按平台看板","type":"kanban"}' --as user --format json
+  --json '{"name":"发布日历","type":"calendar"}' --as user --format json
 ```
 
 **路线 B**：调 `bitable_v1_appTableView_create`。
 
 **视图类型只有 5 种**：`grid` / `kanban` / `gallery` / `calendar` / `gantt`。
 
-**筛选条件设不了**（API 限制）。建出来是空筛选的骨架，筛选要用户在网页加。**这一点必须主动告诉用户**，别让人以为建错了。
+视图筛选与可见列用 `lark-cli base +view-set-filter` / `+view-set-visible-fields` 配套设置（`scripts/setup-feishu.mjs` 已自动处理）；漏设会让 verify 报缺列/缺筛选。
 
 ## 5. 写配置
 
@@ -304,12 +304,12 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
   "feishu": {
     "app_id": "",
     "app_secret": "",
-    "base_app_token": "BP2RbsIeEapzLFs6qT4c7xjvnnx",
+    "base_app_token": "bascnDemoBaseToken00000000",
     "tables": {
       "accounts": "tblXXX",
       "sources": "tblXXX", "trends": "tblXXX", "topics": "tblXXX",
       "contents": "tblXXX", "content_calendar": "tblXXX",
-      "publish_records": "tblXXX", "content_metrics": "tblXXX", "reviews": "tblXXX"
+      "publish_records": "tblXXX", "content_metrics": "tblXXX"
     }
   }
 }

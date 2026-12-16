@@ -41,7 +41,7 @@ lark-cli auth status
   "identities": {
     "user": {
       "available": true,
-      "userName": "李子豪",
+      "userName": "示例用户",
       "status": "ready",
       "refreshExpiresAt": "2026-12-03T11:47:57+08:00"
     }
@@ -59,7 +59,7 @@ lark-cli auth status
 ## 第二步：一条命令建完
 
 ```bash
-cd /Users/lzh/MediaOps
+cd ~/MediaOps
 node scripts/setup-feishu.mjs
 ```
 
@@ -77,19 +77,19 @@ node scripts/setup-feishu.mjs
 == MediaOps 飞书数据中心搭建 ==
 
 [1/7] 检查 lark-cli 与授权
-✓ lark-cli 就绪，用户身份：李子豪
+✓ lark-cli 就绪，用户身份：示例用户
   授权可刷新至 2026-12-03T11:47:57+08:00
 
 [2/7] 确定目标 Base
   没有可用 Base，正在创建「MediaOps 内容运营中心」…
-✓ Base 已创建：BP2RbsIeEapzLFs6qT4c7xjvnnx
-  地址：https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx
+✓ Base 已创建：bascnDemoBaseToken00000000
+  地址：https://my.feishu.cn/base/bascnDemoBaseToken00000000
   已清理占位表 init tblXXXXXX
 
 [3/7] 创建数据表与字段
-✓ 1/8 accounts（账号管理）21 个字段 tblMzcJEiU3ARaic
+✓ 1/8 accounts（账号管理）21 个字段 tblDemoAccounts
 ...
-✓ 8/8 content_metrics（运营日汇总）17 个字段 tblB6K4Oj76HvYhJ
+✓ 8/8 content_metrics（运营日汇总）17 个字段 tblDemoDailyRollup
 
 [4/7] 创建视图
 ✓ 视图：新建 3 个
@@ -120,7 +120,7 @@ node scripts/verify-feishu.mjs
 
 ```
 [1/5] 检查 lark-cli 授权
-✓ lark-cli 就绪：李子豪
+✓ lark-cli 就绪：示例用户
 [2/5] 检查 Base
 ✓ Base 可访问：「MediaOps 内容运营中心」
 [3/5] 读取数据表
@@ -160,13 +160,13 @@ node scripts/verify-feishu.mjs
 如果你已经有一个 Base（比如手动建了一半），不想新建：
 
 ```bash
-node scripts/setup-feishu.mjs --base BP2RbsIeEapzLFs6qT4c7xjvnnx
+node scripts/setup-feishu.mjs --base bascnDemoBaseToken00000000
 ```
 
 Base Token 从地址栏拿：
 
 ```
-https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx?table=tblXXXX
+https://my.feishu.cn/base/bascnDemoBaseToken00000000?table=tblXXXX
                             └────── 这一段 ──────┘
 ```
 

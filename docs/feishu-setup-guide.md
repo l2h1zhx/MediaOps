@@ -62,7 +62,7 @@ lark-cli auth status
   "identities": {
     "user": {
       "available": true,
-      "userName": "李子豪",
+      "userName": "示例用户",
       "status": "ready",
       "refreshExpiresAt": "2026-12-03T11:47:57+08:00"
     }
@@ -79,7 +79,7 @@ lark-cli auth status
 | `status` | `ready` 或 `needs_refresh` | `needs_refresh` 不用管，首次调用会自动刷新 |
 | `refreshExpiresAt` | 未来时间 | 已过期则必须重新登录 |
 
-> `lark-cli` 在连接器目录里：`/Users/lzh/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli`
+> `lark-cli` 在连接器目录里：`~/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli`
 > 如果终端里 `command not found`，用绝对路径，或把所在目录加进 `PATH`。
 
 ---
@@ -87,7 +87,7 @@ lark-cli auth status
 # 第二步：一条命令建完
 
 ```bash
-cd /Users/lzh/MediaOps
+cd ~/MediaOps
 node scripts/setup-feishu.mjs
 ```
 
@@ -171,17 +171,16 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
   "feishu": {
     "app_id": "",
     "app_secret": "",
-    "base_app_token": "BP2RbsIeEapzLFs6qT4c7xjvnnx",
+    "base_app_token": "bascnDemoBaseToken00000000",
     "tables": {
-      "accounts": "tblMzcJEiU3ARaic",
-      "sources": "tblBCoO1T2wMB1ZB",
-      "trends": "tbl04ypyXFNuLFe3",
-      "topics": "tblz54076YF89eXf",
-      "contents": "tblu8jAgejCkVksd",
-      "content_calendar": "tbldXgGSsfOTmT5I",
-      "publish_records": "tblhJODbW91E7rCU",
-      "content_metrics": "tblB6K4Oj76HvYhJ",
-      "reviews": "tblH8rvVpE5Ge4Ss"
+      "accounts": "tblDemoAccounts",
+      "sources": "tblDemoSources",
+      "trends": "tblDemoTrends",
+      "topics": "tblDemoTopics",
+      "contents": "tblDemoContents",
+      "content_calendar": "tblDemoCalendar",
+      "publish_records": "tblDemoPublishRecords",
+      "content_metrics": "tblDemoDailyRollup"
     }
   }
 }
@@ -194,7 +193,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 **怎么手动拿 Table ID**：在 Base 里点开任意一张表，看地址栏
 
 ```
-https://my.feishu.cn/base/BP2RbsIeEapzLFs6qT4c7xjvnnx?table=tblMzcJEiU3ARaic
+https://my.feishu.cn/base/bascnDemoBaseToken00000000?table=tblDemoAccounts
                                                         └─ Table ID ─┘
 ```
 

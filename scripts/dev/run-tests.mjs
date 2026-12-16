@@ -5,8 +5,8 @@
  * 改完规则要手敲一长串 for 循环——漏跑是迟早的事。
  *
  * 分两组：
- *   npm test          离线组（18 个）：零外部依赖，任何机器 5 秒跑完，CI/回归都用它
- *   npm test:live     浏览器组（7 个）：需要 Chrome 登录态 + CDP 9333，
+ *   npm test          离线组（16 个）：零外部依赖，任何机器几秒跑完，CI/回归都用它
+ *   npm test:live     浏览器组（9 个）：需要 Chrome 登录态 + CDP 9333 与 local/publish 工程夹具，
  *                     平台 DOM 探针，只在真发布环境跑
  *
  * 判定规则：任何一个测试失败 → 退出码 1。输出每个测试一行结果 + 失败摘要。
@@ -19,14 +19,14 @@ const DEV = path.dirname(fileURLToPath(import.meta.url));
 
 const OFFLINE = [
   'test-card-plan', 'test-copy-audit', 'test-cover-template', 'test-crop-top',
-  'test-links-empty', 'test-links', 'test-overlay', 'test-presets',
+  'test-overlay', 'test-presets',
   'test-scene', 'test-scheduler-catchup', 'test-service-native',
   'test-strip-meta', 'test-syncresult-keeps-link', 'test-title-angles',
   'test-topic-dup', 'test-topic-gate', 'test-topic-score', 'test-worker-lock',
 ];
 const LIVE = [
   'test-all-login', 'test-bilibili', 'test-channels', 'test-dy-links-live',
-  'test-kuaishou', 'test-links-write', 'test-xhs',
+  'test-kuaishou', 'test-links-empty', 'test-links', 'test-links-write', 'test-xhs',
 ];
 
 const group = process.argv.includes('--live') ? LIVE : OFFLINE;

@@ -1,7 +1,7 @@
 {
   "name": "mediaops",
   "version": "1.0.0",
-  "description": "自媒体内容运营系统 - 飞书为数据中心，Mac 为执行节点",
+  "description": "MediaOps：以飞书多维表格为工作台、Mac 本地 Worker 为引擎的自媒体内容自动化系统（热点→选题→生产→配图→人工发布→回采→复盘）",
   "type": "module",
   "private": true,
   "engines": {
@@ -46,5 +46,16 @@
     "test:live": "node --no-warnings scripts/dev/run-tests.mjs --live"
   },
   "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {},
+  "license": "MIT",
+  "author": "MediaOps contributors",
+  "keywords": [
+    "feishu",
+    "automation",
+    "content-operations",
+    "self-media",
+    "xhs",
+    "douyin",
+    "bilibili"
+  ]
 }
