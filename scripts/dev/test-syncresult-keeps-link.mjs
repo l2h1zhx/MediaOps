@@ -9,8 +9,22 @@
  * 用法：node scripts/dev/test-syncresult-keeps-link.mjs
  */
 
+import fs from 'node:fs';
 import { create, list, update, remove, getByKey, F, where } from '../../adapters/feishu/records.mjs';
 import { createPublishService } from '../../services/publish-service/index.mjs';
+
+// 集成用例：需要本机 config/config.json 里已配置的飞书 Base 授权
+if (!fs.existsSync('config/config.json')) {
+  console.log('跳过：未配置 config/config.json（集成测试需要已授权的飞书 Base）');
+  process.exit(0);
+}
+try {
+  const cfg = JSON.parse(fs.readFileSync('config/config.json', 'utf8'));
+  if (!cfg?.feishu?.base_app_token || !cfg?.feishu?.tables?.publish_records) {
+    console.log('跳过：config.json 未回填飞书 Base/table_id（先跑 npm run feishu:setup）');
+    process.exit(0);
+  }
+} catch { console.log('跳过：config.json 无法解析'); process.exit(0); }
 
 const PUB = 'p_t_synckeep';
 const TASK = 't_synckeep';
