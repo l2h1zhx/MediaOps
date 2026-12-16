@@ -29,6 +29,7 @@ import {
 } from '../../adapters/feishu/records.mjs';
 import { platformCN, platformKey, periodCN, periodKey, first } from '../../adapters/feishu/labels.mjs';
 import { createGateway } from '../ai-gateway.mjs';
+import { collectFollowers } from '../publisher/followers.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
@@ -124,6 +125,13 @@ export class MetricsService {
 
     if (!numbers) throw new Error(`采集无数据：${rec.publish_id}（${platform || '未知平台'}）`);
 
+    // 与上一次快照比较，得到「正在涨」的增量（首次快照留空）
+    const prevViews = (await this.metricsFor(rec.publish_id).catch(() => []))
+      .map((m) => ({ at: parseDatetime(m.collected_at) || new Date(0), v: Number(m.views) || 0 }))
+      .filter((x) => x.at.getTime() < Date.now() - 12 * 3600e3)
+      .sort((a, b) => b.at - a.at)[0]?.v;
+    const viewsDelta = numbers.views != null && prevViews != null ? Number(numbers.views) - prevViews : null;
+
     const engagement = this._engagementRate(numbers);
     const fields = {
       metric_id: metricId,
@@ -137,6 +145,7 @@ export class MetricsService {
       saves: encNumber(numbers.saves ?? numbers.favorites),
       shares: encNumber(numbers.shares),
       engagement_rate: encNumber(engagement),
+      views_delta: encNumber(viewsDelta),
       collected_at: encDatetime(new Date()),
       data_source: encSelect(source),
       data_quality: encSelect(dataQuality),
@@ -176,6 +185,9 @@ export class MetricsService {
     const errors = [];
     let created = 0;
     let updated = 0;
+    let followerSync = null;
+    let summarySync = null;
+    let staleLinks = null;
 
     // ⚠️ 无人值守回采：数据回采用**无头 Chrome**，不弹窗。
     //   · 采集前记下调试端口状态；
@@ -204,7 +216,7 @@ export class MetricsService {
     // 修法：发布时刻已过 30 分钟、post_url 还空的任务，自动无头回读一次；
     // 成功 → 状态推进「已发布」→ 本次 records 需要重查才含新回读的，重查一遍。
     // 失败不阻断 —— errors 里记录，下一轮（明天）再试。
-    const staleLinks = await this._syncStaleLinks(opts);
+    staleLinks = await this._syncStaleLinks(opts);
     if (staleLinks.relinked > 0) {
       // 回读成功 → 状态推进「已发布」→ 本次 records 重查一遍才含新回读的
       records = await this.findPublishedRecords();
@@ -241,6 +253,12 @@ export class MetricsService {
       }
     }
 
+      // 账号粉丝快照（复用同一个无头 Chrome 窗口）与一帖一行的作品表现派生字段
+      if (!opts.dryRun && !opts.mock && !opts.manual) {
+        followerSync = await this._collectFollowerSnapshots();
+        summarySync = await this._refreshPostSummaries();
+      }
+
     } finally {
       // 无头实例只在我们自己启动时要关；复用用户正在用的浏览器时绝不能关。
       if (ownedHeadless && cdp) {
@@ -248,7 +266,7 @@ export class MetricsService {
       }
     }
 
-    return { collected: results, total_created: created, total_updated: updated, errors, link_sync: staleLinks };
+    return { collected: results, total_created: created, total_updated: updated, errors, link_sync: staleLinks, follower_sync: followerSync, summary_sync: summarySync };
   }
 
   /** 读取启用的平台列表（config.json 的 publish.platforms 去掉 publish.disabled；空=全部） */
@@ -431,6 +449,99 @@ export class MetricsService {
       saves: 10 + rnd(150),
       shares: 2 + rnd(50),
     };
+  }
+
+  /** 账号粉丝日快照：每个启用账号一天一行，幂等 upsert */
+  async _collectFollowerSnapshots() {
+    const accounts = (await list('accounts', { all: true }).catch(() => [])).filter((a) => first(a.status) !== '停用');
+    const keys = [...new Set(accounts.map((a) => platformKey(first(a.platform))).filter(Boolean))];
+    const r = await collectFollowers(keys);
+    const today = fmtDate(new Date());
+    const now = encDatetime(new Date());
+    let synced = 0;
+    for (const a of accounts) {
+      const k = platformKey(first(a.platform));
+      const data = r.results[k];
+      if (!data) continue;
+      const fields = {
+        metric_id: `f_${a.account_id}_${today}`,
+        account_id: a.account_id || '',
+        platform: encSelect(platformCN(k)),
+        day: today,
+        followers: encNumber(data.total),
+        follower_gain: encNumber(data.follower_gain),
+        following: encNumber(data.following),
+        total_posts: encNumber(data.total_posts),
+        collected_at: now,
+        source: encSelect('浏览器读取'),
+      };
+      await upsertByKey('account_metrics', 'metric_id', fields);
+      if (a._record_id) await update('accounts', a._record_id, { followers: encNumber(data.total) });
+      synced++;
+    }
+    return { synced, errors: r.errors };
+  }
+
+  /** 跨平台互动值：留存平台原始口径，同时给一个可比较的加权数 */
+  _interactionValue(n, platform) {
+    const w = platform === 'douyin' ? { comments: 3, saves: 2, shares: 4 }
+      : platform === 'xhs' ? { comments: 2, saves: 2, shares: 1 }
+        : { comments: 1, saves: 1, shares: 1 };
+    const numOf = (v) => Number(v) || 0;
+    return Math.round(numOf(n.likes) + w.comments * numOf(n.comments) + w.saves * numOf(n.saves) + w.shares * numOf(n.shares));
+  }
+
+  /** 把最新快照派生到发布记录：一帖一行，给人读、给仪表盘聚合 */
+  async _refreshPostSummaries() {
+    const pubs = await list('publish_records', { all: true }).catch(() => []);
+    const contents = await list('contents', { all: true }).catch(() => []);
+    const accounts = await list('accounts', { all: true }).catch(() => []);
+    const titleBy = new Map(contents.map((c) => [c.content_id, c.platform_title || c.content_title || '']));
+    const pillarsBy = new Map(accounts.map((a) => [a.account_id, a.content_pillars || []]));
+    const latestBy = new Map();
+    const byAccount = new Map();
+    for (const pub of pubs) {
+      const ms = await this.metricsFor(pub.publish_id).catch(() => []);
+      if (!ms.length) continue;
+      ms.sort((a, b) => (parseDatetime(b.collected_at) || 0) - (parseDatetime(a.collected_at) || 0));
+      latestBy.set(pub.publish_id, ms[0]);
+      const aid = first(pub.account_id) || ms[0].account_id || '';
+      if (!byAccount.has(aid)) byAccount.set(aid, []);
+      byAccount.get(aid).push(Number(ms[0].views) || 0);
+    }
+    let updated = 0;
+    for (const pub of pubs) {
+      const m = latestBy.get(pub.publish_id);
+      if (!m) continue;
+      const aid = first(pub.account_id) || m.account_id || '';
+      const k = platformKey(first(pub.platform) || first(m.platform));
+      const nums = { views: Number(m.views) || 0, likes: Number(m.likes) || 0, comments: Number(m.comments) || 0, saves: Number(m.saves) || 0, shares: Number(m.shares) || 0 };
+      const peers = byAccount.get(aid) || [];
+      let median = null;
+      if (peers.length >= 5) {
+        const sorted = [...peers].sort((a, b) => a - b);
+        median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+      }
+      const r = median && median > 0 ? Number((nums.views / median).toFixed(2)) : null;
+      const ageDays = pub.published_at ? (Date.now() - (parseDatetime(pub.published_at) || Date.now())) / 86400000 : 0;
+      const fields = {
+        work_title: titleBy.get(pub.content_id) || '',
+        views: encNumber(nums.views),
+        likes: encNumber(nums.likes),
+        comments: encNumber(nums.comments),
+        saves: encNumber(nums.saves),
+        shares: encNumber(nums.shares),
+        engagement_rate: encNumber(m.engagement_rate),
+        interaction_value: encNumber(this._interactionValue(nums, k)),
+        views_delta: encNumber(m.views_delta),
+        relative_score: encNumber(r),
+        need_attention: Boolean((r != null && r < 0.5) || (ageDays > 7 && nums.views === 0)),
+        content_pillars: pillarsBy.get(aid) || [],
+      };
+      await update('publish_records', pub._record_id, fields);
+      updated++;
+    }
+    return { updated, posts: pubs.length };
   }
 
   _engagementRate(n) {

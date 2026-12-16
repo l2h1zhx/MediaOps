@@ -10,7 +10,7 @@
 > - 不是 WorkBuddy 的 agent（Claude Code / Cursor / Codex）→ 同上那份 SKILL.md，走官方 MCP 分支
 > - 想手动建 → 照 [`docs/skills/feishu-bootstrap/schema.json`](../skills/feishu-bootstrap/schema.json)
 >
-> 表结构三条路径一致：9 表 + 1 个发布日历视图（其余表用默认表格）+ 1 屏「运营总览」仪表盘（7 组件）。
+> 表结构三条路径一致：10 表 + 3 个自定义视图 + 2 屏运营看板（盯盘 8 + 复盘 9 组件）。
 
 ---
 
@@ -19,7 +19,7 @@
 | 谁做 | 做什么 | 耗时 |
 |------|--------|------|
 | 你 | 确认飞书连接器已授权（截图里那个「确认链接」） | 10 秒 |
-| **脚本** | **建 Base + 9 业务表 + 120 字段 + 1 自定义视图 + 1 屏仪表盘（7 组件）+ 回填配置** | **约 1 分钟** |
+| **脚本** | **建 Base + 10 业务表 + 144 字段 + 3 自定义视图 + 2 屏仪表盘 17 组件 + 回填配置** | **约 1 分钟** |
 
 ---
 
@@ -66,9 +66,9 @@ node scripts/setup-feishu.mjs
 就这一条。它会：
 
 1. 自动创建 Base「MediaOps 内容运营中心」（或者用你已有的，见下方 `--base`）
-2. 建 9 张业务表，120 个字段，单选/多选选项全部按规范设置
-3. 建 1 个自定义视图「发布日历」（其余表使用默认表格视图）
-4. 建 1 屏仪表盘「运营总览」（7 个组件）
+2. 建 10 张业务表，144 个字段，单选/多选选项全部按规范设置
+3. 建 3 个自定义视图（发布日历 / 作品表现人读 / 需要关注）
+4. 建 2 屏仪表盘「运营盯盘」「复盘汇报」（17 个组件）
 5. 把 `base_token` 和 9 个 `table_id` 回填到 `config/config.json`
 
 跑完会看到：
@@ -95,13 +95,13 @@ node scripts/setup-feishu.mjs
 ✓ 视图：新建 1 个
 
 [5/7] 创建仪表盘
-✓ 仪表盘：1 屏，组件新建 7 个
+✓ 仪表盘：2 屏，组件新建 17 个
 
 [6/7] 回填 config.json
 ✓ 已写入 base_token + 9 个 table_id
 
 [7/7] 完成
-✓ 新建表 9 张
+✓ 新建表 10 张
   配置已更新：config/config.json
 
 ✓ 飞书数据中心搭建完成
@@ -124,8 +124,8 @@ node scripts/verify-feishu.mjs
 [2/5] 检查 Base
 ✓ Base 可访问：「MediaOps 内容运营中心」
 [3/5] 读取数据表
-✓ 共 9 张数据表
-[4/5] 逐表校验（9 张表 / 120 字段）
+✓ 共 10 张数据表
+[4/5] 逐表校验（10 张表 / 144 字段）
 ✓ accounts（账号管理）：18 字段，结构完整
 ...
 [5/5] 检查视图与仪表盘
@@ -134,7 +134,7 @@ node scripts/verify-feishu.mjs
 ✓ 仪表盘 1/1（7 个组件）就绪
 
 == 结果 ==
-✓ 9 张表结构完整
+✓ 10 张表结构完整
 ✓ 飞书数据中心校验通过
   下一步：进入 P2 阶段（Worker 开发）
 ```
@@ -150,7 +150,7 @@ node scripts/verify-feishu.mjs
 | `node scripts/setup-feishu.mjs` | 全新搭建（自动建 Base） |
 | `node scripts/setup-feishu.mjs --base <token>` | 在指定的已有 Base 上补齐（不新建） |
 | `node scripts/setup-feishu.mjs --dry-run` | 预览会建什么，不写入任何数据 |
-| `node scripts/setup-feishu.mjs --schema` | 打印 9 张表 120 个字段的完整清单（不联网） |
+| `node scripts/setup-feishu.mjs --schema` | 打印 10 张表 144 个字段的完整清单（不联网） |
 | `node scripts/verify-feishu.mjs` | 五步校验，逐字段比对 |
 | `node scripts/verify-feishu.mjs --table content_calendar` | 只校验某一张表 |
 | `node scripts/verify-feishu.mjs --verbose` | 展开每个字段的比对明细 |
@@ -243,7 +243,7 @@ lark-cli base +record-get --base-token <token> --table-id <tid> --record-id <rid
 
 # 视图 / 仪表盘
 lark-cli base +view-create --base-token <token> --table-id <tid> --json '{"name":"发布日历","type":"calendar"}'
-lark-cli base +dashboard-create --base-token <token> --name "运营总览"
+lark-cli base +dashboard-create --base-token <token> --name "运营盯盘"
 lark-cli base +dashboard-block-create --base-token <token> --dashboard-id <did> \
   --name "待发布任务" --type statistics --data-config '{"table_name":"发布日历","count_all":true,"filter":{"conjunction":"and","conditions":[{"field_name":"状态","operator":"is","value":"待发布"}]}}'
 ```

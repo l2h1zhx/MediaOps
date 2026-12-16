@@ -5,7 +5,7 @@
 完成后你会得到：
 
 - 一个多维表格 Base「MediaOps 内容运营中心」
-- 9 张业务表、120 个字段、1 个自定义视图（发布日历；其余表用默认表格）、1 屏仪表盘「运营总览」（7 组件）
+- 10 张业务表、144 个字段、3 个自定义视图、2 屏仪表盘（运营盯盘 8 + 复盘汇报 9 组件）
 - 自动填好的 `config/config.json`
 
 ---
@@ -97,9 +97,9 @@ node scripts/setup-feishu.mjs
 |------|--------|
 | 1 | 检查 `lark-cli` 与授权状态 |
 | 2 | 确定目标 Base（没有就新建，有就复用） |
-| 3 | 建 9 张表 + 120 个字段（含单选/多选选项） |
-| 4 | 建 1 个自定义视图「发布日历」（其余表用默认表格） |
-| 5 | 建 1 屏仪表盘「运营总览」+ 7 个组件 |
+| 3 | 建 10 张表 + 144 个字段（含单选/多选选项） |
+| 4 | 建 3 个自定义视图（发布日历 / 作品表现人读 / 需要关注） |
+| 5 | 建 2 屏仪表盘（盯盘 8 + 复盘 9 组件） |
 | 6 | 回填 `base_token` 和 9 个 `table_id` 到 `config/config.json` |
 | 7 | 汇总结果 |
 
@@ -120,13 +120,13 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 > 字段明细见 [feishu-schema.md](feishu-schema.md)（唯一真相源 `adapters/feishu/schema.mjs`；机器可读版 `docs/skills/feishu-bootstrap/schema.json`）。
 > 这里只列与搭建有关的要点，不再重复整张字段表（避免 5 处拷贝互相漂移）。
 
-- 当前规模：**9 张业务表 / 120 个字段 / 1 个自定义视图「发布日历」/ 1 屏仪表盘「运营总览」7 组件**（其余 8 表用默认表格；2026-12-15：账号风格库并入账号管理表，账号表 18 字段）
+- 当前规模：**10 张业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件**；发布记录一帖一行含最新指标，作品数据/账号日快照是历史快照（每周自动压缩、>1 年归档本地）
 - 字段类型用 lark-cli 字符串类型：`text` / `number` / `select` / `datetime` / `checkbox` / `user` / `attachment`
 - 改字段流程：只改 `adapters/feishu/schema.mjs` → `npm run feishu:export` → `node scripts/setup-feishu.mjs` 补齐 → `node scripts/verify-feishu.mjs`（缺字段/多字段都会报）
 
 ---
 
-# 视图设计（1 个自定义视图，脚本自动建）
+# 视图设计（3 个自定义视图，脚本自动建）
 
 定义在 `adapters/feishu/schema.mjs` 的 `VIEWS`。脚本用 `lark-cli base +view-create` 创建并去重；每张表另带 1 个自动生成的默认「表格」视图（合计 10 个标签页）。
 
@@ -138,7 +138,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 
 ---
 
-# 仪表盘设计（1 屏 / 7 组件，脚本自动建）
+# 仪表盘设计（2 屏 / 17 组件，脚本自动建）
 
 定义在 `adapters/feishu/schema.mjs` 的 `DASHBOARDS`（`data_config` 用**飞书真实表名与中文列名**）。设计原则：只放驱动下一步动作或一眼看结果的数字，不做累计凑数。
 
@@ -152,7 +152,7 @@ node scripts/setup-feishu.mjs --schema             # 打印完整字段清单（
 | 各平台播放量 | 柱状图 | 作品数据，SUM 播放量，按 平台 分组（值降序） | x4 y2 4×4 |
 | 各平台点赞数 | 柱状图 | 作品数据，SUM 点赞数，按 平台 分组（值降序） | x8 y2 4×4 |
 
-> 2026-12-15：原 4 屏 13 卡（选题总数/任务总数/内容类型分布/复盘周期分布等累计与内部产物）已删，收敛为本屏；侧边栏根目录顶部展示「运营总览」。
+> 2026-12-16：看板按用途拆为「运营盯盘」（异常/增量/动作）和「复盘汇报」（趋势/对比/周叙事），两屏共 17 组件；状态条与周叙事由 job 写文本块，避免静态日期筛选。
 
 ---
 
@@ -211,7 +211,7 @@ node scripts/verify-feishu.mjs
 | 1 | `lark-cli auth status`，用户身份是否可用 |
 | 2 | Base 是否可访问，打印名称和 URL |
 | 3 | 列出 Base 里所有数据表 |
-| 4 | **逐字段比对** 120 个字段：缺必需、缺可选、类型错、选项漏、多余字段（都算失败） |
+| 4 | **逐字段比对** 144 个字段：缺必需、缺可选、类型错、选项漏、多余字段（都算失败） |
 | 5 | 视图：发布日历 1/1 就绪且无多余视图；仪表盘 1/1（7 组件）就绪且无多余屏/组件 |
 
 参数：
@@ -355,10 +355,10 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 # 完成检查清单
 
 - [ ] `lark-cli auth status` 返回 `ok: true` 且 `user.available: true`
-- [ ] 跑了 `node scripts/setup-feishu.mjs`，9 张表全部建成
+- [ ] 跑了 `node scripts/setup-feishu.mjs`，10 张表全部建成
 - [ ] `config/config.json` 里 `base_app_token` 和 9 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
-- [ ] 跑了 `node scripts/verify-feishu.mjs`，**9 张表结构完整、发布日历视图 1/1、无多余视图、运营总览仪表盘 1/1（7 组件）**
-- [ ] 打开 Base 顶部能看到「运营总览」仪表盘
+- [ ] 跑了 `node scripts/verify-feishu.mjs`，**10 张表结构完整、自定义视图 3/3、无多余视图、仪表盘 2/2（17 组件）**
+- [ ] 打开 Base 顶部能看到「运营盯盘」「复盘汇报」两屏
 - [ ] `content_calendar` 的 `status` 有 4 个选项且顺序正确（待发布 / 已完成 / 放弃 / 失败）
 - [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权
 

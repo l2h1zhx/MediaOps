@@ -417,6 +417,15 @@ async function main() {
       }
       createdViews++;
 
+      const vid0 = r?.data?.views?.[0]?.id || r?.views?.[0]?.id;
+      if (vd.filter && vid0) {
+        const fr = await lark(['base', '+view-set-filter', '--base-token', baseToken, '--table-id', tid, '--view-id', vid0, '--json', JSON.stringify(vd.filter)], { allowFail: true });
+        if (fr && fr.ok === false) warn(`视图「${vd.name}」筛选设置失败`);
+      }
+      if (vd.visible_fields && vid0) {
+        const vr = await lark(['base', '+view-set-visible-fields', '--base-token', baseToken, '--table-id', tid, '--view-id', vid0, '--json', JSON.stringify({ visible_fields: vd.visible_fields })], { allowFail: true });
+        if (vr && vr.ok === false) warn(`视图「${vd.name}」列设置失败`);
+      }
       // calendar / gantt 必须补 timebar，否则建出来是空时间轴。
       // 注意：+view-create 不支持直接带 timebar，必须建完再 set。
       if (vd.timebar) {

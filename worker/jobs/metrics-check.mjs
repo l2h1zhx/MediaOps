@@ -6,6 +6,9 @@
  */
 
 import { createMetricsService } from '../../services/metrics-service/index.mjs';
+import { list } from '../../adapters/feishu/records.mjs';
+import { first } from '../../adapters/feishu/labels.mjs';
+import { updateTextBlock } from '../../services/dashboard-note.mjs';
 
 export default {
   name: 'metrics-check',
@@ -24,12 +27,31 @@ export default {
     for (const err of collect.errors) {
       log.warn(`采集 ${err.publish_id} 失败：${err.error}`);
     }
+    if (collect.follower_sync) {
+      log.info(`粉丝快照：同步 ${collect.follower_sync.synced} 个账号 / 失败 ${collect.follower_sync.errors.length} 个`);
+      for (const e of collect.follower_sync.errors) log.warn(`粉丝采集 ${e.platform} 失败：${e.error}`);
+    }
+    if (collect.summary_sync) log.info(`作品表现派生：${collect.summary_sync.updated} 条`);
 
     const reviews = await ms.ensureDailyReviews();
     const failed = reviews.generated.filter((r) => r.error);
     log.info(`复盘生成 ${reviews.generated.length - failed.length}/${reviews.generated.length} 条`);
     for (const r of failed) {
       log.warn(`复盘 ${r.publish_id} ${r.period} 失败：${r.error}`);
+    }
+
+    // 盯盘状态条：把动态口径写进文本块（仪表盘日期筛选是静态的，做不了「今日」）
+    try {
+      const cal = await list('content_calendar', { all: true }).catch(() => []);
+      const pubs = await list('publish_records', { all: true }).catch(() => []);
+      const now = Date.now();
+      const due = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now + 15 * 60000).length;
+      const overdue = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now).length;
+      const attention = pubs.filter((p) => p.need_attention === true).length;
+      const text = `数据截至 ${new Date().toLocaleString('zh-CN')}｜今日待发 ${due}｜逾期 ${overdue}｜需关注作品 ${attention}｜粉丝快照 ${collect.follower_sync?.synced ?? 0} 个账号`;
+      if (!updateTextBlock('运营盯盘', '状态条', text)) log.warn('盯盘状态条更新失败（不影响采集）');
+    } catch (e) {
+      log.warn(`盯盘状态条更新异常：${e.message}`);
     }
 
     return {

@@ -2,12 +2,12 @@
   "$comment": "由 scripts/export-schema.mjs 从 adapters/feishu/schema.mjs 生成，请勿手改。改结构请改 .mjs 后重跑导出。",
   "version": 1,
   "stats": {
-    "tables": 9,
-    "fields": 120,
-    "required_fields": 70,
-    "views": 1,
-    "dashboards": 1,
-    "dashboard_blocks": 7
+    "tables": 10,
+    "fields": 144,
+    "required_fields": 77,
+    "views": 3,
+    "dashboards": 2,
+    "dashboard_blocks": 17
   },
   "type_hints": {
     "字段为什么有两套类型": "不同接入方式的字段类型定义不一样，按你用的工具取对应那套。",
@@ -86,6 +86,13 @@
             "启用",
             "停用"
           ]
+        },
+        {
+          "name": "followers",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
         },
         {
           "name": "content_pillars",
@@ -887,6 +894,92 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
+        },
+        {
+          "name": "work_title",
+          "type": "text",
+          "required": false,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "views",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "likes",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "comments",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "saves",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "shares",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "engagement_rate",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2,
+          "precision": 4
+        },
+        {
+          "name": "interaction_value",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "views_delta",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "relative_score",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2,
+          "precision": 2
+        },
+        {
+          "name": "need_attention",
+          "type": "checkbox",
+          "required": false,
+          "lark_cli": "checkbox",
+          "open_api": 7
+        },
+        {
+          "name": "content_pillars",
+          "type": "select:multi",
+          "required": false,
+          "lark_cli": "select",
+          "open_api": 4
         }
       ]
     },
@@ -1001,7 +1094,8 @@
           "options": [
             "官方API",
             "浏览器读取",
-            "人工补录"
+            "人工补录",
+            "历史压缩"
           ]
         },
         {
@@ -1022,6 +1116,106 @@
           "required": false,
           "lark_cli": "text",
           "open_api": 1
+        },
+        {
+          "name": "views_delta",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        }
+      ]
+    },
+    {
+      "key": "account_metrics",
+      "name_cn": "账号日快照",
+      "primary_field": "metric_id",
+      "fields": [
+        {
+          "name": "metric_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "account_id",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "platform",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "小红书",
+            "抖音",
+            "B站",
+            "视频号",
+            "公众号",
+            "YouTube",
+            "X",
+            "Instagram",
+            "Threads",
+            "知识站"
+          ]
+        },
+        {
+          "name": "day",
+          "type": "text",
+          "required": true,
+          "lark_cli": "text",
+          "open_api": 1
+        },
+        {
+          "name": "followers",
+          "type": "number",
+          "required": true,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "follower_gain",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "following",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "total_posts",
+          "type": "number",
+          "required": false,
+          "lark_cli": "number",
+          "open_api": 2
+        },
+        {
+          "name": "collected_at",
+          "type": "datetime",
+          "required": true,
+          "lark_cli": "datetime",
+          "open_api": 5
+        },
+        {
+          "name": "source",
+          "type": "select:single",
+          "required": true,
+          "lark_cli": "select",
+          "open_api": 3,
+          "options": [
+            "浏览器读取",
+            "历史回填"
+          ]
         }
       ]
     },
@@ -1149,18 +1343,35 @@
             "conditions": [
               [
                 "状态",
-                "isNot",
-                "已完成"
-              ],
+                "disjoint",
+                [
+                  "已完成",
+                  "放弃",
+                  "失败"
+                ]
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "table": "publish_records",
+      "views": [
+        {
+          "name": "作品表现（人读）",
+          "type": "grid"
+        },
+        {
+          "name": "需要关注",
+          "type": "grid",
+          "filter": {
+            "logic": "and",
+            "conditions": [
               [
-                "状态",
-                "isNot",
-                "放弃"
-              ],
-              [
-                "状态",
-                "isNot",
-                "失败"
+                "需关注",
+                "==",
+                true
               ]
             ]
           }
@@ -1170,29 +1381,41 @@
   ],
   "dashboards": [
     {
-      "name": "运营总览",
+      "name": "运营盯盘",
       "blocks": [
         {
-          "name": "待发布任务",
-          "type": "statistics",
+          "name": "状态条",
+          "type": "text",
           "position": {
             "x": 0,
             "y": 0,
+            "w": 12,
+            "h": 1
+          },
+          "config": {
+            "text": "数据加载中…"
+          }
+        },
+        {
+          "name": "最近新增播放",
+          "type": "statistics",
+          "position": {
+            "x": 0,
+            "y": 1,
             "w": 3,
             "h": 2
           },
           "config": {
-            "table_name": "发布日历",
-            "count_all": true,
-            "filter": {
-              "conjunction": "and",
-              "conditions": [
-                {
-                  "field_name": "状态",
-                  "operator": "is",
-                  "value": "待发布"
-                }
-              ]
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "播放增量",
+                "rollup": "SUM"
+              }
+            ],
+            "number_format": {
+              "formatName": "digital",
+              "precision": 0
             }
           }
         },
@@ -1201,7 +1424,7 @@
           "type": "statistics",
           "position": {
             "x": 3,
-            "y": 0,
+            "y": 1,
             "w": 3,
             "h": 2
           },
@@ -1221,89 +1444,95 @@
           }
         },
         {
-          "name": "累计播放量",
+          "name": "平均互动率",
           "type": "statistics",
           "position": {
             "x": 6,
-            "y": 0,
+            "y": 1,
             "w": 3,
             "h": 2
           },
           "config": {
-            "table_name": "作品数据",
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "互动率",
+                "rollup": "AVERAGE"
+              }
+            ],
+            "number_format": {
+              "formatName": "digital",
+              "precision": 4
+            }
+          }
+        },
+        {
+          "name": "需关注作品",
+          "type": "statistics",
+          "position": {
+            "x": 9,
+            "y": 1,
+            "w": 3,
+            "h": 2
+          },
+          "config": {
+            "table_name": "发布记录",
+            "count_all": true,
+            "filter": {
+              "conjunction": "and",
+              "conditions": [
+                {
+                  "field_name": "需关注",
+                  "operator": "is",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "账号×平台播放",
+          "type": "bar",
+          "position": {
+            "x": 0,
+            "y": 3,
+            "w": 6,
+            "h": 4
+          },
+          "config": {
+            "table_name": "发布记录",
             "series": [
               {
                 "field_name": "播放量",
                 "rollup": "SUM"
               }
             ],
-            "number_format": {
-              "formatName": "digital",
-              "precision": 0
-            }
-          }
-        },
-        {
-          "name": "累计点赞数",
-          "type": "statistics",
-          "position": {
-            "x": 9,
-            "y": 0,
-            "w": 3,
-            "h": 2
-          },
-          "config": {
-            "table_name": "作品数据",
-            "series": [
-              {
-                "field_name": "点赞数",
-                "rollup": "SUM"
-              }
-            ],
-            "number_format": {
-              "formatName": "digital",
-              "precision": 0
-            }
-          }
-        },
-        {
-          "name": "任务状态分布",
-          "type": "column",
-          "position": {
-            "x": 0,
-            "y": 2,
-            "w": 4,
-            "h": 4
-          },
-          "config": {
-            "table_name": "发布日历",
-            "count_all": true,
             "group_by": [
               {
-                "field_name": "状态",
-                "mode": "integrated",
-                "sort": {
-                  "type": "group",
-                  "order": "asc"
-                }
+                "field_name": "账号编号",
+                "mode": "integrated"
+              },
+              {
+                "field_name": "平台",
+                "mode": "integrated"
               }
             ]
           }
         },
         {
-          "name": "各平台播放量",
+          "name": "各平台新增播放",
           "type": "column",
           "position": {
-            "x": 4,
-            "y": 2,
-            "w": 4,
+            "x": 6,
+            "y": 3,
+            "w": 6,
             "h": 4
           },
           "config": {
-            "table_name": "作品数据",
+            "table_name": "发布记录",
             "series": [
               {
-                "field_name": "播放量",
+                "field_name": "播放增量",
                 "rollup": "SUM"
               }
             ],
@@ -1320,19 +1549,195 @@
           }
         },
         {
-          "name": "各平台点赞数",
-          "type": "column",
+          "name": "近期起量 Top5",
+          "type": "ranking",
           "position": {
-            "x": 8,
+            "x": 0,
+            "y": 7,
+            "w": 12,
+            "h": 4
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "播放增量",
+                "rollup": "MAX"
+              }
+            ],
+            "group_by": [
+              {
+                "field_name": "作品标题",
+                "mode": "integrated"
+              }
+            ],
+            "limit_size": 5,
+            "filter": {
+              "conjunction": "and",
+              "conditions": [
+                {
+                  "field_name": "发布状态",
+                  "operator": "is",
+                  "value": "已发布"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "复盘汇报",
+      "blocks": [
+        {
+          "name": "周叙事",
+          "type": "text",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 2
+          },
+          "config": {
+            "text": "每周生成：数据复盘 + 核心发现 + 选题建议 P0/P1/P2 + 行动计划"
+          }
+        },
+        {
+          "name": "累计播放",
+          "type": "statistics",
+          "position": {
+            "x": 0,
             "y": 2,
-            "w": 4,
+            "w": 3,
+            "h": 2
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "播放量",
+                "rollup": "SUM"
+              }
+            ],
+            "number_format": {
+              "formatName": "digital",
+              "precision": 0
+            }
+          }
+        },
+        {
+          "name": "平均互动率",
+          "type": "statistics",
+          "position": {
+            "x": 3,
+            "y": 2,
+            "w": 3,
+            "h": 2
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "互动率",
+                "rollup": "AVERAGE"
+              }
+            ],
+            "number_format": {
+              "formatName": "digital",
+              "precision": 4
+            }
+          }
+        },
+        {
+          "name": "高表现作品数",
+          "type": "statistics",
+          "position": {
+            "x": 6,
+            "y": 2,
+            "w": 3,
+            "h": 2
+          },
+          "config": {
+            "table_name": "发布记录",
+            "count_all": true,
+            "filter": {
+              "conjunction": "and",
+              "conditions": [
+                {
+                  "field_name": "相对表现R",
+                  "operator": "isGreaterEqual",
+                  "value": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "粉丝总数",
+          "type": "statistics",
+          "position": {
+            "x": 9,
+            "y": 2,
+            "w": 3,
+            "h": 2
+          },
+          "config": {
+            "table_name": "账号日快照",
+            "series": [
+              {
+                "field_name": "粉丝数",
+                "rollup": "MAX"
+              }
+            ],
+            "number_format": {
+              "formatName": "digital",
+              "precision": 0
+            }
+          }
+        },
+        {
+          "name": "播放增量趋势",
+          "type": "line",
+          "position": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
             "h": 4
           },
           "config": {
             "table_name": "作品数据",
             "series": [
               {
-                "field_name": "点赞数",
+                "field_name": "播放增量",
+                "rollup": "SUM"
+              }
+            ],
+            "group_by": [
+              {
+                "field_name": "采集时间",
+                "mode": "integrated",
+                "sort": {
+                  "type": "group",
+                  "order": "asc"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "各平台互动值",
+          "type": "column",
+          "position": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "互动值",
                 "rollup": "SUM"
               }
             ],
@@ -1340,6 +1745,61 @@
               {
                 "field_name": "平台",
                 "mode": "integrated",
+                "sort": {
+                  "type": "value",
+                  "order": "desc"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "高表现作品 Top5",
+          "type": "ranking",
+          "position": {
+            "x": 0,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "相对表现R",
+                "rollup": "MAX"
+              }
+            ],
+            "group_by": [
+              {
+                "field_name": "作品标题",
+                "mode": "integrated"
+              }
+            ],
+            "limit_size": 5
+          }
+        },
+        {
+          "name": "内容支柱平均互动值",
+          "type": "bar",
+          "position": {
+            "x": 6,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "config": {
+            "table_name": "发布记录",
+            "series": [
+              {
+                "field_name": "互动值",
+                "rollup": "AVERAGE"
+              }
+            ],
+            "group_by": [
+              {
+                "field_name": "内容支柱",
+                "mode": "enumerated",
                 "sort": {
                   "type": "value",
                   "order": "desc"

@@ -105,6 +105,9 @@ const EXACT = {
   // 发布记录
   publish_id: '发布编号', platform_post_id: '平台帖子编号', post_url: '帖子链接',
   publish_status: '发布状态', prepared_at: '准备时间',
+  // 2026-12-16 新增：一帖一行的作品表现派生字段
+  work_title: '作品标题', interaction_value: '互动值', views_delta: '播放增量',
+  relative_score: '相对表现R', need_attention: '需关注',
   last_sync_at: '最近同步时间',
   // 作品数据
   metric_id: '数据编号', views: '播放量', likes: '点赞数',
@@ -112,6 +115,9 @@ const EXACT = {
   engagement_rate: '互动率', data_source: '数据来源', data_quality: '数据质量',
   // 英文列名（同 visual_preset：飞书字段名就是英文，必须中英同名映射）
   extra_metrics: 'extra_metrics',
+  // 账号日快照
+  day: '快照日期', followers: '粉丝数', follower_gain: '当日净增',
+  following: '关注数', total_posts: '作品数', source: '数据来源',
   // 复盘库
   review_id: '复盘编号', review_period: '复盘周期', performance_summary: '表现总评',
   views_comparison: '播放量对比', engagement_comparison: '互动率对比',

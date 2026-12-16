@@ -171,6 +171,7 @@ export const TABLES = {
       { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
       { name: 'account_name', type: T.TEXT, core: true },
       { name: 'status', type: T.SELECT, options: ['启用', '停用'], core: true },
+      { name: 'followers', type: T.NUMBER, core: false },
       { name: 'content_pillars', type: T.SELECT, multiple: true, core: false },
       { name: 'target_audience', type: T.TEXT, core: false },
       // —— 原「账号风格库」字段（2026-12-15 并入本表：一个账号一行，风格跟着账号走）——
@@ -305,6 +306,19 @@ export const TABLES = {
       { name: 'published_at', type: T.DATETIME, core: false },
       { name: 'last_sync_at', type: T.DATETIME, core: false },
       { name: 'error_message', type: T.TEXT, core: false },
+      // ---- 最新作品表现（一帖一行，采集时写入；历史快照仍在 content_metrics）----
+      { name: 'work_title', type: T.TEXT, core: false },
+      { name: 'views', type: T.NUMBER, core: false },
+      { name: 'likes', type: T.NUMBER, core: false },
+      { name: 'comments', type: T.NUMBER, core: false },
+      { name: 'saves', type: T.NUMBER, core: false },
+      { name: 'shares', type: T.NUMBER, core: false },
+      { name: 'engagement_rate', type: T.NUMBER, precision: 4, core: false },
+      { name: 'interaction_value', type: T.NUMBER, core: false },
+      { name: 'views_delta', type: T.NUMBER, core: false },
+      { name: 'relative_score', type: T.NUMBER, precision: 2, core: false },
+      { name: 'need_attention', type: T.CHECKBOX, core: false },
+      { name: 'content_pillars', type: T.SELECT, multiple: true, core: false },
     ],
   },
 
@@ -324,11 +338,31 @@ export const TABLES = {
       { name: 'shares', type: T.NUMBER, core: false },
       { name: 'engagement_rate', type: T.NUMBER, precision: 4, core: false },
       { name: 'collected_at', type: T.DATETIME, core: true },
-      { name: 'data_source', type: T.SELECT, options: ['官方API', '浏览器读取', '人工补录'], core: false },
+      { name: 'data_source', type: T.SELECT, options: ['官方API', '浏览器读取', '人工补录', '历史压缩'], core: false },
       { name: 'data_quality', type: T.SELECT, options: ['完整', '部分', '估算'], core: false },
       // 上游指标（B站投币/弹幕、YouTube 等）统一塞进这一个 JSON 字段保留，
       // 不丢原始数据。metrics-service:142 有实际写入分支，不能删。
       { name: 'extra_metrics', type: T.TEXT, core: false },
+      // 本次采集相比上一次快照的播放增量（首次快照留空）
+      { name: 'views_delta', type: T.NUMBER, core: false },
+    ],
+  },
+
+  // 账号级日快照（与作品日快照不同粒度）：粉丝数/净增，每天一行，历史可回溯
+  account_metrics: {
+    cn: '账号日快照',
+    primary: 'metric_id',
+    fields: [
+      { name: 'metric_id', type: T.TEXT, core: true },
+      { name: 'account_id', type: T.TEXT, core: true },
+      { name: 'platform', type: T.SELECT, options: PLATFORM_OPTIONS, core: true },
+      { name: 'day', type: T.TEXT, core: true },
+      { name: 'followers', type: T.NUMBER, core: true },
+      { name: 'follower_gain', type: T.NUMBER, core: false },
+      { name: 'following', type: T.NUMBER, core: false },
+      { name: 'total_posts', type: T.NUMBER, core: false },
+      { name: 'collected_at', type: T.DATETIME, core: true },
+      { name: 'source', type: T.SELECT, options: ['浏览器读取', '历史回填'], core: true },
     ],
   },
 
@@ -410,44 +444,64 @@ export const VIEWS = {
       timebar: { start: 'scheduled_at', end: 'scheduled_at', title: 'task_title' },
       filter: {
         logic: 'and',
-        conditions: [
-          ['status', 'isNot', '已完成'],
-          ['status', 'isNot', '放弃'],
-          ['status', 'isNot', '失败'],
-        ],
+        conditions: [['状态', 'disjoint', ['已完成', '放弃', '失败']]],
       },
     },
+  ],
+  publish_records: [
+    { name: '作品表现（人读）', type: 'grid',
+      visible_fields: ['作品标题', '账号编号', '平台', '播放量', '点赞数', '评论数', '收藏数', '分享数', '互动值', '互动率', '播放增量', '相对表现R', '最近同步时间'] },
+    { name: '需要关注', type: 'grid',
+      filter: { logic: 'and', conditions: [['需关注', '==', true]] },
+      visible_fields: ['作品标题', '平台', '播放增量', '互动值', '相对表现R', '最近同步时间'] },
   ],
 };
 
 /**
- * 运营仪表盘（1 屏 / 7 组件）—— 2026-12-15 极简重设计
- *
- * 设计原则：只放「能驱动下一个动作」或「一眼看结果」的数字，不做累计凑数：
- *   · 待发布任务（今天要点的发布）/ 已发布作品（累计成果）
- *   · 累计播放量 / 累计点赞（真实采到的效果，不用「互动量」模糊称谓）
- *   · 任务状态分布（日历里待发布/已完成排队）/ 各平台播放、各平台点赞
- * data_config 使用**飞书真实表名与中文列名**（API 只认名字，不认 schema key）。
- * 位置为 12 列栅格：第一行 4 张指标卡（各 3×2），第二行 3 张柱状图（各 4×4）。
+ * 运营双屏仪表盘（2026-12-16 重设计）：盯盘（实时/异常/动作）与复盘（趋势/对比/结论）分开。
+ * data_config 用飞书真实中文表名/列名；text 块由 metrics-check / daily-report job 更新。
  */
 export const DASHBOARDS = [
   {
-    name: '运营总览',
+    name: '运营盯盘',
     blocks: [
-      { name: '待发布任务', type: 'statistics', position: { x: 0, y: 0, w: 3, h: 2 },
-        config: { table_name: '发布日历', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '状态', operator: 'is', value: '待发布' }] } } },
-      { name: '已发布作品', type: 'statistics', position: { x: 3, y: 0, w: 3, h: 2 },
+      { name: '状态条', type: 'text', position: { x: 0, y: 0, w: 12, h: 1 }, config: { text: '数据加载中…' } },
+      { name: '最近新增播放', type: 'statistics', position: { x: 0, y: 1, w: 3, h: 2 },
+        config: { table_name: '发布记录', series: [{ field_name: '播放增量', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
+      { name: '已发布作品', type: 'statistics', position: { x: 3, y: 1, w: 3, h: 2 },
         config: { table_name: '发布记录', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '发布状态', operator: 'is', value: '已发布' }] } } },
-      { name: '累计播放量', type: 'statistics', position: { x: 6, y: 0, w: 3, h: 2 },
-        config: { table_name: '作品数据', series: [{ field_name: '播放量', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
-      { name: '累计点赞数', type: 'statistics', position: { x: 9, y: 0, w: 3, h: 2 },
-        config: { table_name: '作品数据', series: [{ field_name: '点赞数', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
-      { name: '任务状态分布', type: 'column', position: { x: 0, y: 2, w: 4, h: 4 },
-        config: { table_name: '发布日历', count_all: true, group_by: [{ field_name: '状态', mode: 'integrated', sort: { type: 'group', order: 'asc' } }] } },
-      { name: '各平台播放量', type: 'column', position: { x: 4, y: 2, w: 4, h: 4 },
-        config: { table_name: '作品数据', series: [{ field_name: '播放量', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
-      { name: '各平台点赞数', type: 'column', position: { x: 8, y: 2, w: 4, h: 4 },
-        config: { table_name: '作品数据', series: [{ field_name: '点赞数', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
+      { name: '平均互动率', type: 'statistics', position: { x: 6, y: 1, w: 3, h: 2 },
+        config: { table_name: '发布记录', series: [{ field_name: '互动率', rollup: 'AVERAGE' }], number_format: { formatName: 'digital', precision: 4 } } },
+      { name: '需关注作品', type: 'statistics', position: { x: 9, y: 1, w: 3, h: 2 },
+        config: { table_name: '发布记录', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '需关注', operator: 'is', value: true }] } } },
+      { name: '账号×平台播放', type: 'bar', position: { x: 0, y: 3, w: 6, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '播放量', rollup: 'SUM' }], group_by: [{ field_name: '账号编号', mode: 'integrated' }, { field_name: '平台', mode: 'integrated' }] } },
+      { name: '各平台新增播放', type: 'column', position: { x: 6, y: 3, w: 6, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '播放增量', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
+      { name: '近期起量 Top5', type: 'ranking', position: { x: 0, y: 7, w: 12, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '播放增量', rollup: 'MAX' }], group_by: [{ field_name: '作品标题', mode: 'integrated' }], limit_size: 5, filter: { conjunction: 'and', conditions: [{ field_name: '发布状态', operator: 'is', value: '已发布' }] } } },
+    ],
+  },
+  {
+    name: '复盘汇报',
+    blocks: [
+      { name: '周叙事', type: 'text', position: { x: 0, y: 0, w: 12, h: 2 }, config: { text: '每周生成：数据复盘 + 核心发现 + 选题建议 P0/P1/P2 + 行动计划' } },
+      { name: '累计播放', type: 'statistics', position: { x: 0, y: 2, w: 3, h: 2 },
+        config: { table_name: '发布记录', series: [{ field_name: '播放量', rollup: 'SUM' }], number_format: { formatName: 'digital', precision: 0 } } },
+      { name: '平均互动率', type: 'statistics', position: { x: 3, y: 2, w: 3, h: 2 },
+        config: { table_name: '发布记录', series: [{ field_name: '互动率', rollup: 'AVERAGE' }], number_format: { formatName: 'digital', precision: 4 } } },
+      { name: '高表现作品数', type: 'statistics', position: { x: 6, y: 2, w: 3, h: 2 },
+        config: { table_name: '发布记录', count_all: true, filter: { conjunction: 'and', conditions: [{ field_name: '相对表现R', operator: 'isGreaterEqual', value: 2 }] } } },
+      { name: '粉丝总数', type: 'statistics', position: { x: 9, y: 2, w: 3, h: 2 },
+        config: { table_name: '账号日快照', series: [{ field_name: '粉丝数', rollup: 'MAX' }], number_format: { formatName: 'digital', precision: 0 } } },
+      { name: '播放增量趋势', type: 'line', position: { x: 0, y: 4, w: 6, h: 4 },
+        config: { table_name: '作品数据', series: [{ field_name: '播放增量', rollup: 'SUM' }], group_by: [{ field_name: '采集时间', mode: 'integrated', sort: { type: 'group', order: 'asc' } }] } },
+      { name: '各平台互动值', type: 'column', position: { x: 6, y: 4, w: 6, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '互动值', rollup: 'SUM' }], group_by: [{ field_name: '平台', mode: 'integrated', sort: { type: 'value', order: 'desc' } }] } },
+      { name: '高表现作品 Top5', type: 'ranking', position: { x: 0, y: 8, w: 6, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '相对表现R', rollup: 'MAX' }], group_by: [{ field_name: '作品标题', mode: 'integrated' }], limit_size: 5 } },
+      { name: '内容支柱平均互动值', type: 'bar', position: { x: 6, y: 8, w: 6, h: 4 },
+        config: { table_name: '发布记录', series: [{ field_name: '互动值', rollup: 'AVERAGE' }], group_by: [{ field_name: '内容支柱', mode: 'enumerated', sort: { type: 'value', order: 'desc' } }] } },
     ],
   },
 ];

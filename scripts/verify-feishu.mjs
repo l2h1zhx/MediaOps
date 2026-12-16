@@ -47,7 +47,8 @@ const C = {
   bold: (s) => `\x1b[1m${s}\x1b[0m`,
 };
 const ok = (m) => console.log(`${C.green('✓')} ${m}`);
-const fail = (m) => console.log(`${C.red('✗')} ${m}`);
+let issues = 0;
+const fail = (m) => { issues++; console.log(`${C.red('✗')} ${m}`); };
 const warn = (m) => console.log(`${C.yellow('!')} ${m}`);
 const info = (m) => console.log(`  ${m}`);
 const detail = (m) => VERBOSE && console.log(`    ${C.gray(m)}`);
@@ -310,6 +311,20 @@ async function main() {
       warn(`${key}：视图 ${got.length}/${defs.length}，缺 ${defs.length - got.length} 个`);
       if (VERBOSE) detail(`缺：${defs.filter((d) => !existing.has(d.name)).map((d) => d.name).join('、')}`);
     }
+    for (const vd of defs) {
+      const vid = (vl?.views || []).find((v) => v.name === vd.name)?.id;
+      if (!vid) continue;
+      if (vd.visible_fields) {
+        const vf = await lark(['base', '+view-get-visible-fields', '--base-token', baseToken, '--table-id', tid, '--view-id', vid], { allowFail: true });
+        const actual = new Set(vf?.visible_fields || []);
+        const missCols = vd.visible_fields.filter((f) => !actual.has(f));
+        if (missCols.length) fail(`视图「${vd.name}」缺列：${missCols.join('、')}`);
+      }
+      if (vd.filter) {
+        const vf = await lark(['base', '+view-get-filter', '--base-token', baseToken, '--table-id', tid, '--view-id', vid], { allowFail: true });
+        if (!vf?.filter?.conditions?.length) fail(`视图「${vd.name}」缺筛选条件`);
+      }
+    }
     // 允许每个表恰好一个默认表格视图（名为「表格」）；其余未声明的名字一律算多余
     const allowed = new Set([...defs.map((d) => d.name), '表格']);
     const extras = views.filter((v) => !allowed.has(v.name));
@@ -347,7 +362,7 @@ async function main() {
   if (summary.broken.length) fail(`${summary.broken.length} 张表有问题：${summary.broken.join('、')}`);
 
   console.log('');
-  if (!summary.broken.length) {
+  if (!summary.broken.length && !issues) {
     ok(C.bold('飞书数据中心校验通过'));
     // 同步 table_id 到配置
     cfg.feishu.tables = cfg.feishu.tables || {};

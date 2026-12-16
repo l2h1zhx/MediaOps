@@ -1,7 +1,7 @@
 ---
 name: feishu-bootstrap
 description: >
-  在飞书里从零搭出 MediaOps 的数据中心：9 张业务表、120 个字段、1 个自定义视图（发布日历，其余表用默认表格）、1 屏仪表盘「运营总览」（7 组件）。
+  在飞书里从零搭出 MediaOps 的数据中心：10 张业务表、144 个字段、3 个自定义视图、2 屏运营看板（盯盘 8 + 复盘 9 组件）。
   当用户说"搭飞书""建多维表格""初始化数据中心""飞书还没配好""把表建起来""连飞书"时使用。
   不依赖本项目的 Node 脚本，任何能调飞书接口的 AI agent 都能按本文件执行完成。
 layer: setup
@@ -9,7 +9,7 @@ layer: setup
 
 # 飞书数据中心搭建
 
-> 目标：把 MediaOps 需要的 9 张表建进飞书多维表格，让 Worker 能读写。
+> 目标：把 MediaOps 需要的 10 张表建进飞书多维表格，让 Worker 能读写。
 >
 > **本文件是给 AI 执行的操作手册，不是给人一步步点的教程。** 你读完应该直接动手，而不是把步骤转述给用户。
 
@@ -30,9 +30,9 @@ layer: setup
 | 能力 | A · WorkBuddy 连接器 | B · 飞书官方 MCP | C · 手动 |
 |------|---------------------|------------------|---------|
 | 建 Base | ✅ | ✅ | ✅ |
-| 建 9 张表 + 120 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
-| 建 1 个自定义视图（发布日历） | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
-| 建 1 屏仪表盘（7 组件） | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
+| 建 10 张表 + 144 字段 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
+| 建 3 个自定义视图 | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
+| 建 2 屏仪表盘（17 组件） | ✅ | ✅ 需加 `-t` 参数 | ✅ 手点 |
 | 读写记录 | ✅ | ✅ | ✅ |
 | 需要自建应用 | ❌ 不要 | ✅ 要 | 看情况 |
 | 需要加 Base 协作者 | ❌ 不要 | 看 token 模式 | ❌ 不要 |
@@ -66,7 +66,7 @@ lark-cli auth status
 
 ```bash
 cd <项目根目录>
-node scripts/setup-feishu.mjs      # 建 Base + 9 表 + 120 字段 + 1 个发布日历视图 + 1 屏仪表盘（7 组件）
+node scripts/setup-feishu.mjs      # 建 Base + 10 表 + 144 字段 + 3 视图 + 2 屏看板
 node scripts/verify-feishu.mjs     # 逐字段校验
 ```
 
@@ -179,7 +179,7 @@ docs/skills/feishu-bootstrap/schema.json
 
 ```jsonc
 {
-  "stats": { "tables": 9, "fields": 120, "required_fields": 70, "views": 1, "dashboards": 1, "dashboard_blocks": 7 },
+  "stats": { "tables": 10, "fields": 144, "required_fields": 77, "views": 3, "dashboards": 2, "dashboard_blocks": 17 },
   "tables": [
     {
       "key": "accounts",              // ← 表名用这个，必须完全一致
@@ -196,7 +196,7 @@ docs/skills/feishu-bootstrap/schema.json
     }
   ],
   "views": [ { "table": "content_calendar", "views": [...] } ],
-  "dashboards": [ { "name": "运营总览", "blocks": [ ...7 个组件 ] } ]
+  "dashboards": [ { "name": "运营盯盘", "blocks": [ ...8 个组件 ] }, { "name": "复盘汇报", "blocks": [ ...9 个组件 ] } ]
 }
 ```
 
@@ -276,11 +276,11 @@ lark-cli base +table-create --base-token <token> --name accounts \
 
 ## 4. 建视图（1 个自定义）
 
-定义在 `schema.json` 的 `views`：仅 `content_calendar` 的「发布日历」（calendar，timebar 起止都用 `scheduled_at`）。其余表使用建表自带的默认「表格」视图（不要再建任何看板视图，多出的视图会被 verify 判失败）。
+定义在 `schema.json` 的 `views`：发布日历（calendar）、发布记录「作品表现（人读）」「需要关注」两个 grid 视图（含筛选与关键列）。其余表使用建表自带的默认「表格」视图；多出的视图会被 verify 判失败。
 
-## 4b. 建仪表盘（1 屏 7 组件）
+## 4b. 建仪表盘（2 屏 17 组件）
 
-按 `schema.json` 的 `dashboards` 建 1 屏「运营总览」：4 指标卡（待发布任务/已发布作品/累计播放量/累计点赞数）+ 3 柱状图（任务状态分布/各平台播放量/各平台点赞数）；`data_config` 直接用飞书中文表名/列名，含 `position` 时按 12 列栅格放置。
+按 `schema.json` 的 `dashboards` 建两屏：「运营盯盘」（状态条 + 4 KPI + 账号×平台播放 + 各平台新增 + 近期起量 Top5）、「复盘汇报」（周叙事 + 4 KPI + 增量趋势 + 平台互动 + Top 作品 + 内容支柱）；`data_config` 用飞书中文表名/列名，`position` 走 12 列栅格。
 
 **路线 A**：
 
@@ -327,13 +327,13 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 
 | 检查项 | 判定 |
 |--------|------|
-| 表数量 | 9 张，表名与 schema 的 `key` 完全一致 |
+| 表数量 | 10 张，表名与 schema 的 `key` 完全一致 |
 | 表内字段数 | 与 schema 一致 |
 | **必需字段**（`required: true`） | **一个都不能少** |
 | 字段类型 | 与 schema 对应 |
 | 单选选项数 | schema 列几个，表里就几个 |
-| 自定义视图 | 1 个（发布日历）；其余表只允许默认「表格」，不许多余视图 |
-| 仪表盘 | 1 屏「运营总览」共 7 个组件，不许多余屏/组件 |
+| 自定义视图 | 3 个；其余表只允许默认「表格」，不许多余视图 |
+| 仪表盘 | 2 屏共 17 个组件，不许多余屏/组件 |
 
 有 Node 时：`node scripts/verify-feishu.mjs`（`--verbose` 展开明细）。
 没 Node 就自己调 list 接口逐表比。**校验结果必须贴真实输出**，不许写"应该没问题"。
@@ -347,8 +347,9 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 Base：MediaOps 内容运营中心
 https://xxx.feishu.cn/base/<token>
 
-✓ 9 张表 / 120 字段（70 必需）
-✓ 1 个自定义视图（发布日历），无多余视图
+✓ 10 张表 / 144 字段（77 必需）
+✓ 3 个自定义视图、无多余视图
+✓ 仪表盘 2/2（17 组件）
 ✓ 仪表盘 1/1（7 个组件）就绪
 
 配置：config/config.json 已回填 base_token + 9 个 table_id

@@ -21,7 +21,7 @@
 | 视频号 | 视频（wujie Shadow DOM 表单） |
 | 快手 | 视频 |
 
-加平台 = 在 `services/publisher/platforms/` 加一个适配器 + `platforms/index.mjs` 注册一行 + `config.json` 的 `publish.platforms` 加一个 id（要自动采集再补 `services/publisher/metrics.mjs` 采集器），引擎不用改。
+加平台 = 在 `services/publisher/platforms/` 加一个适配器 + `platforms/inde表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。.mjs` 注册一行 + `config.json` 的 `publish.platforms` 加一个 id（要自动采集再补 `services/publisher/metrics.mjs` 采集器），引擎不用改。
 
 ## 技术栈与原则
 
@@ -44,7 +44,7 @@ content_calendar 发布日历（唯一待办中心）
    ↓ publish-check（每小时）准备工程目录 → 【人工点发布】
 publish_records 发布记录（post_url 链接回读）
    ↓ metrics-check（每天 10:15）无头浏览器回采播放/互动
-content_metrics + reviews 复盘（D1/D3/D7）
+content_metrics（作品日快照）+ account_metrics（账号粉丝日快照）+ reviews 复盘（D1/D3/D7）；快照每周自动压缩、>1 年归档本地
 ```
 
 ## Worker
@@ -71,7 +71,7 @@ npm run status      # 队列与最近运行
 | `data-retention` | 周日 03:45 | 数据保留（放弃选题 / 旧母版满 7 天删 / 工程目录图片 / 本地缓存过期清） |
 
 补跑窗口 2 小时：错过的 job 只在「短暂停摆」时补跑一次，正常关机过夜不补（防开机弹浏览器）。
-加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/index.mjs` 注册，详见 [worker.md](docs/worker.md)。
+加新 job 只需在 `worker/jobs/` 建文件并在 `jobs/inde表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。.mjs` 注册，详见 [worker.md](docs/worker.md)。
 
 ## 内容规则引擎（都在代码里，有测试锁定）
 
@@ -80,11 +80,11 @@ npm run status      # 队列与最近运行
 | 选题 | 8 道闸门：黑名单 / 红线 detect / 缺判据+完成态实操 / 双评稳定性 / 撞车 / AI 自认做不了（转折句放行）/ 无实操 / 分数+配额 | `topic-service/topic-gate.mjs` |
 | 标题 | 8 角度库（可程序化识别 + 多样性校验）、两段式（逗号前必须放事实）、字数硬上限 | `content-service/title-angles.mjs` `copy-audit.mjs` |
 | 合规 | block=广告法极限词+诱导互动（拦+自动清理）/ warn=营销词（只提示）/ smell=AI 味 | `content-service/copy-audit.mjs` |
-| 封面文案 | cover_hook 独立生成 8~14 字 + 同源锚定（与标题共享核心对象但透露不同信息点）+ 互文双判定（冗余/脱节） | `card/cover-text.mjs` `copy-audit.mjs` |
+| 封面文案 | cover_hook 独立生成 8~14 字 + 同源锚定（与标题共享核心对象但透露不同信息点）+ 互文双判定（冗余/脱节） | `card/cover-te表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。t.mjs` `copy-audit.mjs` |
 | 封面模板 | 六模板决策（数字/截图/冲突/情绪/场景/大字），只有冲突/情绪/场景需要 AI 底图 | `card/cover-template.mjs` |
 | 底图 | 零文字铁律（正向描述+强负向尾巴）、视觉锚点必须来自内容真实对象、通用度检测（杀「桌面+咖啡」套） | `image-service/prompts.mjs` |
 | 视觉 | 10 套预设（Editorial 衬线 6 / Swiss 无衬线 4）、越大越细字重纪律、对比度自检 | `card/presets.mjs` |
-| 画幅 | universal：9:16 生成、内容压 3:4 安全区（y[413,1565]×x[86,918]），小红书发布时自动裁一刀 | `card/index.mjs` `publish-service` |
+| 画幅 | universal：9:16 生成、内容压 3:4 安全区（y[413,1565]×表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。[86,918]），小红书发布时自动裁一刀 | `card/inde表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。.mjs` `publish-service` |
 
 详细设计见 `docs/cover-system.md`、`docs/copy-rules.md`、`docs/visual-presets.md`（调研稿在 `docs/research/`）。
 
@@ -101,18 +101,18 @@ npm test:live       # 浏览器组 7 项：平台 DOM 探针，需要 Chrome 登
 npm run card:set -- <content_id> --png --write   # 出整套配图并上传飞书
 npm run image -- --cover <id> --auto --crop      # AI 底图
 npm run overlay -- --content <id> --bg <底图>     # 封面叠字
-npm run content -- --all <topic_id> xhs          # 手动生成平台版本
+npm run content -- --all <topic_id> 表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。hs          # 手动生成平台版本
 npm run publish -- <task_id>                     # 发布（有头浏览器，人工确认）
 npm run metrics:mock                             # 不开额度验证回采链路
 ```
 
 ## 飞书环境搭建（一次性）
 
-表结构由 `adapters/feishu/schema.mjs` 定义（9 业务表 / 120 字段 / 1 个自定义视图「发布日历」，其余表用默认表格 / 1 屏仪表盘「运营总览」7 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。
+表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。
 `docs/skills/feishu-bootstrap/` 是自包含 skill：交给任何 AI agent 说一句「搭飞书」即可（WorkBuddy 走连接器零配置，其它 agent 走官方 MCP）。也可跑脚本：
 
 ```bash
-npm run feishu:setup     # 建 Base + 表 + 视图 + 运营总览仪表盘（可重复执行，只补缺失）
+npm run feishu:setup     # 建 Base + 表 + 视图 + 双屏运营看板（可重复执行，只补缺失）
 npm run feishu:verify    # 逐字段校验
 ```
 
@@ -130,7 +130,7 @@ MediaOps/
 │   └── daily-report-service.mjs
 ├── adapters/              # feishu / llm / image / net / trend_collector（发布插件通道已整体移除）
 ├── scripts/               # CLI + dev/ 测试（run-tests.mjs 聚合入口）
-├── config/                # config.json / models / account-matrix / trend-sources
+├── config/                # config.json / models / account-matri表结构由 `adapters/feishu/schema.mjs` 定义（10 业务表 / 144 字段 / 3 自定义视图 / 2 屏仪表盘 17 组件），`schema.json` 由 `npm run feishu:export` 生成，别手改。 / trend-sources
 ├── docs/                  # 设计文档
 └── local/                 # 运行时（不入库）：日志 / 队列 / 卡片 / 备份
 ```
