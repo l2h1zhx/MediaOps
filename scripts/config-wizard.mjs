@@ -126,7 +126,7 @@ function showSchedule() {
   console.log('\n  自定义（按自己的节奏，不用改代码）：');
   console.log('    npm run schedule                                # 查看完整表 + 下次触发时间');
   console.log('    npm run schedule -- --set metrics-check "30 20 * * *"');
-  console.log('    npm run schedule -- --off topic-plan           # 停用');
+  console.log('    npm run schedule -- --off topics               # 停用');
   console.log('    npm run schedule -- --reset [job]              # 恢复默认');
   console.log(`  写入 ${SCHEDULE_PATH}（config/schedules.json），重启 Worker 生效。`);
   console.log('====================================');

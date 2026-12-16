@@ -2,7 +2,7 @@
  * 运营日汇总压缩：日汇总保留最近 365 天（按天），更早的按「账号×平台×月」合并成一行，原始日行先归档到本地。
  *
  * 日汇总表本身就很小（约 2 行/天 = 730 行/年）；按月合并后表长期 < 1500 行，不碰飞书行数上限。
- * 由 worker/jobs/data-retention.mjs（每周日 03:45）调用，单次限量。
+ * 由 worker/jobs/data-retention.mjs（经 maintenance job 在每周日 03:30 调用）调用，单次限量。
  */
 import fs from 'node:fs';
 import path from 'node:path';

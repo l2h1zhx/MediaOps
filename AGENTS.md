@@ -33,7 +33,7 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 架构速查（详见 README「数据流」）
 
-- **11 个 job** 在 `worker/jobs/index.mjs` 注册；调度器补跑窗口 2h
+- **8 个 job** 在 `worker/jobs/index.mjs` 注册（dispatch / topics / maintenance 为合并聚合 job）；调度器补跑窗口 2h
 - **发布底座只有一套**：`services/publisher`（原生 CDP，无插件通道、无 driver 分派）；采集器在 `services/publisher/metrics.mjs`，平台开关在 `config.publish.disabled`
 - **状态机（已简化）**：topics.status（待拍板 → AI 审核 → 已通过/已放弃 → 创作中 → 已完成；decision 列与 topic-sync 已删）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（待发布/已完成/放弃/失败）
 - **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
@@ -45,7 +45,7 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 | 文档 | 内容 |
 |---|---|
-| README.md | 架构、数据流、11 job、规则引擎总表 |
+| README.md | 架构、数据流、8 job、规则引擎总表 |
 | docs/cover-system.md | 封面系统（模板决策/色块版式/通用画布） |
 | docs/copy-rules.md | 文案规则（禁用词三级/AI 味/两段式） |
 | docs/visual-presets.md | 10 套视觉预设 |
@@ -56,11 +56,13 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 当前状态快照（2026-12-15）
 
-- 测试 17/17 离线 + 9 项浏览器组；worker 11 job 全绿；代码全部已提交；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
+- 测试 17/17 离线 + 9 项浏览器组；worker 8 job 全绿；代码全部已提交；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
 
 ## 最近变更（倒序，每条一行）
+
+- **12-16 job 精简 11→8 + 版本号统一 v0.1.0 + README 加轻量对比**：新增聚合 job `dispatch`（scan-calendar + publish-check，`*/15 * * * *`）/ `topics`（topic-plan + topic-review，`0 * * * *`，评估完立刻分流）/ `maintenance`（trend-archive + data-retention，`30 3 * * 0` 顺序执行）；`worker/jobs/index.mjs` 注册表 11→8，子 job 文件保留作为可 import 模块；`config/schedules.example.json` 同步 8 个 job；`package.json` 1.0.0→0.1.0；README/docs 同步 8 job 与 v0.1.0，README 新增「为什么轻量」对比表；文档/脚本中旧 job 名示例改为新 job 名
 
 - **12-16 自定义定时 + 免责声明 + README 开源化重写**：新增 config/schedules.example.json + config/schedules.json（gitignore）+ `npm run schedule`（--set/--off/--reset/--init，非法 cron 回退告警）；main 启动时 applyJobSchedule；wizard 菜单 4 改实际值；新增 DISCLAIMER.md（README/使用手册/小白手册同步）；新增 docs/assets/banner.svg；README 按热门开源项目风格重写（banner+徽章+目录+mermaid+快速开始+自定义定时+数据模型+文档）；测试 17 组（新增 test-schedule-config）；GitHub MCP 本轮工具未暴露/调用 isError，待重连
 

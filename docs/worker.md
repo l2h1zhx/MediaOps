@@ -46,7 +46,7 @@ node scripts/worker-ctl.mjs drop 12        # 删掉一条队列记录
 ```bash
 npm run schedule                                      # 查看当前 cron 与下次触发
 npm run schedule -- --set metrics-check "30 21 * * *" # 改单个
-npm run schedule -- --off topic-plan                  # 停用
+npm run schedule -- --off topics                      # 停用
 npm run schedule -- --reset [job]                     # 恢复默认
 ```
 
@@ -59,7 +59,7 @@ npm run schedule -- --reset [job]                     # 恢复默认
 ### 幂等：task_key 唯一
 
 ```js
-enqueue({ job: 'scan-calendar', key: 'scan-calendar:2026-11-26T04:46:00.000Z' })
+enqueue({ job: 'dispatch', key: 'dispatch:2026-11-26T04:45:00.000Z' })
 ```
 
 `task_key` 是 UNIQUE 索引，插重复的会 `ON CONFLICT DO NOTHING`。所以：
@@ -128,10 +128,16 @@ export default {
 
 | job | 触发 | 做什么 |
 |-----|------|--------|
-| `health-check` | 每小时 | 授权、8 表可读性、队列堆积、dead 任务 |
-| `scan-calendar` | 每 15 分钟 | 扫发布日历，找出逾期 / 今日待办（+ 把日历「放弃」反推选题） |
+| `health-check` | 每小时第 17 分 | 授权、8 表可读性、队列堆积、dead 任务 |
+| `dispatch` | 每 15 分钟 | 扫发布日历（逾期/今日待办/放弃反推选题）+ 准备到期发布工程 |
+| `collect-trends` | 每天 10:00、20:00 | 热点采集 |
+| `topics` | 每小时 | AI 评估新热点 → 8 道闸门自动分流 |
+| `autoproduce` | 每 10 分钟 | 生产内容/配图/建发布日历任务 |
+| `metrics-check` | 每天 20:30 | 无头回采 + 节点 + 日汇总 + 最新复盘 |
+| `daily-report` | 每天 10:25 | 运营日报 |
+| `maintenance` | 每周日 03:30 | 热点归档 → 数据保留 + 日汇总按月压缩 |
 
-`scan-calendar` 现在只做「识别 + 报告」，不推进状态机。状态流转要等 P5 发布系统落地。
+注册表在 `worker/jobs/index.mjs`。原来的 `scan-calendar`+`publish-check`、`topic-plan`+`topic-review`、`trend-archive`+`data-retention` 合并为 `dispatch` / `topics` / `maintenance` 三个聚合 job，子 job 文件保留为可独立 import 的模块。
 
 ## 飞书读写
 

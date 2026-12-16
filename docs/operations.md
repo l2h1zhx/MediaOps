@@ -63,7 +63,7 @@ node scripts/publish.mjs <task_id>                  # 真实发布（人工确�
 
 - 发布编排走 `services/publisher`（原生 CDP 底座；`publish.json` 由 publish-service 直接生成，校验规格同一份 `core/project.mjs`）。
 - 不依赖任何浏览器扩展；工程目录在 `local/publish/<task_id>/`。
-- worker 的 `publish-check` job 每小时只做 dry-run 准备，绝不自动发布。
+- worker 的 `dispatch` job（每 15 分钟，内含 `publish-check`）只做 dry-run 准备，绝不自动发布。
 
 ## 四、数据回采与复盘（P6）
 
@@ -90,8 +90,8 @@ node worker/runtime/main.mjs --once --force  # 单轮全 job（测试用）
 npm run daemon:install                     # 装机自启（macOS launchd）
 ```
 
-11 个 job：health-check / scan-calendar / collect-trends / topic-plan / topic-review /
-autoproduce / publish-check / metrics-check / daily-report / trend-archive / data-retention
+8 个 job：health-check / dispatch（scan-calendar + publish-check）/ collect-trends / topics（topic-plan + topic-review）/
+autoproduce / metrics-check / daily-report / maintenance（trend-archive + data-retention）
 （完整触发时间与职责见 README「Worker」表）。
 
 单实例锁在 `local/worker.lock`，队列在 `local/queue.db`；进程被强杀后先删锁再跑。

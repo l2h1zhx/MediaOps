@@ -4,16 +4,17 @@
 
 # MediaOps
 
-**飞书多维表格当工作台，Mac 当引擎 —— 把自媒体运营做成一条自动流水线。**
+**不装 App、不买服务器、不用 npm install —— 飞书当工作台，你的 Mac 当引擎，把自媒体运营跑成一条自动流水线。**
 
 [![License](https://img.shields.io/badge/license-MIT-2ea44f.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.5-339933.svg?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![macOS](https://img.shields.io/badge/platform-macOS-000000.svg?logo=apple&logoColor=white)](#环境要求)
-[![Dependencies](https://img.shields.io/badge/npm%20dependencies-0-2ea44f.svg)](#技术栈)
+[![Dependencies](https://img.shields.io/badge/npm%20dependencies-0-2ea44f.svg)](#为什么轻量)
 [![Feishu](https://img.shields.io/badge/Feishu-8%20tables%20%C2%B7%201%20dashboard-3370FF.svg)](#数据模型)
+![Version](https://img.shields.io/badge/version-v0.1.0-blue.svg)
 [![PRs](https://img.shields.io/badge/PRs-welcome-ff69b4.svg)](CONTRIBUTING.md)
 
-[功能特性](#功能特性) · [架构](#架构) · [快速开始](#快速开始) · [自定义定时](#自定义定时你的节奏) · [数据模型](#数据模型) · [命令](#常用命令) · [文档](#文档索引) · [免责声明](#免责声明)
+[为什么轻量](#为什么轻量) · [功能特性](#功能特性) · [架构](#架构) · [快速开始](#快速开始) · [自定义定时](#自定义定时你的节奏) · [数据模型](#数据模型) · [命令](#常用命令) · [文档](#文档索引) · [免责声明](#免责声明)
 
 </div>
 
@@ -25,12 +26,31 @@
 
 **MediaOps 把前六件交给自动化，把"最终发布"留给人。**
 
-- **工作台是飞书**：所有数据、排期、复盘、看板都在一个飞书多维表格 Base 里，团队成员不用装软件、不用学命令行。
+- **工作台是飞书**：数据、排期、复盘、看板都在一个飞书多维表格 Base 里；团队成员打开飞书就能看，**不用装任何 App**。
 - **引擎在你自己的 Mac**：零 npm 依赖的 Node Worker 常驻本机，用你的 Chrome 登录态只读自己账号的后台。
+- **不买服务器**：不开公网端口、没有 Web 服务、没有 Docker；关机即停，开机继续。
 - **不做黑盒 SaaS**：密钥、Cookie、登录态、运行数据都在你本机；代码 MIT 开源，可审计、可改造。
 - **不伪造任何数字**：回采只写真实读到的指标，缺失留空不补 0；相对表现样本不足就留空。
 
-> 当前为 **V2**：8 张业务表 / 136 字段 / 3 个自定义视图 / 1 屏「运营看板」/ 11 个后台 job。
+> 当前版本 **v0.1.0**（发布前版本号恒为 v0.1.0）：8 张业务表 / 136 字段 / 3 个自定义视图 / 1 屏「运营看板」/ 8 个后台 job。
+
+## 为什么轻量
+
+和"再搭一套内容中台"相比，MediaOps 的取舍是把能借的都借掉、能省的全省掉：
+
+| 维度 | MediaOps | 常见做法 |
+|---|---|---|
+| **前端 / 界面** | 复用**飞书多维表格**——表格即后台，仪表盘即看板，权限/协作/手机端飞书自带 | 自建 Web 后台 + 登录 + 前端 |
+| **要装什么** | 不装 App、不装客户端；运营同学只在飞书里点 | 桌面客户端 / 小程序 / 独立 App |
+| **要部署什么** | 不部署服务器、不开公网端口、无 Docker、无数据库服务；本机 `launchd` 常驻 | 云服务器 + Docker + Postgres/Redis |
+| **npm 依赖** | **0 个**，不用 `npm install`；只靠 Node ≥ 22.5 内置模块 | 几百个 `node_modules` |
+| **数据存在哪** | 全在你自己的飞书 Base 里，随时可导出、可手改、可加字段 | 平台数据库，导出受限 |
+| **调度** | 本机一个 Worker + SQLite 队列，**8 个 job**，cron 可在 `config/schedules.json` 里自己改 | 定时集群 / 消息队列 / 工作流引擎 |
+| **登录态** | 直接用本机 Chrome 专用 Profile 的登录态，不存任何平台密码 | 存 Cookie / 扫码托管 / 开放平台审核 |
+| **发布** | 浏览器表单帮你填好，**停在提交按钮前由你点** | 代发布，账号风险不可控 |
+| **成本** | 代码 MIT 免费；只付你选的模型 API（可换任意兼容服务） | 按月订阅 / 按条计费 |
+
+**它没有帮你省掉的**（如实说明）：一台 Mac、Node ≥ 22.5、python3（内置热点采集器用标准库）、Google Chrome、以及一个已授权的飞书（`lark-cli`）。第一次跑要执行 `npm run feishu:setup` 建 Base，之后就只剩"在飞书里审题、在浏览器里点发布"。
 
 ## 功能特性
 
@@ -40,7 +60,7 @@
 | **选题闸门** | 每小时 AI 评估；8 道确定性闸门（黑名单、红线、缺判据、双评稳定性、撞车、AI 自认做不了、无第一人称实操、分数+配额）自动分流，无需人工审题 |
 | **内容生产** | 自动生成母版 + 平台版本（标题 / 封面钩子 / 正文 / 话题标签）；标题角度库、合规词表、AI 味审计 |
 | **封面配图** | 六模板决策（数字/截图/冲突/情绪/场景/大字）；AI 底图零文字铁律；10 套视觉预设；9:16 满幅 + 3:4 安全区；竖向/横向/方形/Q 版一键出齐 |
-| **发布排期** | 按账号/平台每日限额与错峰时间槽自动建「发布日历」任务；`publish-check` 准备工程目录与 `publish.json` |
+| **发布排期** | 按账号/平台每日限额与错峰时间槽自动建「发布日历」任务；`dispatch` 每 15 分钟扫日历并准备工程目录与 `publish.json` |
 | **人工发布** | 原生 Chrome CDP 填好各平台表单（标题/正文/话题/封面），**停在提交前等人点发布**；不自动点赞/评论/私信 |
 | **数据回采** | 每天 20:30 无头 Chrome 回采：作品最新指标、D1/D3/D7/D30 节点、粉丝数与当日净增、账号×平台当日新增汇总 |
 | **复盘与看板** | AI 复盘结论写回作品行；单屏「运营看板」展示当日/近7日/近30日新增、粉丝、高表现 Top5；每日 10:25 运营日报 |
@@ -60,9 +80,11 @@
 
 ## 架构
 
+**只有两块**：飞书（工作台）+ 你这台 Mac 上的一个 Worker（引擎）。
+
 ```mermaid
 flowchart LR
-  subgraph Feishu["飞书多维表格（唯一工作台）"]
+  subgraph Feishu["飞书多维表格（唯一工作台 · 团队只打开这个）"]
     direction TB
     T1["热点库 → 选题库 → 内容资产库"]
     T2["发布日历（唯一人工待办）"]
@@ -72,8 +94,8 @@ flowchart LR
     T1 --> T2 --> T3 --> T4 --> D
   end
 
-  subgraph Mac["Mac 本地 Worker（lark-cli 用户 OAuth）"]
-    J["11 个定时 job · SQLite 队列 · launchd 自启"]
+  subgraph Mac["Mac 本地 Worker（常驻本机 · launchd 自启 · 零公网端口）"]
+    J["8 个定时 job · SQLite 队列"]
     S["services/ 业务编排"]
     P["publisher/ 原生 CDP + 采集器"]
     A["adapters/ 飞书 · LLM · 图像 · 热点采集"]
@@ -88,9 +110,9 @@ flowchart LR
 **数据流**
 
 ```
-热点库 → (topic-plan + 8 道闸门 topic-review) → 选题库
+热点库 → (topics：AI 评估 + 8 道闸门分流) → 选题库
       → (autoproduce：母版/平台版本/配图) → 内容资产库 + 发布日历(待发布)
-      → (publish-check 准备工程) →【人工点发布】→ 发布记录
+      → (dispatch 准备工程) →【人工点发布】→ 发布记录
       → (metrics-check 每天 20:30 无头回采) → 发布记录(最新+D1/D3/D7/D30+复盘)
                                               + 运营日汇总(账号×平台×天)
       → 运营看板 / 运营日报 / 发布记录「作品复盘（人读）」视图
@@ -161,7 +183,7 @@ npm run daemon:install
 npm run health
 ```
 
-**第一次运行数据为空是正常的**：看板与业务表显示 0。之后每天 10:00 / 20:00 采集热点，每小时评估选题，每 10 分钟自动生产并建发布任务；到点你只需在浏览器核对后点发布；20:30 自动回采，次日 10:25 生成日报。
+**第一次运行数据为空是正常的**：看板与业务表显示 0。之后每天 10:00 / 20:00 采集热点，每小时评估并分流选题，每 10 分钟自动生产并建发布任务；到点你只需在浏览器核对后点发布；20:30 自动回采，次日 10:25 生成日报。
 
 > **飞书 OAuth 每 7 天到期**：`npm run health` 会显示剩余天数；不足 3 天 Worker 会告警。到期前执行 `lark-cli auth login --recommend` 续期。
 
@@ -187,21 +209,18 @@ npm run schedule -- --reset
 npm run schedule -- --init
 ```
 
-默认节奏：
+默认节奏（8 个 job，由原来的 11 个合并而来，行为不变）：
 
 | job | 默认 cron | 做什么 |
 |---|---|---|
 | `health-check` | `17 * * * *` | 授权/表连通/队列清理 |
-| `scan-calendar` | `*/15 * * * *` | 扫日历、逾期提醒、放弃反推 |
+| `dispatch` | `*/15 * * * *` | 扫日历、逾期提醒、放弃反推 + 准备到期发布工程（原 `scan-calendar` + `publish-check`） |
 | `collect-trends` | `0 10,20 * * *` | 热点采集 |
-| `topic-plan` | `0 * * * *` | 热点 AI 评估 |
-| `topic-review` | `20 * * * *` | 8 道闸门自动分流 |
+| `topics` | `0 * * * *` | 热点 AI 评估 → 8 道闸门自动分流（原 `topic-plan` + `topic-review`） |
 | `autoproduce` | `*/10 * * * *` | 生产内容/配图/建日历任务 |
-| `publish-check` | `0 * * * *` | 准备到期发布任务 |
 | `metrics-check` | `30 20 * * *` | 回采 + 节点 + 日汇总 + 最新复盘 |
 | `daily-report` | `25 10 * * *` | 运营日报 |
-| `trend-archive` | `30 3 * * 0` | 热点归档 |
-| `data-retention` | `45 3 * * 0` | 数据保留 + 日汇总按月压缩 |
+| `maintenance` | `30 3 * * 0` | 热点归档 → 数据保留 + 日汇总按月压缩（原 `trend-archive` + `data-retention`） |
 
 > 定时是全局节奏：建议保持 `metrics-check` 在发布结束之后、`daily-report` 在次日早上；其它按你的作息调整即可。**改完需重启 Worker 生效**（`npm run daemon:install` 或 `npm run start`）。非法 cron 会被拒绝/回退默认并告警。
 
@@ -223,13 +242,13 @@ npm run schedule -- --init
 ## 测试与持续集成
 
 ```bash
-npm test              # 17 组离线测试（macOS + python3 标准库；无飞书配置时集成用例自动跳过）
-npm test:live         # 9 项浏览器/实号测试（需已登录 Chrome + CDP 9333，部分需本地发布工程）
+npm test              # 离线测试（macOS + python3 标准库；无飞书配置时集成用例自动跳过）
+npm test:live         # 浏览器/实号测试（需已登录 Chrome + CDP 9333，部分需本地发布工程）
 npm run chain:check   # 发布→回采→汇总链路自检（空库自动跳过并返回 0）
 npm run feishu:verify # 飞书结构校验：8 表/136 字段/3 视图/1 屏看板
 ```
 
-仓库含 macOS GitHub Actions（`.github/workflows/ci.yml`），推送 / PR 自动运行离线测试。
+**GitHub Actions 只做 CI，不做业务定时。** 推送 / PR 时在 macOS runner 上跑离线测试（`.github/workflows/ci.yml`）——业务 job 需要你的 `lark-cli` 飞书身份和本机 Chrome 登录态，放在云端 runner 既要配一整套凭证，也会把登录态搬出本机；而本机 Worker 随开机自启、无公网端口，更安全也更省事。
 
 ## 安全与配置
 
@@ -242,7 +261,7 @@ npm run feishu:verify # 飞书结构校验：8 表/136 字段/3 视图/1 屏看�
 
 ```
 MediaOps/
-├── worker/                # 调度器、SQLite 队列、runtime、11 个 job
+├── worker/                # 调度器、SQLite 队列、runtime、8 个 job（+ 被合并的 3 个子 job 模块）
 ├── services/              # 业务层：trend/topic/content/image/card/publisher
 │   ├── publish-service/   # 发布准备、链接回读、结果同步
 │   ├── metrics-service/   # 回采：最新值 + 节点 + 日汇总 + 最新复盘
@@ -253,7 +272,7 @@ MediaOps/
 ├── scripts/               # CLI、飞书搭建/校验、dev 测试
 ├── config/                # 配置模板、schedules.example.json、模型 Provider 模板
 ├── docs/                  # 架构、运维、手册、skills、调研归档、banner
-├── .github/workflows/     # GitHub Actions CI
+├── .github/workflows/     # GitHub Actions CI（仅离线测试）
 ├── AGENTS.md              # AI/协作者接手手册
 ├── CONTRIBUTING.md / SECURITY.md / DISCLAIMER.md / LICENSE
 └── local/                 # 运行时产物（不入库）
@@ -292,9 +311,16 @@ MediaOps/
 
 ## 致谢
 
+设计与工程上参考过的开源项目：
+
 - [Easel](https://github.com/ZJU-REAL/Easel)：热点采集、账号画像、选题策划与 AI 内容生产的设计启发
 - [麦田 Maitian](https://github.com/CzzzzzzJ/mdldm-maitian)：发布调度、防重、人工确认与数据采集的工程实践参考
-- [TrendRadar](https://github.com/sansan0/TrendRadar) 等热门开源项目：README 与配置组织方式的参考
+- [TrendRadar](https://github.com/sansan0/TrendRadar)：热榜聚合与配置组织方式
+- [LocalSend](https://github.com/localsend/localsend) · [it-tools](https://github.com/CorentinTh/it-tools)：README 的"一句话定位 + 轻量对比 + 分平台说明"结构参考
+- [n8n](https://github.com/n8n-io/n8n) · [Uptime Kuma](https://github.com/louislam/uptime-kuma)：自托管项目的功能清单与快速开始写法参考
+- [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo)：创作类工具的开源组织方式参考
+
+以上均为各自的版权与许可；本项目不包含其代码或素材。
 
 ## 许可证
 

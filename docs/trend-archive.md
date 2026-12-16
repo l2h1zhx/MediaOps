@@ -61,8 +61,8 @@
 
 ## 归档机制：判过的删，没判过的留
 
-脚本 `scripts/trend-archive.mjs`，定时任务 `worker/jobs/trend-archive.mjs`
-（每周日 03:30 北京，错过的由调度器补跑）。
+脚本 `scripts/trend-archive.mjs`，定时任务由 `maintenance` job 调用 `worker/jobs/trend-archive.mjs`
+（每周日 03:30 北京，与 data-retention 顺序执行，错过的由调度器补跑）。
 
 核心判据一句话：**判过的、没留下东西的、已经过期的 -> 删。没判过的一律不删。**
 
@@ -152,7 +152,7 @@ node scripts/trend-archive.mjs --apply --yes     # daemon 里跑，跳过交互
 - `worker/jobs/collect-trends.mjs` —— 采集频率（`cron`）、每平台条数说明
 - `services/trend-service/index.mjs` —— `MAX_PER_PLATFORM`（默认 10）、`_writeTrends` 幂等
 - `scripts/trend-archive.mjs` —— 归档脚本，默认 dry-run
-- `worker/jobs/trend-archive.mjs` —— 归档定时任务（每周日 03:30）
+- `worker/jobs/trend-archive.mjs` —— 归档子任务（由 `maintenance` job 在每周日 03:30 调用）
 - `worker/scheduler/scheduler.mjs` —— 补跑判定（`cronPeriodMs` / `gap >= period`）
 - `worker/scheduler/state.mjs` —— 计划点持久化（`kv` 表，键前缀 `sched:`）
 - `worker/jobs/topic-plan.mjs` —— 评估吞吐（`limit` / `budgetMs`）

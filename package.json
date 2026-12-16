@@ -1,6 +1,6 @@
 {
   "name": "mediaops",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "MediaOps：以飞书多维表格为工作台、Mac 本地 Worker 为引擎的自媒体内容自动化系统（热点→选题→生产→配图→人工发布→回采→复盘）",
   "type": "module",
   "private": true,

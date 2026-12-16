@@ -9,7 +9,7 @@
 | 内容能力提供方 | 外部 AI 服务 | 文本模型 API、图像模型 API |
 | 代码托管 | GitHub | 版本控制、备份、开源分发 |
 
-**V1.0 不启用外部 VPS**。定时任务由 Mac 本地 LaunchAgent 执行，不依赖 GitHub Actions 或云服务器。
+**不启用外部 VPS**（v0.1.0 起）。定时任务由 Mac 本地 LaunchAgent 执行，不依赖 GitHub Actions 或云服务器；GitHub Actions 只跑离线 CI。
 
 ## 数据流
 
