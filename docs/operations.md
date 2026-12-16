@@ -90,11 +90,24 @@ node worker/runtime/main.mjs --once --force  # 单轮全 job（测试用）
 npm run daemon:install                     # 装机自启（macOS launchd）
 ```
 
-8 个 job：health-check / dispatch（scan-calendar + publish-check）/ collect-trends / topics（topic-plan + topic-review）/
-autoproduce / metrics-check / daily-report / maintenance（trend-archive + data-retention）
-（完整触发时间与职责见 README「Worker」表）。
-
 单实例锁在 `local/worker.lock`，队列在 `local/queue.db`；进程被强杀后先删锁再跑。
+
+### 默认时间表
+
+注册表在 `worker/jobs/index.mjs`，共 8 个 job（由最初 11 个合并而来，行为不变）：
+
+| job | 默认 cron | 做什么 |
+|---|---|---|
+| `health-check` | `17 * * * *` | 授权/表连通/队列清理 |
+| `dispatch` | `*/15 * * * *` | 扫日历、逾期提醒、放弃反推 + 准备到期发布工程（原 `scan-calendar` + `publish-check`） |
+| `collect-trends` | `0 10,20 * * *` | 热点采集 |
+| `topics` | `0 * * * *` | 热点 AI 评估 → 8 道闸门自动分流（原 `topic-plan` + `topic-review`） |
+| `autoproduce` | `*/10 * * * *` | 生产内容/配图/建日历任务 |
+| `metrics-check` | `30 20 * * *` | 回采 + 节点 + 日汇总 + 最新复盘 |
+| `daily-report` | `25 10 * * *` | 运营日报 |
+| `maintenance` | `30 3 * * 0` | 热点归档 → 数据保留 + 日汇总按月压缩（原 `trend-archive` + `data-retention`） |
+
+改时间不用改代码：`npm run schedule -- --set <job> "<分 时 日 月 周>"`，`--off <job>` 停用，`--reset` 恢复默认；写进 `config/schedules.json`，改完重启 Worker 生效。非法 cron 会被拒绝/回退默认并告警。
 
 ## 六、P8 增强命令
 
@@ -107,7 +120,7 @@ npm run card -- <content_id> --theme warm  # SVG 图文卡片（1080x1440）
 npm run daily-report                       # 生成运营日报（昨日成果+今日待办+选题建议）
 ```
 
-（P8 增强清单已并入 README，原文档已删）
+（P8 增强清单已并入本文，原文档已删）
 
 ## 七、全链路 mock 自检（不花额度、不碰 Chrome）
 

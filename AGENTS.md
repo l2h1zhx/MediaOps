@@ -1,7 +1,12 @@
 # AGENTS.md — AI 接手手册
 
 **任何 AI（Claude Code / Cursor / Codex / WorkBuddy / 其他）接手本项目，先读完这一页。**
-最后更新：2026-12-15。历史决策依据在 `docs/`，架构总览在 `README.md`。
+最后更新：2026-12-16。历史决策依据在 `docs/`，架构总览在 `docs/architecture.md`，`README.md` 只面向使用者。
+
+## 版本号规则（内部，不写入 README/About）
+
+- 正式发布前，版本号恒为 `0.1.0`（`package.json`）。
+- 用户确认可发布后，大版本按 `V0.X.0` 更迭（如 0.2.0），小版本在末位递增（如 0.1.1）。
 
 ## 项目一句话
 
@@ -31,7 +36,7 @@ npm run card:set -- <id> --png --write    # 出整套配图
 npm run publish -- <task_id>              # 发布（有头，人工确认）
 ```
 
-## 架构速查（详见 README「数据流」）
+## 架构速查（详见 docs/architecture.md）
 
 - **8 个 job** 在 `worker/jobs/index.mjs` 注册（dispatch / topics / maintenance 为合并聚合 job）；调度器补跑窗口 2h
 - **发布底座只有一套**：`services/publisher`（原生 CDP，无插件通道、无 driver 分派）；采集器在 `services/publisher/metrics.mjs`，平台开关在 `config.publish.disabled`
@@ -39,13 +44,13 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 - **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
 - **每日上限**：`MEDIAOPS_DAILY_PUBLISH`（默认 3）节流建任务；排期槽 20:00/20:15/20:30…
 - **封面三层 cascade**：正则强信号直接判 → statement 兜底=灰区 → AI 批量仲裁只升不降 fail-open（`cover_template` 字段）
-- **视觉**：10 套预设（`card/presets.mjs`）、SVG 直出（刻意不用 HTML+Chrome，见 README 权衡表）
+- **视觉**：10 套预设（`card/presets.mjs`）、SVG 直出（刻意不用 HTML+Chrome，见 docs/cover-system.md）
 
 ## 文档索引
 
 | 文档 | 内容 |
 |---|---|
-| README.md | 架构、数据流、8 job、规则引擎总表 |
+| README.md | 面向用户：定位、核心能力、平台、快速开始、文档入口（架构/数据模型/定时表已下沉到 docs/） |
 | docs/cover-system.md | 封面系统（模板决策/色块版式/通用画布） |
 | docs/copy-rules.md | 文案规则（禁用词三级/AI 味/两段式） |
 | docs/visual-presets.md | 10 套视觉预设 |

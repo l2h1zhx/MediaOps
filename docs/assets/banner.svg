@@ -16,7 +16,7 @@
   <circle cx="1160" cy="250" r="110" fill="#60A5FA" opacity="0.08"/>
   <text x="72" y="108" fill="#FFFFFF" font-family="'SF Pro Display','PingFang SC','Segoe UI',sans-serif" font-size="54" font-weight="700" letter-spacing="1">MediaOps</text>
   <rect x="72" y="128" width="120" height="4" rx="2" fill="url(#accent)"/>
-  <text x="72" y="178" fill="#CBD5E1" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="23">以飞书多维表格为工作台的 自媒体内容自动化引擎</text>
+  <text x="72" y="178" fill="#CBD5E1" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="23">以在线表格为工作台的自媒体内容自动化引擎</text>
   <text x="72" y="222" fill="#7DD3FC" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="16">热点采集  →  选题闸门  →  内容/配图  →  人工发布  →  数据回采  →  复盘与运营看板</text>
   <g transform="translate(860 62)">
     <rect x="0" y="0" width="270" height="158" rx="14" fill="#0B1220" stroke="#1E293B"/>
