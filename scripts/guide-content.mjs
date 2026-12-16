@@ -64,7 +64,13 @@ export const GUIDE = [
     guide_id: 'g-help-1',
     section: '规则与求助',
     title: '出问题找谁 / 管理员命令',
-    steps: '飞书授权每 7 天过期：管理员在 Mac 终端跑 `npm run health`，按提示在浏览器点授权。\n看 Worker 是否在跑：`npm run status`；改配置：`npm run config-wizard`（中文菜单：AI KEY / 生图 KEY / 发布平台）。\n每天 10:25 自动生成运营日报到 `local/reports/daily-日期.md`。',
+    steps: '飞书授权每 7 天过期：管理员在 Mac 终端跑 `npm run health`，按提示在浏览器点授权。\n看 Worker 是否在跑：`npm run status`；改配置：`npm run config-wizard`（中文菜单：AI KEY / 生图 KEY / 发布平台）。\n自定义定时节奏：`npm run schedule`（查看）/ `npm run schedule -- --set metrics-check "30 21 * * *"`（修改，重启 Worker 生效）。\n每天 10:25 自动生成运营日报到 `local/reports/daily-日期.md`。',
     tips: '团队同事不需要跑任何命令，遇到问题群里 @管理员。',
+  },
+  {
+    guide_id: 'g-disclaimer',
+    section: '规则与求助',
+    title: '免责声明',
+    steps: '本工具是非官方开源辅助工具，与飞书及各内容平台无隶属或合作关系。自动化操作存在账号风控/限流/封号/平台改版等风险；AI 生成内容可能有误，发布前请人工核对事实与合规。完整条款见仓库 DISCLAIMER.md；使用即表示同意。',
   },
 ];

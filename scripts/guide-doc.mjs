@@ -68,7 +68,9 @@ function renderMarkdown() {
   }
 
   lines.push('---', '');
-  lines.push('需要改配置（AI KEY、发布平台、定时时间）？找管理员在 Mac 终端跑 `npm run config-wizard`，全程中文菜单，不用写代码。');
+  lines.push('需要改配置（AI KEY、发布平台）？找管理员跑 `npm run config-wizard`；调整定时节奏：`npm run schedule`（详见 README「自定义定时」）。');
+  lines.push('');
+  lines.push('> **免责声明**：本工具为非官方开源辅助工具，与飞书及各平台无隶属关系。自动化操作存在账号风控/限流/封号等风险；AI 内容发布前请人工核对。完整条款见仓库 `DISCLAIMER.md`。');
   lines.push('');
   return lines.join('\n');
 }

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-label="MediaOps — 飞书原生的自媒体内容自动化引擎">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/><stop offset="0.55" stop-color="#0F1B2D"/><stop offset="1" stop-color="#12302A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#34D399"/><stop offset="1" stop-color="#60A5FA"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="280" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="280" rx="20" fill="url(#grid)"/>
+  <circle cx="1090" cy="46" r="150" fill="#34D399" opacity="0.08"/>
+  <circle cx="1160" cy="250" r="110" fill="#60A5FA" opacity="0.08"/>
+  <text x="72" y="108" fill="#FFFFFF" font-family="'SF Pro Display','PingFang SC','Segoe UI',sans-serif" font-size="54" font-weight="700" letter-spacing="1">MediaOps</text>
+  <rect x="72" y="128" width="120" height="4" rx="2" fill="url(#accent)"/>
+  <text x="72" y="178" fill="#CBD5E1" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="23">以飞书多维表格为工作台的 自媒体内容自动化引擎</text>
+  <text x="72" y="222" fill="#7DD3FC" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="16">热点采集  →  选题闸门  →  内容/配图  →  人工发布  →  数据回采  →  复盘与运营看板</text>
+  <g transform="translate(860 62)">
+    <rect x="0" y="0" width="270" height="158" rx="14" fill="#0B1220" stroke="#1E293B"/>
+    <rect x="18" y="22" width="86" height="10" rx="5" fill="#34D399" opacity="0.9"/>
+    <rect x="112" y="22" width="52" height="10" rx="5" fill="#334155"/>
+    <rect x="172" y="22" width="76" height="10" rx="5" fill="#334155"/>
+    <rect x="18" y="50" width="110" height="36" rx="7" fill="#12302A" stroke="#34D399" stroke-opacity="0.35"/>
+    <rect x="138" y="50" width="110" height="36" rx="7" fill="#12233A" stroke="#60A5FA" stroke-opacity="0.35"/>
+    <rect x="18" y="98" width="68" height="44" rx="7" fill="#0F172A" stroke="#243247"/>
+    <rect x="96" y="98" width="68" height="44" rx="7" fill="#0F172A" stroke="#243247"/>
+    <rect x="174" y="98" width="74" height="44" rx="7" fill="#0F172A" stroke="#243247"/>
+    <rect x="28" y="112" width="34" height="6" rx="3" fill="#34D399" opacity="0.7"/>
+    <rect x="106" y="112" width="26" height="6" rx="3" fill="#60A5FA" opacity="0.7"/>
+    <rect x="184" y="112" width="40" height="6" rx="3" fill="#94A3B8" opacity="0.6"/>
+  </g>
+</svg>

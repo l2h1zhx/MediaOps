@@ -43,7 +43,8 @@
     "guide-doc": "node --no-warnings scripts/guide-doc.mjs",
     "chain:check": "node --no-warnings scripts/chain-check.mjs",
     "test": "node --no-warnings scripts/dev/run-tests.mjs",
-    "test:live": "node --no-warnings scripts/dev/run-tests.mjs --live"
+    "test:live": "node --no-warnings scripts/dev/run-tests.mjs --live",
+    "schedule": "node --no-warnings scripts/schedule.mjs"
   },
   "dependencies": {},
   "devDependencies": {},

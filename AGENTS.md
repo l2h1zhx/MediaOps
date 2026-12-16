@@ -56,11 +56,13 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 ## 当前状态快照（2026-12-15）
 
-- 测试 16/16 离线 + 9 项浏览器组；worker 11 job 全绿；代码全部已提交；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
+- 测试 17/17 离线 + 9 项浏览器组；worker 11 job 全绿；代码全部已提交；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
 
 ## 最近变更（倒序，每条一行）
+
+- **12-16 自定义定时 + 免责声明 + README 开源化重写**：新增 config/schedules.example.json + config/schedules.json（gitignore）+ `npm run schedule`（--set/--off/--reset/--init，非法 cron 回退告警）；main 启动时 applyJobSchedule；wizard 菜单 4 改实际值；新增 DISCLAIMER.md（README/使用手册/小白手册同步）；新增 docs/assets/banner.svg；README 按热门开源项目风格重写（banner+徽章+目录+mermaid+快速开始+自定义定时+数据模型+文档）；测试 17 组（新增 test-schedule-config）；GitHub MCP 本轮工具未暴露/调用 isError，待重连
 
 - **12-16 上线前清理与开源整理**：备份后清空飞书业务表（trends 321/topics 55/contents 50/calendar 19/publish_records 2/content_metrics 6）与本地运行时/旧备份/队列；保留账号（重置粉丝统计+去后缀）与采集配置；测试/脱敏/空库兼容（chain-check 空库跳过）；重写 README，新增 CONTRIBUTING/SECURITY，个人路径/姓名/真实 Base/Table ID 脱敏，package 元数据；离线测试 16 组（2 个实号 links 测试归入 live 组）
 

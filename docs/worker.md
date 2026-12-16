@@ -39,6 +39,19 @@ node scripts/worker-ctl.mjs enqueue health-check   # 手动投一个任务
 node scripts/worker-ctl.mjs drop 12        # 删掉一条队列记录
 ```
 
+## 自定义定时
+
+用户不改代码即可覆盖任意 job 的 cron：编辑 `config/schedules.json`（模板 `config/schedules.example.json`，已 gitignore）。
+
+```bash
+npm run schedule                                      # 查看当前 cron 与下次触发
+npm run schedule -- --set metrics-check "30 21 * * *" # 改单个
+npm run schedule -- --off topic-plan                  # 停用
+npm run schedule -- --reset [job]                     # 恢复默认
+```
+
+实现：`worker/scheduler/schedule-config.mjs` 在启动时把覆盖应用到 `jobMap()`；非法 cron 自动回退默认并告警；改完需重启 Worker 生效。
+
 ## 队列机制
 
 这些机制都在 `worker/queue/queue.mjs`，改之前先读懂。

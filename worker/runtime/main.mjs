@@ -35,6 +35,7 @@ import { openDb } from '../queue/db.mjs';
 import { Queue } from '../queue/queue.mjs';
 import { Consumer } from '../queue/consumer.mjs';
 import { Scheduler } from '../scheduler/scheduler.mjs';
+import { applyJobSchedule, loadScheduleOverrides } from '../scheduler/schedule-config.mjs';
 import { createStateStore } from '../scheduler/state.mjs';
 import { jobMap } from '../jobs/index.mjs';
 import { initLogger, logger } from './logger.mjs';
@@ -108,7 +109,9 @@ async function main() {
       ? catchUpMin * 60 * 1000
       : undefined,
   });
-  for (const job of jobs.values()) scheduler.register(job);
+  // 用户自定义定时（config/schedules.json，可选）：不写就用各 job 代码默认；非法覆盖 warn 后回退
+  const scheduleOverrides = loadScheduleOverrides((m) => logger.warn(m));
+  for (const job of jobs.values()) scheduler.register(applyJobSchedule(job, scheduleOverrides, (m) => logger.warn(m)));
 
   const consumer = new Consumer({
     queue,

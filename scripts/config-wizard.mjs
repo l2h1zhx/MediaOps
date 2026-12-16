@@ -9,13 +9,16 @@
  *   - 平台开关 → config/config.json 的 publish.disabled（每次发布/采集现读）
  *   - Worker 重试/超时 → config/config.json 的 worker 段
  *   - 账号矩阵 → config/account-matrix.json（从模板创建）
- *  Job 的定时时间写在代码里，菜单 4 只展示不改（避免改了没用）。
+ *  定时时间可用 `npm run schedule -- --set <job> "<cron>"` 自定义（写 config/schedules.json），菜单 4 展示当前实际值。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
+import { jobMap } from '../worker/jobs/index.mjs';
+import { applyJobSchedule, loadScheduleOverrides, SCHEDULE_PATH } from '../worker/scheduler/schedule-config.mjs';
+import { describeCron } from '../worker/scheduler/cron.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_JSON = path.join(ROOT, 'config', 'config.json');
@@ -39,13 +42,6 @@ const PLATFORM_CN = {
   bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号', kuaishou: '快手',
 };
 
-// Job 真实 cron（来自 worker/jobs/*.mjs，展示用；要改由管理员改代码）
-const JOBS = [
-  ['热点采集', '每 30 分钟'], ['选题评估', '每小时整点'],
-  ['发布准备', '每小时整点'], ['数据回采+复盘', '每天 09:00'],
-  ['运营日报', '每天 09:00'], ['日程扫描', '每 2 分钟'], ['健康检查', '每 5 分钟'],
-];
-
 const MENU = `
 ========================================
  MediaOps 配置向导（中文 · 零代码）
@@ -53,7 +49,7 @@ const MENU = `
  1. 模型 KEY（文本 AI 密钥）
  2. 生图 KEY（图片 AI 密钥）
  3. 发布平台（启用/停用哪些平台）
- 4. 定时任务时间表（查看，不可改）
+ 4. 定时任务时间表（查看当前 cron，改法见说明）
  5. Worker 参数（重试延迟/超时）
  6. 账号矩阵（创建/查看配置）
  7. 查看当前全部配置
@@ -117,12 +113,22 @@ async function editPlatforms() {
   console.log(`✅ 已更新：${changed.join('，')}（下次发布/采集即生效）`);
 }
 
-/** 查看定时任务时间表（cron 在代码里，不可改） */
+/** 查看当前定时任务（默认/自定义） */
 function showSchedule() {
+  const overrides = loadScheduleOverrides((m) => console.log(' ! ' + m));
   console.log('\n========== 定时任务时间表 ==========');
-  for (const [name, when] of JOBS) console.log(`  ${name.padEnd(16)} ${when}`);
-  console.log('\n  说明：这些时间写在各 job 代码里，不能通过本向导改。');
-  console.log('  要调整频率，由管理员修改 worker/jobs/ 下对应文件的 cron 后重启 Worker。');
+  for (const job of jobMap().values()) {
+    const j = applyJobSchedule(job, overrides, (m) => console.log(' ! ' + m));
+    const when = j.enabled ? (j.cron || `每 ${j.everySeconds} 秒`) : '已停用';
+    const src = j.scheduleSource === 'custom' ? ' [自定义]' : '';
+    console.log(`  ${job.name.padEnd(16)} ${when}${src}  ${j.cron ? describeCron(j.cron) : ''}`);
+  }
+  console.log('\n  自定义（按自己的节奏，不用改代码）：');
+  console.log('    npm run schedule                                # 查看完整表 + 下次触发时间');
+  console.log('    npm run schedule -- --set metrics-check "30 20 * * *"');
+  console.log('    npm run schedule -- --off topic-plan           # 停用');
+  console.log('    npm run schedule -- --reset [job]              # 恢复默认');
+  console.log(`  写入 ${SCHEDULE_PATH}（config/schedules.json），重启 Worker 生效。`);
   console.log('====================================');
 }
 

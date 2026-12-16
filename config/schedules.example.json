@@ -1,0 +1,16 @@
+{
+  "//": "可选用户定时。复制为 config/schedules.json（已被 gitignore）后修改；值为标准 5 段 cron（分 时 日 月 周，本机时区）；写 \"off\" 停用；未列出的 job 用代码默认。改完重启 Worker 生效。",
+  "schedules": {
+    "health-check": "17 * * * *",
+    "scan-calendar": "*/15 * * * *",
+    "collect-trends": "0 10,20 * * *",
+    "topic-plan": "0 * * * *",
+    "topic-review": "20 * * * *",
+    "autoproduce": "*/10 * * * *",
+    "publish-check": "0 * * * *",
+    "metrics-check": "30 20 * * *",
+    "daily-report": "25 10 * * *",
+    "trend-archive": "30 3 * * 0",
+    "data-retention": "45 3 * * 0"
+  }
+}
