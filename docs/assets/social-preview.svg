@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="MediaOps — 在线表格当工作台，电脑当引擎">
+  <defs>
+    <linearGradient id="sp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="0.55" stop-color="#0E1E31"/>
+      <stop offset="1" stop-color="#0F3B3C"/>
+    </linearGradient>
+    <linearGradient id="sp-flow" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="0.5" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+    <pattern id="sp-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#sp-bg)"/>
+  <rect width="1280" height="640" fill="url(#sp-grid)"/>
+  <circle cx="1120" cy="90" r="220" fill="#34D399" opacity="0.08"/>
+  <circle cx="1180" cy="560" r="180" fill="#60A5FA" opacity="0.07"/>
+
+  <!-- Logo mark -->
+  <g transform="translate(96 96)">
+    <rect x="0" y="0" width="148" height="148" rx="38" fill="#0B1220"/>
+    <rect x="0.75" y="0.75" width="146.5" height="146.5" rx="37.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <g transform="translate(74 74) scale(1.18) translate(-80 -80)">
+      <g fill="none" stroke="url(#sp-flow)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M40 52 L64 80 L40 108"/>
+        <path d="M72 52 L96 80 L72 108"/>
+      </g>
+      <path d="M104 54 C104 50.4 107.9 48.5 110.8 50.5 L137 77.3 C138.9 79.2 138.9 80.8 137 82.7 L110.8 109.5 C107.9 111.5 104 109.6 104 106 Z" fill="url(#sp-flow)"/>
+    </g>
+  </g>
+
+  <text x="284" y="150" fill="#FFFFFF" font-family="'SF Pro Display','PingFang SC','Segoe UI',sans-serif" font-size="64" font-weight="700" letter-spacing="1">MediaOps</text>
+  <text x="284" y="208" fill="#94A3B8" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="26">在线表格当工作台，电脑当引擎</text>
+  <rect x="284" y="238" width="120" height="4" rx="2" fill="url(#sp-flow)"/>
+
+  <text x="96" y="348" fill="#FFFFFF" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="600">把自媒体运营跑成一条自动流水线</text>
+
+  <g font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="23" fill="#7DD3FC">
+    <text x="96" y="412">热点采集  →  选题分流  →  内容配图  →  发布排期  →  回采复盘</text>
+  </g>
+
+  <g font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="22" fill="#CBD5E1">
+    <text x="96" y="486">你只需要：在表格里审题 · 在浏览器里点发布</text>
+    <text x="96" y="530" fill="#94A3B8">不装 App  ·  不买服务器  ·  不用 npm install  ·  MIT 开源</text>
+  </g>
+</svg>

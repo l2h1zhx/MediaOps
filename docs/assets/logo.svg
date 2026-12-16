@@ -1,42 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="MediaOps logo">
   <defs>
-    <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="mo-bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0B1220"/>
-      <stop offset="0.55" stop-color="#0F1B2D"/>
-      <stop offset="1" stop-color="#12302A"/>
+      <stop offset="0.55" stop-color="#0E1E31"/>
+      <stop offset="1" stop-color="#0F3B3C"/>
     </linearGradient>
-    <linearGradient id="lg-accent" x1="0" y1="0" x2="1" y2="0">
+    <linearGradient id="mo-flow" x1="0" y1="0" x2="1" y2="0.8">
       <stop offset="0" stop-color="#34D399"/>
-      <stop offset="1" stop-color="#60A5FA"/>
+      <stop offset="0.5" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="mo-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
 
-  <rect x="6" y="6" width="148" height="148" rx="34" fill="url(#lg-bg)"/>
-  <rect x="6" y="6" width="148" height="148" rx="34" fill="none" stroke="#1E293B" stroke-width="1"/>
+  <!-- 圆角方形底 -->
+  <rect x="6" y="6" width="148" height="148" rx="38" fill="url(#mo-bg)"/>
+  <rect x="6" y="6" width="148" height="148" rx="38" fill="url(#mo-sheen)"/>
+  <rect x="6.75" y="6.75" width="146.5" height="146.5" rx="37.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12"/>
 
-  <!-- 表格网格 -->
-  <g transform="translate(34 46)">
-    <rect x="0" y="0" width="92" height="68" rx="10" fill="#0B1220" stroke="#243247"/>
-    <rect x="0" y="0" width="92" height="20" rx="10" fill="#12233A"/>
-    <line x1="0" y1="20" x2="92" y2="20" stroke="#243247"/>
-    <line x1="30" y1="20" x2="30" y2="68" stroke="#243247"/>
-    <line x1="61" y1="20" x2="61" y2="68" stroke="#243247"/>
-    <line x1="0" y1="36" x2="92" y2="36" stroke="#243247"/>
-    <line x1="0" y1="52" x2="92" y2="52" stroke="#243247"/>
-    <!-- 已完成的单元格 -->
-    <rect x="8" y="27" width="14" height="5" rx="2.5" fill="#34D399"/>
-    <rect x="39" y="27" width="14" height="5" rx="2.5" fill="#60A5FA"/>
-    <rect x="70" y="27" width="14" height="5" rx="2.5" fill="#94A3B8" opacity="0.7"/>
-    <rect x="8" y="43" width="14" height="5" rx="2.5" fill="#60A5FA"/>
-    <rect x="39" y="43" width="14" height="5" rx="2.5" fill="#34D399"/>
-    <rect x="8" y="59" width="14" height="4" rx="2" fill="#94A3B8" opacity="0.5"/>
-    <rect x="39" y="59" width="14" height="4" rx="2" fill="#94A3B8" opacity="0.5"/>
-    <rect x="70" y="59" width="14" height="4" rx="2" fill="#94A3B8" opacity="0.35"/>
-  </g>
-
-  <!-- 流转箭头 -->
-  <g transform="translate(114 96)">
-    <circle cx="16" cy="16" r="18" fill="url(#lg-accent)"/>
-    <path d="M9 16 H22 M17 10 L23 16 L17 22" fill="none" stroke="#0B1220" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 内容流水线：两道前进箭头 + 播放键 -->
+  <g transform="translate(80 80) scale(1.18) translate(-80 -80)">
+    <g fill="none" stroke="url(#mo-flow)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M40 52 L64 80 L40 108"/>
+      <path d="M72 52 L96 80 L72 108"/>
+    </g>
+    <path d="M104 54 C104 50.4 107.9 48.5 110.8 50.5 L137 77.3 C138.9 79.2 138.9 80.8 137 82.7 L110.8 109.5 C107.9 111.5 104 109.6 104 106 Z" fill="url(#mo-flow)"/>
   </g>
 </svg>
