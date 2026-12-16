@@ -43,7 +43,7 @@ export class MetricsService {
    * @param {object} [opts] { gateway }
    */
   constructor(opts = {}) {
-    this.ai = opts.gateway || null;
+    this.ai = opts.gateway || createGateway();
   }
 
   // ---------- 查询 ----------
