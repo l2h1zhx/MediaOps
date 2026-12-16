@@ -331,7 +331,7 @@ export const TABLES = {
       { name: 'd30_views', type: T.NUMBER, core: false },
       { name: 'd30_interaction_value', type: T.NUMBER, core: false },
       // 最新一次 AI 复盘（多周期观点历史进本地归档，不在飞书重复存）
-      { name: 'review_period', type: T.SELECT, options: ['D1', 'D3', 'D7', 'D30'], core: false },
+      { name: 'review_period', type: T.SELECT, options: ['第1天', '第3天', '第7天', '第30天'], core: false },
       { name: 'performance_summary', type: T.TEXT, core: false },
       { name: 'next_actions', type: T.TEXT, core: false },
       { name: 'reviewed_at', type: T.DATETIME, core: false },
