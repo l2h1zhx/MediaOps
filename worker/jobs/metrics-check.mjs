@@ -45,8 +45,9 @@ export default {
       const cal = await list('content_calendar', { all: true }).catch(() => []);
       const pubs = await list('publish_records', { all: true }).catch(() => []);
       const now = Date.now();
-      const due = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now + 15 * 60000).length;
-      const overdue = cal.filter((c) => first(c.status) === '待发布' && c.scheduled_at && new Date(c.scheduled_at).getTime() < now).length;
+      const OPEN = ['待发布', '去发布'];
+      const due = cal.filter((c) => OPEN.includes(first(c.status)) && c.scheduled_at && new Date(c.scheduled_at).getTime() < now + 15 * 60000).length;
+      const overdue = cal.filter((c) => OPEN.includes(first(c.status)) && c.scheduled_at && new Date(c.scheduled_at).getTime() < now).length;
       const attention = pubs.filter((p) => p.need_attention === true).length;
       const roll = await list('content_metrics', { all: true }).catch(() => []);
       const accs = await list('accounts', { all: true }).catch(() => []);

@@ -1,7 +1,7 @@
 # AGENTS.md — AI 接手手册
 
 **任何 AI（Claude Code / Cursor / Codex / WorkBuddy / 其他）接手本项目，先读完这一页。**
-最后更新：2026-12-16。历史决策依据在 `docs/`，架构总览在 `docs/architecture.md`，`README.md` 只面向使用者。
+最后更新：2026-12-18。历史决策依据在 `docs/`，架构总览在 `docs/architecture.md`，`README.md` 只面向使用者。
 
 ## 版本号规则（内部，不写入 README/About）
 
@@ -17,7 +17,7 @@
 1. **AI 底图零文字**：必须「正向描述 + 强负向尾巴 + 显式禁止空白占位区」，service 层统一补。弱否定无效（「不要出现文字」单独出现挡不住）。
 2. **发布「假成功」**：`setFileInputFiles` 静默忽略不存在的路径；判据选错元素恒真/恒假。报「找不到 X」先 dump 真实 DOM，别猜。
 3. **绝不 `toISOString()`** 做页面时间；标识符落盘前必 grep 垃圾串。
-4. **浏览器两种**：发布=有头（人工点按钮），回采/采集=**无头**（`cdp.ensureChrome({headless})`，采完 `shutdownChrome()`）。采集前查 9333：空闲才启无头、采完关；被占复用不关。**绝不允许后台路径开有头浏览器**（开机弹 Chrome 就是这个事故）。
+4. **浏览器两种**：发布=有头（人工点按钮），回采/采集=**无头**（`cdp.ensureChrome({headless})`，采完 `shutdownChrome()`）。采集前查 9333：空闲才启无头、采完关；被占复用不关。**绝不允许后台路径开有头浏览器**（开机弹 Chrome 就是这个事故）—— 唯一例外是「去发布」：它是人在表格里点的明确指令（只处理一条、`goTask` 先查端口上不是无头实例才起有头、失败就推「失败」绝不反复弹）。
 5. **飞书英文字段名坑**：新建英文字段（如 `cover_template`）必须在 `adapters/feishu/field-cn.mjs` 的 EXACT 表里**中英同名**映射，否则写入报 not_found 800030201。已踩三次。
 6. **飞书 list 有缓存快照**：刚写完立刻 list 可能读到旧数据，验证读写要拉新。
 7. **规则类代码必须用真实数据实测**：正则误判（单字「别」「从…到」）只看代码看不出来，跑真实样例才暴露。误判案例固化进测试。
@@ -29,7 +29,7 @@
 
 ```bash
 npm test                # 离线测试 18 项，改完代码必须跑（几秒）
-npm test:live           # 浏览器组 7 项（需 Chrome 登录态 + CDP 9333）
+npm test:live           # 浏览器组 9 项（需 Chrome 登录态 + CDP 9333）
 npm run once            # 全部 job 跑一遍再退出（改完 worker 代码先验证）
 npm run health          # 自检
 npm run card:set -- <id> --png --write    # 出整套配图
@@ -40,7 +40,7 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 
 - **8 个 job** 在 `worker/jobs/index.mjs` 注册（dispatch / topics / maintenance 为合并聚合 job）；调度器补跑窗口 2h
 - **发布底座只有一套**：`services/publisher`（原生 CDP，无插件通道、无 driver 分派）；采集器在 `services/publisher/metrics.mjs`，平台开关在 `config.publish.disabled`
-- **状态机（已简化）**：topics.status（待拍板 → AI 审核 → 已通过/已放弃 → 创作中 → 已完成；decision 列与 topic-sync 已删）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（待发布/已完成/放弃/失败）
+- **状态机（已简化）**：topics.status（待拍板 → AI 审核 → 已通过/已放弃 → 创作中 → 已完成；decision 列与 topic-sync 已删）→ contents.review_status（autoproduce 直写「通过」）→ calendar.status（待发布 → 去发布 → 已完成/放弃/失败；**去发布 = 表驱动的发布开关**：人把状态改成它，dispatch 才真实执行 goTask 起有头 Chrome 填表停在提交前，程序不点发布按钮；失败推「失败」，等待确认留在「去发布」靠防重防重复起浏览器）
 - **链接回读已接线**：metrics-check → collectAll 内 `_syncStaleLinks`（过 30 分钟没 post_url 自动无头回读）→ 回读成功当天即采数据
 - **每日上限**：`MEDIAOPS_DAILY_PUBLISH`（默认 3）节流建任务；排期槽 20:00/20:15/20:30…
 - **封面三层 cascade**：正则强信号直接判 → statement 兜底=灰区 → AI 批量仲裁只升不降 fail-open（`cover_template` 字段）
@@ -59,13 +59,17 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 | docs/发布操作清单.md | 人工发布步骤 |
 | docs/research/ | 调研稿归档（对标结论在 content-rules-benchmark） |
 
-## 当前状态快照（2026-12-15）
+## 当前状态快照（2026-12-18）
 
-- 测试 17/17 离线 + 9 项浏览器组；worker 8 job 全绿；代码全部已提交；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
+- 测试 18/18 离线 + 9 项浏览器组；worker 8 job 全绿；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
+- 发布状态机：`待发布 → 去发布 → 已完成 / 放弃 / 失败`（5 状态；`去发布` 已同步到线上表选项）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
+- 待办：launchd Worker 需重启才能加载「去发布」新代码（`launchctl kickstart -k gui/$(id -u)/com.mediaops.worker`）
 
 ## 最近变更（倒序，每条一行）
+
+- **12-18 「去发布」表驱动发布**：日历加第 5 状态「去发布」（`CALENDAR_STATUS` + 线上字段 `+field-update` 加 Green 选项）；`publish-service` 新增 `findGoTasks()` / `goTask()`（准备中占位 + `INFLIGHT_MIN=45` 宽限期防重、无头占用时 `deferred`、失败推日历「失败」、`realSchedule()` 真实执行一律立即发布）；`publish-check` 每轮只真实执行最早一条「去发布」；`metrics-service._syncStaleLinks` 的 PENDING 加去发布；日报 / metrics-check / autoproduce / reschedule-calendar 口径同步；guide-content（飞书手册重生成）、docs（feishu-schema/setup-guide/architecture/operations/worker/小白使用手册/发布操作清单）、preview-calendar.svg、schema.json 同步；新增离线测试 `test-go-publish`（18 项）
 
 - **12-16 job 精简 11→8 + 版本号统一 v0.1.0 + README 加轻量对比**：新增聚合 job `dispatch`（scan-calendar + publish-check，`*/15 * * * *`）/ `topics`（topic-plan + topic-review，`0 * * * *`，评估完立刻分流）/ `maintenance`（trend-archive + data-retention，`30 3 * * 0` 顺序执行）；`worker/jobs/index.mjs` 注册表 11→8，子 job 文件保留作为可 import 模块；`config/schedules.example.json` 同步 8 个 job；`package.json` 1.0.0→0.1.0；README/docs 同步 8 job 与 v0.1.0，README 新增「为什么轻量」对比表；文档/脚本中旧 job 名示例改为新 job 名
 

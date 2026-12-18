@@ -52,18 +52,29 @@ npm run content -- --platform <master_id> xhs   # 母版 → 单平台版本
 
 ## 三、内容发布（P5）
 
-> 国内平台**不自动点最终发布按钮**，必须人工确认。真实发布依赖专用 Chrome + 发布助手扩展。
+> 国内平台**不自动点最终发布按钮**，必须人工确认。真实准备（起浏览器、填表单、停在提交前）依赖专用 Chrome（原生 CDP，无需任何扩展）。
+
+**表驱动方式（默认）**：在飞书「发布日历」把任务状态改成 **`去发布`**，Worker 的 `dispatch`（每 15 分钟）看到后真实执行一条：
+启动专用 Chrome → 打开平台创作页 → 填好标题/正文/配图/封面 → **停在「发布」按钮前**；
+结果写 `publish_records`（`等待人工确认`），日历留在 `去发布`（防重，不会重复起浏览器）。
+你在浏览器里核对后手动点「发布」，之后 `metrics-service` 回读链接成功会把日历推成 `已完成`。
+执行失败会把日历推 `失败` 并在发布记录写原因；修好后把状态改回 `去发布` 会重试。
 
 ```bash
 node scripts/publish.mjs --list                     # 列出待发布任务
 node scripts/publish.mjs --dry-run <task_id>        # dry-run：只编排不碰 Chrome
 node scripts/publish.mjs --due --dry-run            # 所有到期任务预演
-node scripts/publish.mjs <task_id>                  # 真实发布（人工确认后）
+node scripts/publish.mjs <task_id>                  # CLI 手动触发真实准备（同样停在提交前）
 ```
 
 - 发布编排走 `services/publisher`（原生 CDP 底座；`publish.json` 由 publish-service 直接生成，校验规格同一份 `core/project.mjs`）。
 - 不依赖任何浏览器扩展；工程目录在 `local/publish/<task_id>/`。
-- worker 的 `dispatch` job（每 15 分钟，内含 `publish-check`）只做 dry-run 准备，绝不自动发布。
+- worker 的 `dispatch` job（每 15 分钟，内含 `publish-check`）对到期的「待发布」只做 dry-run 准备（不碰 Chrome）；
+  **只有**人在表格里把状态改成「去发布」才真实执行，且一次只处理一条（其余下一轮），失败推「失败」防止反复弹浏览器。
+- 真实执行一律按「立即发布」填表（`publish.json` 不写定时），人点按钮就是现在发；不会因排期过期导致校验失败。
+- 一次只处理一条「去发布」（多条排队下一轮），且受 worker 单任务超时（`lock_timeout_seconds`，默认 600 秒）约束：
+  上传/转码超过 10 分钟会被超时打断，但 `publish_records` 会停在「准备中」，45 分钟宽限期内不会重复弹浏览器；
+  Chrome 里已填好的页面不会被关，可直接接着点发布。
 
 ## 四、数据回采与复盘（P6）
 
@@ -99,7 +110,7 @@ npm run daemon:install                     # 装机自启（macOS launchd）
 | job | 默认 cron | 做什么 |
 |---|---|---|
 | `health-check` | `17 * * * *` | 授权/表连通/队列清理 |
-| `dispatch` | `*/15 * * * *` | 扫日历、逾期提醒、放弃反推 + 准备到期发布工程（原 `scan-calendar` + `publish-check`） |
+| `dispatch` | `*/15 * * * *` | 扫日历、逾期提醒、放弃反推 + 准备到期发布工程 + 执行表格里标「去发布」的任务（起浏览器填好停在提交前）（原 `scan-calendar` + `publish-check`） |
 | `collect-trends` | `0 10,20 * * *` | 热点采集 |
 | `topics` | `0 * * * *` | 热点 AI 评估 → 8 道闸门自动分流（原 `topic-plan` + `topic-review`） |
 | `autoproduce` | `*/10 * * * *` | 生产内容/配图/建日历任务 |

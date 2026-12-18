@@ -59,14 +59,18 @@ export class DailyReportService {
     const yInter = yMetric.reduce((s, m) => s + ['new_likes', 'new_comments', 'new_saves', 'new_shares'].reduce((a, k) => a + (Number(m[k]) || 0), 0), 0);
 
     // 今日待办
+    // 「去发布」= 人已发令、系统真实准备中；它和「待发布」都属于还没发出去、等人处理的任务。
+    const OPEN = ['待发布', '去发布'];
     const dueOverdue = calendar.filter((c) => {
       const st = one(c.status);
-      return (st === '待发布' || st === '准备中') && c.scheduled_at && new Date(c.scheduled_at).getTime() < now.getTime() + 15 * 60_000;
+      return (OPEN.includes(st) || st === '准备中') && c.scheduled_at && new Date(c.scheduled_at).getTime() < now.getTime() + 15 * 60_000;
     });
     // 待办口径（2026-12-14）：内容审核已取消（autoproduce 直接建待发布），
     // 「待审核」统计里只剩母版（永远没人审）—— 改统计日历待发布，
     // 那是人工流程里唯一真正的动作：点发布。
-    const pendingPublish = calendar.filter((c) => one(c.status) === '待发布');
+    // 2026-12-17：「去发布」也是等人工点发布（浏览器已填好），一并计入。
+    const pendingPublish = calendar.filter((c) => OPEN.includes(one(c.status)));
+    const pendingGo = pendingPublish.filter((c) => one(c.status) === '去发布');
     const pendingDecision = topics.filter((t) => one(t.status) === '待拍板');
 
     // 选题建议：混排 + 三条标注（2026-12-10 调整）
@@ -143,7 +147,8 @@ export class DailyReportService {
       todos: {
         overdue: dueOverdue.length,
         due: dueOverdue.slice(0, 8).map((c) => ({ task_id: c.task_id, title: String(c.task_title || c.task_id || ''), at: String(c.scheduled_at || '').slice(0, 16) })),
-        pendingPublish: pendingPublish.slice(0, 8).map((c) => ({ title: String(c.task_title || c.task_id || ''), at: String(c.scheduled_at || '').slice(0, 16) })),
+        pendingPublish: pendingPublish.slice(0, 8).map((c) => ({ title: String(c.task_title || c.task_id || ''), at: String(c.scheduled_at || '').slice(0, 16), status: one(c.status) })),
+        pendingGo: pendingGo.length,
       },
       suggestions,
       regionCount,
@@ -179,7 +184,7 @@ export class DailyReportService {
     }
     if (d.todos.pendingPublish.length) {
       L.push(`### 待发布任务（${d.todos.pendingPublish.length} 条，人工点发布）`);
-      for (const t of d.todos.pendingPublish) L.push(`- [ ] ${t.title}（${t.at}）`);
+      for (const t of d.todos.pendingPublish) L.push(`- [ ] ${t.title}（${t.at}）${t.status === '去发布' ? ' · 已发令，浏览器里点发布' : ''}`);
       L.push('');
     }
     L.push('## 🎯 今日选题建议');

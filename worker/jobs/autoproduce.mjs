@@ -157,10 +157,12 @@ async function scheduleCalendar(versions, master, topic, log) {
     existingKeys = new Set(rows.map((r) => String(r.idempotency_key || '')).filter(Boolean));
     // 每日发布节流（2026-12-14 用户定 2~3 条/天）：当天「待发布」已满额就不再建任务，
     // 内容留着（review_status=通过），明天 autoproduce 再排 —— 细水长流不积压。
+    // 「去发布」也占当天名额（还没发出去，正在准备）。
     const today = new Date().toISOString().slice(0, 10);
+    const OPEN = ['待发布', '去发布'];
     pendingToday = rows.filter((r) => {
       const st = Array.isArray(r.status) ? r.status[0] : r.status;
-      return st === '待发布' && String(r.scheduled_at || '').slice(0, 10) >= today;
+      return OPEN.includes(st) && String(r.scheduled_at || '').slice(0, 10) >= today;
     }).length;
   } catch (e) {
     log.warn(`读发布日历失败，本轮跳过建任务（避免重复建）：${e.message}`);

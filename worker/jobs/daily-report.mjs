@@ -31,6 +31,7 @@ export default {
       summary: s,
       overdue: r.data.todos.overdue,
       pendingPublish: r.data.todos.pendingPublish.length,
+      pendingGo: r.data.todos.pendingGo,
       suggestions: r.data.suggestions.length,
     };
   },

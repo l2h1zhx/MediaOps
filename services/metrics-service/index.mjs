@@ -269,11 +269,11 @@ export class MetricsService {
       const calendar = await list('content_calendar', { all: true });
       const now = Date.now();
       const STALE_MS = 30 * 60_000;   // 发布时刻过了半小时还没链接 = 人已经点过发布但回读没跑
-      // 日历状态 2026-12-14 收敛为 4 个（待发布/已完成/放弃/失败），
-      // 「准备发布中/等待人工发布」从来没被写入过，从 PENDING 里一并删掉。
-      // 要回读链接的就是「过了发布时刻、状态还停在待发布」的 —— 已完成 说明
-      // 链接已经回读过了（syncLinks 成功会把 status 推到已完成），再查是重复。
-      const PENDING = ['待发布'];
+      // 日历状态 2026-12-17 起是 5 个（待发布/去发布/已完成/放弃/失败）。
+      // 要回读链接的就是「过了发布时刻、状态还停在待发布或去发布」的 —— 去发布 =
+      // 系统已起浏览器填好表单、人在浏览器里点了发布；链接还没回读，状态就停在去发布。
+      // 已完成 说明链接已经回读过了（syncLinks 成功会把 status 推到已完成），再查是重复。
+      const PENDING = ['待发布', '去发布'];
       const stale = calendar.filter((c) => {
         const st = typeof c.status === 'string' ? c.status : (Array.isArray(c.status) ? c.status[0] : '');
         const at = c.scheduled_at ? Date.parse(c.scheduled_at) : 0;

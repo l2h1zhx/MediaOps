@@ -5,7 +5,7 @@
  * 改完规则要手敲一长串 for 循环——漏跑是迟早的事。
  *
  * 分两组：
- *   npm test          离线组（17 个）：零外部依赖，任何机器几秒跑完，CI/回归都用它
+ *   npm test          离线组（18 个）：零外部依赖，任何机器几秒跑完，CI/回归都用它
  *   npm test:live     浏览器组（9 个）：需要 Chrome 登录态 + CDP 9333 与 local/publish 工程夹具，
  *                     平台 DOM 探针，只在真发布环境跑
  *
@@ -19,7 +19,7 @@ const DEV = path.dirname(fileURLToPath(import.meta.url));
 
 const OFFLINE = [
   'test-card-plan', 'test-copy-audit', 'test-cover-template', 'test-crop-top',
-  'test-overlay', 'test-presets',
+  'test-go-publish', 'test-overlay', 'test-presets',
   'test-scene', 'test-schedule-config', 'test-scheduler-catchup', 'test-service-native',
   'test-strip-meta', 'test-syncresult-keeps-link', 'test-title-angles',
   'test-topic-dup', 'test-topic-gate', 'test-topic-score', 'test-worker-lock',

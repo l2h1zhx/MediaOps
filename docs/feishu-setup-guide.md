@@ -362,7 +362,7 @@ lark-cli base +view-create --base-token <token> --table-id <tid> \
 - [ ] `config/config.json` 里 `base_app_token` 和 9 个 `table_id` 都是真实值（不是 `BAZxxx` / `tblXXXX`）
 - [ ] 跑了 `node scripts/verify-feishu.mjs`，**8 张表结构完整、自定义视图 3/3、无多余视图、仪表盘 2/2（11 组件）**
 - [ ] 打开 Base 顶部能看到「运营看板」两屏
-- [ ] `content_calendar` 的 `status` 有 4 个选项且顺序正确（待发布 / 已完成 / 放弃 / 失败）
+- [ ] `content_calendar` 的 `status` 有 5 个选项且顺序正确（待发布 / 去发布 / 已完成 / 放弃 / 失败）
 - [ ] 记下了 `refreshExpiresAt`，知道 7 天内要刷新一次授权
 
 全部打勾后，P1 阶段完成，可以进入 P2（Worker 开发）。

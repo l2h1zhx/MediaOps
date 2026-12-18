@@ -11,7 +11,7 @@
 ## 提交前检查
 
 ```bash
-npm test              # 17 组离线测试必须全绿
+npm test              # 18 组离线测试必须全绿
 npm run chain:check   # 链路自检（空库/正常库都应通过或有明确提示）
 npm run feishu:verify # 改动飞书 schema 时必跑
 ```

@@ -12,6 +12,10 @@
  *   日历状态已收缩为 4 个（待发布/已完成/放弃/失败），没有这个中间态；
  *   而且它从来没被任何代码写入过 —— NEEDS_HUMAN 集合恒为空，是死逻辑。
  *   「表填好了等人点发布」记在 publish_records.publish_status，不在这里。
+ *
+ * 2026-12-17：日历加回第 5 个状态「去发布」= 人在表格里授权真实准备的开关。
+ *   它不进入 TERMINAL（不是终态），所以仍算今日待办 / 逾期提醒 —— 直到人点完发布
+ *   链接回读成功推「已完成」为止。
  */
 
 import { list, update, parseDatetime, fmtDateTime, encSelect } from '../../adapters/feishu/records.mjs';

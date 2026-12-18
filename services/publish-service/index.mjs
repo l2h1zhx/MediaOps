@@ -10,14 +10,18 @@
  *
  * 对外接口：
  *   findDueTasks()              日历里「待发布」且 scheduled_at 已到的任务
+ *   findGoTasks()               日历里「去发布」的任务（人在表格里发令，允许提前/过期）
  *   prepareProject(task)        生成工程目录 + publish.json（不碰 Chrome）
  *   publishTask(task, {dryRun}) 执行发布（dryRun 只验证编排，不碰 Chrome）
+ *   goTask(task)                「去发布」一条任务：真实准备 + 写回（失败推日历「失败」）
  *   syncResult(task, result)    发布结果写回飞书
  *
  * 说明：
  *   - publish.json 由本模块直接生成（与 services/publisher/core/project.mjs 校验同一份规格），
  *     不依赖任何第三方发布助手插件
  *   - dryRun=true 时只走完编排逻辑，最后一步打日志不调 Chrome，用于验证
+ *   - 真实执行（dryRun=false）一律按「立即发布」填表（publish.json.schedule=null）：
+ *     人就在浏览器前点发布，不把定时开关设成未来时间，也不会被过期排期卡在校验上
  */
 
 import fs from 'node:fs';
@@ -40,6 +44,16 @@ const PUBLISH_DIR = path.join(ROOT, 'local', 'publish');
 const READY = '待发布';
 
 /**
+ * 日历里「去发布」= 表驱动的发布开关。
+ *
+ * 流到这里的路径：内容生产完建日历任务 → 状态「待发布」→ 到点 publish-check 只做 dry-run 准备
+ * → 人在飞书里把状态改成「去发布」→ dispatch 看到后真实执行（起浏览器、填表单、停在提交前）
+ * → 结果写 publish_records（等待人工确认）；链接回读成功后日历推「已完成」。
+ * 程序仍**不点**平台的发布按钮，最后一步永远由人在浏览器里点。
+ */
+const GO = '去发布';
+
+/**
  * 每轮最多准备几条。
  *
  * 为什么要有：prepareProject 每条都要下封面图 + 生成工程目录 + publish.json，
@@ -53,14 +67,27 @@ const MAX_PREPARE_PER_RUN = Number(process.env.MEDIAOPS_MAX_PREPARE_PER_RUN) || 
  * 超过这个天数还不准备的，一律跳过（只记日志，不改状态）。
  *
  * 为什么用「跳过」而不是写一个「逾期」状态：
- *   ① 日历状态已收缩为 4 个（待发布/已完成/放弃/失败），加第 5 个会让状态机
- *      重新长出分支，跟「极简」相悖；
+ *   ① 日历状态只有 待发布/去发布/已完成/放弃/失败 五个，逾期不是状态——
+ *      再加一个会让状态机重新长出分支，跟「极简」相悖；
  *   ② 逾期识别是 scan-calendar 的职责（它每 15 分钟报 overdue），这里再写一遍
  *      就是两套判据，容易不一致。
  * 跳过是最后一道闸：宁可让人在日历里看到「一直待发布」，也不要机器默默
  * 把一周前的旧稿当成新稿发出去。
  */
 const STALE_DAYS = Number(process.env.MEDIAOPS_STALE_PREPARE_DAYS) || 7;
+
+/**
+ * 「准备中」认领记录的有效期（分钟）。
+ *
+ * goTask 执行前先写一条 publish_status=准备中 占住防重闸；正常跑完会被
+ * syncResult 改成等待人工确认/失败。若留下「准备中」说明上一轮超时或进程崩了 ——
+ * 宽限期内不再起第二个浏览器（前一次的孤儿进程可能还在操作同一份登录态），
+ * 超过宽限期才放行重试。
+ *
+ * 要大于 dispatch 的单任务超时（consumer 的 taskTimeoutSeconds = config.worker
+ * .lock_timeout_seconds，默认 600 秒 = 10 分钟）；45 分钟留足视频上传/转码的余量。
+ */
+const INFLIGHT_MIN = 45;
 
 /** config.publish.disabled 里停用的平台（每次现读，配置向导改完即时生效） */
 function disabledPlatforms() {
@@ -233,6 +260,37 @@ export class PublishService {
     return picked.map((d) => d.rec);
   }
 
+  /**
+   * 日历里 status=去发布 的任务 —— 人在表格里把状态改成「去发布」= 明确授权
+   * 现在真实执行（起浏览器、填表、停在提交前）。
+   *
+   * 与 findDueTasks 的区别（刻意不加的闸门）：
+   *   · **不看到期时间**：人改状态就是「现在去」，提前或过期都照样执行；
+   *     过期任务的 schedule 在真实执行时会置 null 走立即发布（见 realSchedule）。
+   *   · **不设 STALE_DAYS 跳过**：状态是人的明确指令，机器不该替他否决。
+   *   · **不限条数**：一个「去发布」= 一次要弹浏览器让人点；一次执行多条会把
+   *     多个平台页面堆在一起，人分不清哪条是哪个。dispatch 每轮只取最早的 1 条。
+   *
+   * 平台停用仍然过滤（config.publish.disabled）—— 停用平台的适配器本身就不该跑。
+   *
+   * @returns {Promise<Array>} 日历记录，按 scheduled_at 升序（空时间排最后）
+   */
+  async findGoTasks() {
+    const rows = await list('content_calendar', {
+      filter: where(F.eq('status', encSelect(GO))),
+      all: true,
+    });
+    const disabled = disabledPlatforms();
+    const go = [];
+    for (const r of rows) {
+      if (disabled.includes(platformKey(pickSelect(r.platform)))) continue;
+      const sched = parseDatetime(r.scheduled_at);
+      go.push({ rec: r, at: sched ? sched.getTime() : Number.MAX_SAFE_INTEGER });
+    }
+    go.sort((a, b) => a.at - b.at);
+    return go.map((d) => d.rec);
+  }
+
   /** 按 content_id 取内容（平台版本或母版） */
   async getContent(contentId) {
     const rows = await list('contents', {
@@ -248,9 +306,10 @@ export class PublishService {
    * 为一条日历任务生成工程目录 + publish.json（不碰 Chrome）。
    * 每次编排都重新生成 publish.json（保留手动加的 skip），避免内容更新后还是旧数据。
    * @param {object} task content_calendar 记录
+   * @param {{real?: boolean}} [opts] real=true 表示马上要真实执行（见 realSchedule）
    * @returns {Promise<{dir, publishJson, coverInfo, contentId, schedule}>}
    */
-  async prepareProject(task) {
+  async prepareProject(task, opts = {}) {
     const taskId = task.task_id || task._record_id;
     const platform = platformKey(pickSelect(task.platform));
     const content = await this.getContent(task.content_id);
@@ -278,7 +337,11 @@ export class PublishService {
     const sched = await this._resolvedSchedule(task);
     task._stagger_shifted = sched.shifted;
     task._stagger_step = sched.step;
-    const schedule = sched.at ? fmtDateTime(sched.at) : null;
+    const planned = sched.at ? fmtDateTime(sched.at) : null;
+    // 真实执行（「去发布」/ CLI 直接发）一律立即发布，不把排期写进 publish.json ——
+    // 人就在浏览器前点按钮，填一个未来的定时时间既不符合语义，还会撞上
+    // publisher 的排期校验（必须晚于现在 2 小时以上），排期稍早一点就整批失败。
+    const schedule = opts.real ? realSchedule() : planned;
     const publishJson = this._writePublishJson(dir, content, platform, schedule);
 
     return {
@@ -658,7 +721,6 @@ export class PublishService {
     // 图文也走 native 底座（原生 xhs.mjs 有 image 通道，不依赖插件）。
     // 老实现走 ./xhs-image.mjs —— 那是给「插件时代」补的独立驱动，
     // 和 native 是两套 CDP 代码，出问题要修两遍。
-    const scheduleAt = prepared.schedule?.at || null;
     const pj2 = JSON.parse(JSON.stringify(pj));
     pj2.kind = 'image';
     pj2.images = images.map((p) => path.relative(dir, p));
@@ -808,7 +870,8 @@ export class PublishService {
     const taskId = task.task_id || task._record_id;
 
     // 防重保险 1（库状态）：已发布/待确认的任务不再重复执行，除非 force
-    if (!opts.force && !opts.dryRun) {
+    const real = !opts.dryRun;
+    if (!opts.force && real) {
       const existing = await list('publish_records', {
         filter: where(F.eq('task_id', taskId)),
         limit: 1,
@@ -819,11 +882,12 @@ export class PublishService {
       }
     }
 
-    const prepared = await this.prepareProject(task, { dryRun: opts.dryRun });
+    const prepared = await this.prepareProject(task, { real });
 
     // 错峰结果写回日历：否则界面上看到的定时时间还是原来的，
     // 实际 publish.json 里已经顺延，人会对不上号。只在真的变了才写，避免无谓更新。
-    if (prepared.schedule && prepared.schedule.changed && task._record_id) {
+    // 真实执行按立即发布走，排期已经不影响这一刻的行为，不回写。
+    if (!real && prepared.schedule && prepared.schedule.changed && task._record_id) {
       try {
         await update('content_calendar', task._record_id, {
           scheduled_at: encDatetime(prepared.schedule.at),
@@ -929,16 +993,121 @@ export class PublishService {
     const failedMsgs = (nativeRes?.failed || [])
       .map((f) => `${f.id}：${(f.logs || []).join('；')}`)
       .join(' | ');
+    // invalid = 工程校验不通过（publishProject 在开浏览器前就拦下），按失败处理并把原因带出来
+    const nativeFailed = nativeRes?.stage === 'failed' || nativeRes?.stage === 'invalid';
     return {
       taskId,
-      stage: nativeRes?.stage === 'failed' ? 'failed' : nativeAwaiting ? 'awaiting_user' : 'prepared',
+      stage: nativeFailed ? 'failed' : nativeAwaiting ? 'awaiting_user' : 'prepared',
       dir: prepared.dir,
       channel: `native(${nativeIds.join('/')})`,
       hubOut: nativeLog.join('\n').slice(0, 2000),
-      error: nativeRes?.stage === 'failed' ? (failedMsgs || nativeRes.error || undefined) : undefined,
+      error: nativeFailed ? (failedMsgs || nativeRes?.error || undefined) : undefined,
       cleanNote: cleanNote || undefined,
       note: nativeAwaiting ? '浏览器已填好表单，等待人工点发布（write_uncertain：不自动确认）' : undefined,
     };
+  }
+
+  /**
+   * 执行一条「去发布」任务（表驱动入口，dispatch 每轮调用）。
+   *
+   * 与直接 publishTask 的差别都在这里：
+   *   1. **认领占位**：真实执行前先 upsert 一条 publish_status=准备中；
+   *      publishTask 的防重闸对「准备中」不拦 —— 若上一轮超时/崩溃留下准备中，
+   *      正常情况下下次 dispatch 会再起一次浏览器（反复弹窗）。所以进 publishTask
+   *      之前先查：准备中且 last_sync_at 在 INFLIGHT_MIN 分钟内 → 跳过（可能还有孤儿
+   *      浏览器在操作），给日志说明；超过宽限期才放行重试。
+   *   2. **失败落点**：任何非等待人工确认的结局（failed / blocked / no_upload / 抛错）
+   *      都把 publish_records 写成失败，并把日历推「失败」—— 否则日历一直停在
+   *      「去发布」，dispatch 每 15 分钟重试一次，反复弹浏览器。日历「失败」不是
+   *      终态（scan-calendar 仍会提醒），人修好后把状态改回「去发布」再试一次。
+   *   3. skipped（已发布/等待确认）不写回，避免把「等待人工确认」刷成「准备中」。
+   *
+   * @param {object} task 日历记录（status=去发布）
+   * @returns {Promise<object>} { taskId, stage, calendar?, ... }
+   */
+  async goTask(task) {
+    const taskId = task.task_id || task._record_id;
+    const existing = await list('publish_records', {
+      filter: where(F.eq('task_id', taskId)),
+      limit: 1,
+    });
+    const cur = existing[0] || null;
+    const curStatus = cur ? pickSelect(cur.publish_status) : '';
+
+    // 等人工点发布 / 已发布 = 上一轮已经准备好，不重复起浏览器。日历若还停「去发布」，
+    // 等链接回读成功后 syncLinks 会推「已完成」；这里只提示不动状态。
+    if (curStatus === '已发布' || curStatus === '等待人工确认') {
+      return { taskId, stage: 'skipped', reason: `已存在记录且状态为「${curStatus}」，不重复起浏览器` };
+    }
+    // 准备中：上一轮执行中或超时留下 → 宽限期内不重起浏览器
+    if (curStatus === '准备中') {
+      const at = cur?.last_sync_at ? parseDatetime(cur.last_sync_at) : null;
+      const ageMin = at ? (Date.now() - at.getTime()) / 60_000 : Infinity;
+      if (ageMin < INFLIGHT_MIN) {
+        return {
+          taskId, stage: 'inflight',
+          reason: `上一轮仍在准备中（${Math.max(1, Math.round(ageMin))} 分钟前），宽限期 ${INFLIGHT_MIN} 分钟内不重复执行`,
+        };
+      }
+    }
+
+    // 端口上跑着无头实例（metrics-check 回采 / 上一轮残留）→ 不能复用它：
+    // publishProject 的 ensureChrome 看到端口活着会直接复用，那是无头浏览器，
+    // 人根本看不到浏览器、点不了发布。这轮先不动，日历留「去发布」下一轮再试。
+    if (await headlessAlive()) {
+      return {
+        taskId, stage: 'deferred',
+        reason: '专用 Chrome 正被无头采集占用，等采集结束下一轮再起浏览器（日历保持「去发布」）',
+      };
+    }
+
+    // 认领：先写准备中占位，再做真实执行。
+    const now = new Date();
+    const claim = {
+      publish_id: `p_${taskId}`,
+      task_id: taskId,
+      content_id: task.content_id,
+      account_id: task.account_id,
+      platform: encSelect(platformCN(platformKey(pickSelect(task.platform)))),
+      publish_status: encSelect('准备中'),
+      last_sync_at: encDatetime(now),
+      error_message: '',
+    };
+    await upsertByKey('publish_records', 'publish_id', claim);
+
+    let result;
+    try {
+      result = await this.publishTask(task, { force: true });
+    } catch (e) {
+      result = {
+        taskId, stage: 'failed',
+        error: String(e.message || e).slice(0, 800),
+        note: '去发布执行抛错',
+      };
+    }
+
+    if (result.stage === 'skipped') return result;
+
+    // prepared = 浏览器开了但没等到「待你发布」（no_upload：上传框没认成、表单没填成）。
+    // 对「去发布」来说这就是失败 —— 归成 failed 才能写失败状态、推日历「失败」。
+    if (result.stage === 'prepared') {
+      result = {
+        ...result,
+        stage: 'failed',
+        error: result.error || '表单没有填到「待你发布」（上传可能没成功或页面没进到编辑态）',
+      };
+    }
+
+    await this.syncResult(task, result);
+
+    // 日历落点：等人工确认 → 留在「去发布」（防重闸让下一轮 skipped）；
+    // 其它（失败/阻塞/没上传成功）→ 推「失败」，防止每 15 分钟重弹浏览器。
+    if (result.stage !== 'awaiting_user' && task._record_id) {
+      try {
+        await update('content_calendar', task._record_id, { status: encSelect('失败') });
+      } catch { /* 日历推进失败不影响已写回的发布记录 */ }
+    }
+    return result;
   }
 
   /** native 结果 → 可读日志行（写进 publish_records 的 hubOut 里） */
@@ -1091,6 +1260,38 @@ function pickSelect(v) {
   if (v === null || v === undefined) return '';
   if (Array.isArray(v)) return String(v[0] ?? '');
   return String(v);
+}
+
+/**
+ * 端口上的专用 Chrome 是不是无头实例（无头不能拿来让人点发布）。
+ * 端口没起 / 查询失败 → 返回 false（当作没有，让 publishTask 自己 ensureChrome 起有头）。
+ */
+async function headlessAlive(port = 9333) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(2000), redirect: 'error',
+    });
+    if (!r.ok) return false;
+    const j = await r.json();
+    return /HeadlessChrome/i.test(String(j?.['User-Agent'] || ''));
+  } catch { return false; }
+}
+
+/**
+ * 真实执行时 publish.json 里的 schedule：一律 null（立即发布）。
+ *
+ * 为什么不是「过期才置 null」而是统统置 null：
+ *   publishTask 跑到这里 = 人已经在浏览器前等着点发布。平台页面上的「定时发布」
+ *   开关若被填上时间，人点「发布」按钮也不是立刻发，而是进定时队列 —— 人以为
+ *   发出去了，其实要等好几天（auto 任务排期多是未来）。按立即发布填表，人点
+ *   按钮就是现在发。
+ *   顺带解决了排期校验：project.validate 要求 schedule 晚于现在 2 小时以上，
+ *   到点后的任务 schedule 早已过期，不置 null 会整批校验失败。
+ *
+ * dryRun 路径不走这里 —— 预演要看真实的排期，让它照常报排期校验问题。
+ */
+function realSchedule() {
+  return null;
 }
 
 /** 任务 id 转安全目录名 */
