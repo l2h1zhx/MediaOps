@@ -65,7 +65,6 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 - 发布状态机：`待发布 → 去发布 → 已完成 / 放弃 / 失败`（5 状态；`去发布` 已同步到线上表选项）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
 - **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
-- 待办：launchd Worker 需重启才能加载「去发布」新代码（`launchctl kickstart -k gui/$(id -u)/com.mediaops.worker`）
 
 ## 最近变更（倒序，每条一行）
 

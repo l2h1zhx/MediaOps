@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { list, F, where, encSelect, encDatetime, create, update, fmtDate } from '../adapters/feishu/records.mjs';
+import { list, fmtDate } from '../adapters/feishu/records.mjs';
 import { createTopicService } from './topic-service/index.mjs';
 import { sourceMetaOf, filterByRegion, countByRegion, REGION_LABEL } from './topic-service/source-meta.mjs';
 import { compareTopics } from './topic-service/score-spec.mjs';

@@ -8,7 +8,6 @@
  * 排开机前的点只能靠补跑追，追出来的日报永远是"昨天的旧数据"。
  */
 import { createDailyReportService } from '../../services/daily-report-service.mjs';
-import { updateTextBlock } from '../../services/dashboard-note.mjs';
 
 export default {
   name: 'daily-report',

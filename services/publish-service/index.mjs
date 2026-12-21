@@ -29,7 +29,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { list, get, update, create, upsertByKey, F, where, encSelect, encNumber, encDatetime, fmtDateTime, fmtDate, parseDatetime } from '../../adapters/feishu/records.mjs';
+import { list, update, upsertByKey, F, where, encSelect, encDatetime, fmtDateTime, parseDatetime } from '../../adapters/feishu/records.mjs';
 import { platformCN, platformKey } from '../../adapters/feishu/labels.mjs';
 import { loadMatrix, staggeredAt, stepFor } from './stagger.mjs';
 

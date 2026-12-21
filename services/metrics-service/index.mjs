@@ -27,7 +27,7 @@ import {
   list, get, create, update, upsertByKey,
   F, where, encSelect, encNumber, encDatetime, fmtDateTime, fmtDate, parseDatetime,
 } from '../../adapters/feishu/records.mjs';
-import { platformCN, platformKey, periodCN, periodKey, first } from '../../adapters/feishu/labels.mjs';
+import { platformCN, platformKey, periodCN, first } from '../../adapters/feishu/labels.mjs';
 import { createGateway } from '../ai-gateway.mjs';
 import { collectFollowers } from '../publisher/followers.mjs';
 

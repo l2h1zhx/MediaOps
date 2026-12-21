@@ -12,7 +12,6 @@
 // 那是发布动作，不应该出现在离线测试里。函数签名/调用关系不成立却没人发现，
 // 是靠这里钉住的（历史踩过：state 名写错、abi 缺失只在真跑才暴露）。
 import fs from 'node:fs';
-import path from 'node:path';
 import { CALENDAR_STATUS } from '../../adapters/feishu/schema.mjs';
 
 let pass = 0, fail = 0;
