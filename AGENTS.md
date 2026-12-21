@@ -1,7 +1,23 @@
 # AGENTS.md — AI 接手手册
 
 **任何 AI（Claude Code / Cursor / Codex / WorkBuddy / 其他）接手本项目，先读完这一页。**
-最后更新：2026-12-18。历史决策依据在 `docs/`，架构总览在 `docs/architecture.md`，`README.md` 只面向使用者。
+最后更新：2026-12-21。历史决策依据在 `docs/`，架构总览在 `docs/architecture.md`，`README.md` 只面向使用者。
+代码仓库：`/Users/lzh/MediaOps`（`main` 分支，origin `l2h1zhx/MediaOps`）。本页 + 仓库内文件就是全部交接材料，不依赖任何聊天记录。
+
+## 接手前置：环境与本机状态（代码在仓库里，这些不在）
+
+以下都是**运行依赖**，不在 git 里；新机器或授权过期时按这里恢复，别猜：
+
+1. **Node >= 22.5.0**（用到 `node:sqlite`）；零 npm 依赖，不用 `npm install`。
+2. **飞书 CLI**：`~/.workbuddy/binaries/node/cli-connector-packages/bin/lark-cli`（env `LARK_CLI` / `MEDIAOPS_LARK_CLI` 可覆盖）。用用户身份 OAuth（凭据由 CLI 存在 macOS Keychain，DPoP）；查状态 `lark-cli auth status`，续期 `lark-cli auth login --recommend`。Worker 所有飞书读写都经它，不自建应用。
+3. **本机配置（gitignore，换机器必须重建）**：
+   - `config/config.json` —— 真实 `feishu.base_app_token` / 8 个 `table_id` / `guide_block_doc_token` / `assets_folder_token`；模板 `config/config.example.json`，建表 `npm run feishu:setup`，校验 `npm run feishu:verify`，改完导出 `npm run feishu:export`。
+   - `config/account-matrix.json`（真实账号编号，模板 `*-example.json`）、`config/schedules.json`（自定义 cron，模板同上）。
+   - AI KEY 走环境变量（`config.models.*.api_key_env`，默认 `MEDIAOPS_TEXT_API_KEY` / `MEDIAOPS_IMAGE_API_KEY`）；无 KEY 用 `MEDIAOPS_AI_MOCK=1` 跑通链路。
+   - `local/` 全部是运行产物（队列 `queue.db`、日志、Chrome profile、工程目录、备份），**不是代码**，删了不影响源码，但会丢队列历史/登录态/草稿。
+4. **Worker 托管**：macOS launchd label `com.mediaops.worker`，plist `~/Library/LaunchAgents/com.mediaops.worker.plist`，日志 `local/logs/launchd.out.log` / `launchd.err.log`。装机 `npm run daemon:install`；重启 `launchctl kickstart -k gui/$(id -u)/com.mediaops.worker`；查状态 `npm run status` / `npm run alive` / `npm run daemon:status`；队列 `npm run dead` / `npm run retry`。
+5. **Chrome**：专用 profile `local/chrome-profile`，CDP 端口 9333；有头=发布（人工点按钮），无头=采集（自动关）。端口被占时复用、绝不关用户的浏览器。
+6. **接手第一步自检**（删聊天/换机器后跑）：`npm test` → `npm run health` → `npm run feishu:verify` → 看 `local/logs/launchd.out.log` 最后 20 行。四项全绿再动代码。
 
 ## 版本号规则（内部，不写入 README/About）
 
@@ -31,9 +47,11 @@
 npm test                # 离线测试 18 项，改完代码必须跑（几秒）
 npm test:live           # 浏览器组 9 项（需 Chrome 登录态 + CDP 9333）
 npm run once            # 全部 job 跑一遍再退出（改完 worker 代码先验证）
-npm run health          # 自检
+npm run health          # 自检（授权/表/队列）
+npm run feishu:verify   # 校验 8 表结构 + 视图 + 仪表盘
+npm run status          # Worker 队列状态；npm run dead / retry 看与重跑死任务
 npm run card:set -- <id> --png --write    # 出整套配图
-npm run publish -- <task_id>              # 发布（有头，人工确认）
+npm run publish -- <task_id>              # CLI 手动真实准备（默认方式是飞书里改状态为「去发布」）
 ```
 
 ## 架构速查（详见 docs/architecture.md）
@@ -59,14 +77,18 @@ npm run publish -- <task_id>              # 发布（有头，人工确认）
 | docs/发布操作清单.md | 人工发布步骤 |
 | docs/research/ | 调研稿归档（对标结论在 content-rules-benchmark） |
 
-## 当前状态快照（2026-12-18）
+## 当前状态快照（2026-12-21）
 
 - 测试 18/18 离线 + 9 项浏览器组；worker 8 job 全绿；飞书 8 表 / 136 字段 / 3 自定义视图（+8 默认表格）/ 1 屏仪表盘「运营看板」11 组件（verify 全绿）
+- 代码全部已提交并推送（`main` = `origin/main`），GitHub Actions CI success；本地 launchd Worker running（`com.mediaops.worker`）
 - 发布状态机：`待发布 → 去发布 → 已完成 / 放弃 / 失败`（5 状态；`去发布` 已同步到线上表选项）
 - 待观察：灰区仲裁真实触发效果（等新热点进生产）；互文校验 60% 阈值待样本校准
-- **硬时间点**：飞书 OAuth 每 7 天过期（下次 2026-12-21），到期跑 `lark-cli auth login --recommend`
+- **硬时间点**：飞书 user token `expiresAt=2026-12-21 16:00 +08:00`、`refreshExpiresAt=2026-12-28 14:00 +08:00`（`lark-cli auth status` 查）；过期跑 `lark-cli auth login --recommend`
+- **业务未闭环**：代码链路齐，但 topics 里仍有历史「待决策」数据、账号登录态/KEY 属本机资源；新热点进来才会验证灰区仲裁与互文阈值
 
 ## 最近变更（倒序，每条一行）
+
+- **12-21 冗余清理**：删 5 个模块里 9 个从未调用的 import（publish-service 的 get/create/encNumber/fmtDate、daily-report-service 的 F/where/encSelect/encDatetime/create/update、metrics-service 的 periodKey、daily-report job 的 updateTextBlock、go-publish 测试的 path）+ 已完成待办；版本号保持 0.1.0，18/18 测试与 CI 全绿（commit `62b08e8`）
 
 - **12-18 「去发布」表驱动发布**：日历加第 5 状态「去发布」（`CALENDAR_STATUS` + 线上字段 `+field-update` 加 Green 选项）；`publish-service` 新增 `findGoTasks()` / `goTask()`（准备中占位 + `INFLIGHT_MIN=45` 宽限期防重、无头占用时 `deferred`、失败推日历「失败」、`realSchedule()` 真实执行一律立即发布）；`publish-check` 每轮只真实执行最早一条「去发布」；`metrics-service._syncStaleLinks` 的 PENDING 加去发布；日报 / metrics-check / autoproduce / reschedule-calendar 口径同步；guide-content（飞书手册重生成）、docs（feishu-schema/setup-guide/architecture/operations/worker/小白使用手册/发布操作清单）、preview-calendar.svg、schema.json 同步；新增离线测试 `test-go-publish`（18 项）
 
