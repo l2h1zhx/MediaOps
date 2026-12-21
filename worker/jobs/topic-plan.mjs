@@ -1,7 +1,7 @@
 /**
  * AI 选题策划 job（吸收 Easel）
  *
- * 每小时：评估新采集的热点 → 七维打分 → 产出选题写飞书 topics 表（待决策）。
+ * 每小时：评估新采集的热点 → 七维打分 → 产出选题写飞书 topics 表（待拍板）。
  * AI 只给建议，新选题落 status=待拍板；topic-review 分流为已通过/已放弃。
  *
  * priority=5：必须低于 collect-trends 的 10。

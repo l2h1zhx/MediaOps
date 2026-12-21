@@ -68,17 +68,17 @@ async function main() {
   }
 
   if (has('--rescore')) {
-    // 库里有 214 条待决策选题还是旧口径分数（均值 7.29、标准差 0.24），
+    // 历史背景：当时库里有 214 条待拍板选题是旧口径分数（均值 7.29、标准差 0.24），
     // 规则换了两轮但数据没重算 —— 等于新规则一条都没上线。
     // 重评只改分，不动 decision：AI 出分，拍板归人。
     const { rescoreTopics } = await import('../services/topic-service/rescore.mjs');
     const limit = Number(val('--limit') || 0);
     const write = has('--write');
-    console.log(`重评待决策选题${write ? '（写回飞书）' : '（预览，不写）'}${limit ? `，本批 ${limit} 条` : ''}...`);
+    console.log(`重评待拍板选题${write ? '（写回飞书）' : '（预览，不写）'}${limit ? `，本批 ${limit} 条` : ''}...`);
     const t0 = Date.now();
     const r = await rescoreTopics({ write, limit, minOldScore: Number(val('--min-old') || 0) });
     if (r.error) { console.log('✗', r.error); return; }
-    console.log(`待决策 ${r.pending} 条：已重评过 ${r.alreadyRescored} 条，本批评 ${r.batchSize} 条，失败 ${r.failed} 条`);
+    console.log(`待拍板 ${r.pending} 条：已重评过 ${r.alreadyRescored} 条，本批评 ${r.batchSize} 条，失败 ${r.failed} 条`);
     if (write) console.log(`已写回 ${r.written} 条`);
     console.log('');
     for (const x of r.results) {
@@ -100,7 +100,7 @@ async function main() {
   }
 
   if (has('--pick') || has('--cluster')) {
-    // 批量初筛：把库里所有「待决策」选题按题材簇配额筛一遍，只留每题材一条。
+    // 批量初筛：把库里所有「待拍板」（旧称「待决策」）选题按题材簇配额筛一遍，只留每题材一条。
     // 这是「人一次能认真看的量」与「库里 168 条」之间唯一的收敛手段。
     const rows = await ts.getAllTopics();
     // 热度在 trends 表，要按 trend_ids 关联进来。
